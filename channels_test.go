@@ -527,3 +527,47 @@ func TestConeOfSilenceHoldsInLocalChat(t *testing.T) {
 		t.Fatalf("a clean ticket: %v", hello)
 	}
 }
+
+// The greeters' chat (config_prod.js:1273 greeter_group) opens to a player whose list names it, and
+// the list's gr is what greeters.go reads.
+func TestChannelsGreetersRoomAndGreeterWord(t *testing.T) {
+	r := newChanRig(t)
+	a, b := r.connect(1, "Ada"), r.connect(2, "Bo")
+	r.send(a, map[string]any{"t": "groups_watch", "token": chanSign(chanTestSecret, map[string]any{"k": "groups", "sub": 1, "g": "", "c": "global,help,greeters", "gr": "f", "iat": r.now.Unix(), "exp": r.now.Add(time.Hour).Unix()})})
+	st := chanKind(drain(a), "groups_status")
+	if len(st) != 1 || fmt.Sprint(st[0]["channels"]) != "[global help greeters]" {
+		t.Fatalf("status: %v", st)
+	}
+	if gr, iat, ok := r.m.greeter(1); !ok || gr != "f" || iat != r.now.Unix() {
+		t.Fatalf("greeter word %q %d %v", gr, iat, ok)
+	}
+	r.send(a, map[string]any{"t": "channel_join", "channel": "greeters"})
+	if len(chanKind(drain(a), "channel_joined")) != 1 || !r.m.inRoom("greeters", 1) {
+		t.Fatal("a greeter could not open the greeters' chat")
+	}
+	if !r.m.sayAs(a, "greeters", "I got Cy!") {
+		t.Fatal("sayAs refused")
+	}
+	if said := chanKind(drain(a), "channel_said"); len(said) != 1 || said[0]["text"] != "I got Cy!" || said[0]["channel"] != "greeters" {
+		t.Fatalf("said %v", said)
+	}
+	// Someone whose list has no greeters' chat cannot open it, nor say anything as if in it.
+	r.watch(b, nil, "global,help", "")
+	drain(b)
+	r.send(b, map[string]any{"t": "channel_join", "channel": "greeters"})
+	if errs := chanErrors(drain(b)); len(errs) != 1 || !strings.Contains(errs[0], "not open to you") {
+		t.Fatalf("join: %v", errs)
+	}
+	if gr, _, ok := r.m.greeter(2); !ok || gr != "" {
+		t.Fatalf("not a greeter: %q", gr)
+	}
+	if r.m.sayAs(b, "greeters", "hi") {
+		t.Fatal("sayAs outside the room")
+	}
+	// A gr the site never writes is not a list it signed.
+	r.now = r.now.Add(10 * time.Second)
+	r.send(b, map[string]any{"t": "groups_watch", "token": chanSign(chanTestSecret, map[string]any{"k": "groups", "sub": 2, "g": "", "c": "global", "gr": "boss", "iat": r.now.Unix(), "exp": r.now.Add(time.Hour).Unix()})})
+	if errs := chanErrors(drain(b)); len(errs) != 1 {
+		t.Fatalf("bad gr: %v", errs)
+	}
+}

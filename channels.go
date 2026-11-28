@@ -18,7 +18,7 @@ package main
 // Client to server:
 //
 //	{"t":"groups_watch","token":"…"}                  the list the site signed (groddle/v1/groups answers one); again after each join or leave
-//	{"t":"channel_join","channel":"global"}           global | help | trade | group:<id>
+//	{"t":"channel_join","channel":"global"}           global | help | trade | greeters | group:<id>
 //	{"t":"channel_leave","channel":"global"}
 //	{"t":"channel_say","channel":"global","text":"hi"}
 //	{"t":"channel_who","channel":"group:12"}          the source's /who in a group pane (main.js:5573-5582)
@@ -40,9 +40,11 @@ package main
 // first part)), with JSON {"k":"groups","sub":7,"g":"…","c":"global,newbie,trade",
 // "s":"","iat":…,"exp":…}: g the player's group ids (buddies.go buddyIDs: sorted,
 // differences, base 36, comma separated), c the channels the site lets them use
-// (global always; newbie or help by level; trade with the upgrade), s their cone
-// of silence ("chat", "help" or both, comma separated). A realtime ticket and a
-// buddy list have another "k", so neither is a group list.
+// (global always; newbie or help by level; trade with the upgrade; greeters for an
+// opted-in greeter), s their cone of silence ("chat", "help" or both, comma
+// separated), and gr ("f" a full greeter, "t" a greeter in training; absent for
+// anyone else: greeters.go). A realtime ticket and a buddy list have another "k",
+// so neither is a group list.
 //
 // Rules kept from the source:
 //   - Live Help: a player under level 11 gets the newbie channel, others the
@@ -50,6 +52,9 @@ package main
 //     decides from the save's level; the game asks for "help".
 //   - Trade Channel: only with the Trade Channelling upgrade
 //     (player.js:3404 canJoinTradeChat; main.js:591-594).
+//   - Greeters: the greeters' group chat (config_prod.js:1273 greeter_group;
+//     main.js:5794 logs it as channel 'greeters'), open to greeters only. Being
+//     in it is one of isFreeGreeter's tests (player.js:2788, greeters.go).
 //   - Who is in a channel is not announced; a player group tells its chat who
 //     has joined and left, and tells the one joining who is there
 //     (group.js:1008-1052 chat_join / chat_leave, chat_get_roster_msg
@@ -102,7 +107,10 @@ const (
 )
 
 // The source's channel rooms (config_prod.js:1290-1294); a group's room is its name, "group:<id>".
-var chanRooms = map[string]bool{"global": true, "help": true, "newbie": true, "trade": true}
+var chanRooms = map[string]bool{"global": true, "help": true, "newbie": true, "trade": true, "greeters": true}
+
+// chanGreeterWords are the token's gr values (greeters.go): "" nobody, "f" a full greeter, "t" a trainee.
+var chanGreeterWords = map[string]bool{"": true, "f": true, "t": true}
 
 // chanSecretForTest is the secret in tests (the flag is not parsed there).
 var chanSecretForTest []byte
@@ -131,6 +139,8 @@ type chanWatch struct {
 	rooms   map[string]bool // the channel rooms this player may open
 	silence map[string]bool // "chat", "help"
 	exp     time.Time
+	gr      string // greeters.go: "f", "t" or ""
+	iat     int64  // when the site signed it (greeters.go: an administrator's later word stands over it)
 }
 
 type channels struct {
@@ -171,6 +181,35 @@ func (m *channels) Register(r *Registry) {
 	r.Provide("channels.notice", m.notice)
 	// group_hall_streets.go (G1312): whether the site's signed list has a player in a group.
 	r.Provide("channels.inGroup", m.inGroup)
+	// greeters.go: the greeter word in a player's list, whether they have a room open, and a line said as them.
+	r.Provide("channels.greeter", m.greeter)
+	r.Provide("channels.inRoom", m.inRoom)
+	r.Provide("channels.sayAs", m.sayAs)
+}
+
+// greeter is the gr of player id's live list (signed by the site, not run out) and when it was
+// signed; ok false when they have none.
+func (m *channels) greeter(id int64) (gr string, iat int64, ok bool) {
+	w := m.watch[id]
+	if w == nil || w.exp.Before(m.h.Now()) {
+		return "", 0, false
+	}
+	return w.gr, w.iat, true
+}
+
+// inRoom: player id has room open now (any chat name of theirs that leads there).
+func (m *channels) inRoom(room string, id int64) bool {
+	r := m.rooms[room]
+	return r != nil && r.members[id]
+}
+
+// sayAs says text in channel ch as cl, as if they had typed it (greeters.go: "I got <name>!",
+// inc_prompts.js:169 groups_chat). False when they do not have that chat open.
+func (m *channels) sayAs(cl *Client, ch, text string) bool {
+	if m.open[cl.ID()][ch] == "" {
+		return false
+	}
+	return m.sayText(cl, ch, text)
 }
 
 // inGroup: player id's live groups list (signed by the site, not run out) has group.
@@ -252,6 +291,7 @@ type chanClaims struct {
 	G   string `json:"g"`
 	C   string `json:"c"`
 	S   string `json:"s"`
+	Gr  string `json:"gr"`
 	Iat int64  `json:"iat"`
 	Exp int64  `json:"exp"`
 }
@@ -310,7 +350,7 @@ func chanWords(s string, allowed map[string]bool) (map[string]bool, bool) {
 // roomFor is the room behind the chat the game names, for this watcher: "" when it is none of theirs.
 func (m *channels) roomFor(w *chanWatch, channel string) (room string, group int64) {
 	switch channel {
-	case "global", "trade":
+	case "global", "trade", "greeters":
 		if w.rooms[channel] {
 			return channel, 0
 		}
@@ -343,7 +383,7 @@ func groupChannel(channel string) (int64, bool) {
 func isGroupRoom(room string) bool { return strings.HasPrefix(room, "group:") }
 
 func knownChannel(channel string) bool {
-	if channel == "global" || channel == "help" || channel == "trade" {
+	if channel == "global" || channel == "help" || channel == "trade" || channel == "greeters" {
 		return true
 	}
 	_, ok := groupChannel(channel)
@@ -457,7 +497,7 @@ func (m *channels) watchMsg(cl *Client, frame json.RawMessage) {
 		groups, ok1 = buddyIDs(c.G)
 		rooms, ok2 = chanWords(c.C, chanRooms)
 		silence, ok3 = chanWords(c.S, map[string]bool{"chat": true, "help": true})
-		if !ok1 || !ok2 || !ok3 || len(groups) > chanMaxGroups || (rooms["help"] && rooms["newbie"]) {
+		if !ok1 || !ok2 || !ok3 || len(groups) > chanMaxGroups || (rooms["help"] && rooms["newbie"]) || !chanGreeterWords[c.Gr] {
 			err = errChanToken
 		}
 	}
@@ -467,7 +507,7 @@ func (m *channels) watchMsg(cl *Client, frame json.RawMessage) {
 		return
 	}
 	id := cl.ID()
-	w := &chanWatch{groups: groups, rooms: rooms, silence: silence, exp: time.Unix(c.Exp, 0)}
+	w := &chanWatch{groups: groups, rooms: rooms, silence: silence, exp: time.Unix(c.Exp, 0), gr: c.Gr, iat: c.Iat}
 	m.watch[id] = w
 	// group_hall_streets.go (G1312): out of a group hall whose group this list no longer has.
 	if fn, ok := m.h.ProvidedLocked("projects.hallRecheck").(func(*Client)); ok {
@@ -502,13 +542,17 @@ func (m *channels) watchMsg(cl *Client, frame json.RawMessage) {
 	}
 	sort.Slice(gs, func(i, j int) bool { return gs[i] < gs[j] })
 	var cs []string
-	for _, ch := range []string{"global", "help", "trade"} {
+	for _, ch := range []string{"global", "help", "trade", "greeters"} {
 		if room, _ := m.roomFor(w, ch); room != "" {
 			cs = append(cs, ch)
 		}
 	}
 	chanLog("player %d (%s): watching %d groups, channels %v", id, cl.Name(), len(gs), cs)
 	m.send(id, map[string]any{"t": "groups_status", "groups": nonNil(gs), "channels": nonNilS(cs), "newbie": rooms["newbie"], "open": m.openList(id)})
+	// greeters.go: the greeter word may have changed.
+	if fn, ok := m.h.ProvidedLocked("greeters.watched").(func(*Client)); ok {
+		fn(cl)
+	}
 }
 
 func nonNil(v []int64) []int64 {
@@ -663,9 +707,13 @@ func (m *channels) say(cl *Client, frame json.RawMessage) {
 	if !ok {
 		return
 	}
-	text := cleanChat(raw)
+	m.sayText(cl, ch, cleanChat(raw))
+}
+
+// sayText is chat_send (group.js:1054-1078) with cleaned text; true when the line was said.
+func (m *channels) sayText(cl *Client, ch, text string) bool {
 	if text == "" {
-		return
+		return false
 	}
 	id := cl.ID()
 	room := m.open[id][ch]
@@ -673,17 +721,17 @@ func (m *channels) say(cl *Client, frame json.RawMessage) {
 	if room == "" || w == nil {
 		// group.js:1058 chat_send: not in the roster.
 		m.refuse(cl, chanNotIn)
-		return
+		return false
 	}
 	// main.js:5808-5843: the cones of silence.
 	if ((room == "global" || room == "trade") && w.silence["chat"]) || ((room == "help" || room == "newbie") && w.silence["help"]) || m.h.modSilencedRoomLocked(id, room) { // moderation.go
 		m.h.logChatLocked("channel", room, cl, text, "silenced", nil) // chatlog.go
 		m.refuse(cl, chanSuspended)
-		return
+		return false
 	}
 	if !m.allow("say", cl, chanSayBurst, chanSayEvery) {
 		m.h.logChatLocked("channel", room, cl, text, "slow_down", nil)
-		return
+		return false
 	}
 	line := chanLine{ID: id, Name: cl.Name(), Text: filterWords(text), At: m.h.Now().UnixMilli()} // wordfilter.go: heard and kept filtered, logged as typed
 	line.Lid = m.h.chatLineIDLocked("channel", room, id, nil)                                     // reactions.go
@@ -702,6 +750,7 @@ func (m *channels) say(cl *Client, frame json.RawMessage) {
 	// chatlog.go, with its lid, so a deletion finds it (chatdelete.go).
 	m.h.logChatLineLocked("channel", room, id, cl.Name(), text, "", nil, line.Lid)
 	m.store(room, line, false) // chatstore.go: kept on the site
+	return true
 }
 
 // store sends a channel or group line to the site's long-term history (chatstore.go).
