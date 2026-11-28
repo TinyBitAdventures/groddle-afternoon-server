@@ -45,12 +45,25 @@ package main
 // neither swap (Austin 2026-11-22): the game shows them from project_featured ("back"), a toast
 // and the Projects panel's row. A stand-in that waits or is built in the
 // meantime gives way the same way, Back kept. With nothing open to stand in, the waiting one stays
-// featured and sends its "ready". An administrator's choice is not moved (it stays until built).
+// featured and sends its "ready". An administrator's choice is not moved while it waits (it stays
+// until built).
 //
 // It stays featured until its last phase is done (featuredBuilt), then the next is picked the same
 // way; a pick the rule made that players cannot reach (one kept from before the reach test) is
 // picked again. An administrator may choose one or clear the choice through the console's signed call
 // (project_featured below); a chosen one also stays until it is built.
+//
+// An administrator's choice players cannot reach (report #780, Austin 2026-11-28: "an admin pick
+// that can't be reached is replaced by the first reachable step on its road"): Mien Evoke was
+// chosen with four unbuilt street projects before its board. The choice is kept as the goal
+// (projFeatured.Goal) and the first project on the road to it is featured instead (featuredRoad: the
+// fewest unbuilt streets between the open world and the goal's board, each built from one of its own
+// boards, as the game's js/street-graph.js fewestClosures; on foot, else by subway). When that step
+// is built the next step on the road is featured, until the goal itself can be reached and is
+// featured; a road shortened by other projects is followed once the step in hand is built, and the
+// goal is featured as soon as players can reach it. With no road at all, the rule picks. The step is
+// an administrator's choice too ("by":"admin", "goal" names the target). A goal reached only by
+// subway counts as reachable, as the rule's own subway pick does.
 //
 // Server to client:
 //
@@ -58,7 +71,11 @@ package main
 //	     "label":"Lowland Slough","hub":"Shimla Mirch","boardLabel":"…","phase":0,"phases":1,
 //	     "perc":0.25,"percent":25,"since":ms,"by":"auto","row":Row,
 //	     "ready":ms,"rest":true,"subway":true,
-//	     "back":{"job":"3","label":"Ex Lane","ready":ms}}           back: the featured project waiting between phases,
+//	     "back":{"job":"3","label":"Ex Lane","ready":ms},
+//	     "goal":{"job":"300","label":"Mien Evoke","hub":"Bortola","kind":"street"}}
+//	                                                                goal: an administrator's choice no road reaches yet,
+//	                                                                this one the first step on the road to it (#780);
+//	                                                                back: the featured project waiting between phases,
 //	                                                                featured again at ready (this one stands in);
 //	                                                                subway: its board is reached only by subway;
 //	                                                                ready: the next phase opens (rest absent), or the
@@ -73,9 +90,12 @@ package main
 //
 // The console's call (POST /ws?call=project_featured, signed as admin.go's):
 //
-//	{}             200 {"status":"ok","job":"62","by":"auto"}         what is featured
-//	{"job":"62"}   200 {"status":"set","job":"62"} | 400 {"status":"bad"} (not an open street project)
+//	{}             200 {"status":"ok","job":"62","by":"auto"}         what is featured ("goal" with a step, #780)
+//	{"job":"62"}   200 {"status":"set","job":"62","by":"admin"} | 400 {"status":"bad"} (not an open street project)
+//	               200 {"status":"step","job":"292","by":"admin","goal":"62"} 62 is out of reach: 292, the first step on its road
+//	               200 {"status":"auto","job":"81","by":"auto"}       no road reaches 62: the rule's pick ("job":"" for none)
 //	{"job":""}     200 {"status":"cleared","job":"81"}                 the rule picks again
+// "job" is always what is featured now.
 //
 // QA (GRODDLE_PROJECTS_DEV=1 only): {"t":"project_featured_dev","finish":true} puts in everything
 // the featured project's current phase still needs, as the sender's own contribution (rewards and
@@ -106,6 +126,8 @@ type projFeatured struct {
 	// Back (G1140): the featured project waiting between phases while this one stands in; it is
 	// featured again when its next phase opens.
 	Back *projFeatured `json:"back,omitempty"`
+	// Goal (#780): the administrator's choice no road reaches yet; Job is the first step on the road to it.
+	Goal string `json:"goal,omitempty"`
 }
 
 // featuredLive is what is not kept: the Global notice waiting for the chat, the progress push.
@@ -263,6 +285,9 @@ func (m *projects) pickFeaturedIn(closed, reach map[string]bool) string {
 // when it is open, else to another stand-in (refeature). True when it changed.
 func (m *projects) ensureFeatured() bool {
 	f := m.st.Featured
+	if f != nil && f.By == "admin" {
+		return m.ensureAdminFeatured(f)
+	}
 	if f != nil && m.featuredUsable(f) {
 		return false
 	}
@@ -273,9 +298,179 @@ func (m *projects) ensureFeatured() bool {
 	return m.refeature(back)
 }
 
-// featuredUsable: may f stay featured (an open street project players can reach, or an administrator's choice)?
+// featuredUsable: may f stay featured (an open street project players can reach; an administrator's
+// choice also by subway, the rule's pick only when it was made by subway)?
 func (m *projects) featuredUsable(f *projFeatured) bool {
-	return m.featuredOK(f.Job) && (f.By == "admin" || m.featuredReachable(f.Job) || (f.Subway && m.featuredBySubway(f.Job)))
+	return m.featuredOK(f.Job) && (m.featuredReachable(f.Job) || ((f.Subway || f.By == "admin") && m.featuredBySubway(f.Job)))
+}
+
+// ensureAdminFeatured keeps an administrator's choice on the road to its goal (#780): the goal
+// itself once players can reach it, else the step in hand until it is built, then the next step;
+// with no road left, the rule picks. True when the featured project changed.
+func (m *projects) ensureAdminFeatured(f *projFeatured) bool {
+	if f.Goal == "" && m.featuredUsable(f) {
+		return false
+	}
+	target := f.Goal
+	if target == "" {
+		target = f.Job
+	}
+	next := m.adminFeatured(target)
+	if next != nil && next.Job != target && f.Goal != "" && m.featuredUsable(f) {
+		return false // the step in hand stands until it is built (G656)
+	}
+	if next == nil {
+		if m.featuredOK(target) {
+			log.Printf("projects: no road reaches %s, the featured street project an administrator chose; the rule picks", target)
+		}
+		m.st.Featured = nil
+		m.refeature(nil)
+		m.save()
+		return m.st.Featured == nil || m.st.Featured.Job != f.Job
+	}
+	if next.Job == f.Job {
+		f.Goal, f.Subway, f.Back = next.Goal, next.Subway, nil
+		m.save()
+		return false
+	}
+	next.Since = m.ms()
+	m.st.Featured = next
+	m.armFeaturedBack()
+	m.queueNotice(m.featuredText(next.Job, next.Goal))
+	m.logAdminFeatured(next)
+	m.save()
+	return true
+}
+
+// adminFeatured is what an administrator's choice of target features (#780): target itself when
+// players can reach it (on foot, or by subway), else the first project on the road to it
+// (featuredRoad, on foot first, then by subway) with target kept as the goal; nil when target is no
+// open street project or no road leads to it.
+func (m *projects) adminFeatured(target string) *projFeatured {
+	if !m.featuredOK(target) {
+		return nil
+	}
+	if m.featuredReachable(target) {
+		return &projFeatured{Job: target, By: "admin"}
+	}
+	if m.featuredBySubway(target) {
+		return &projFeatured{Job: target, By: "admin", Subway: true}
+	}
+	closed, reach := m.openWorldNow()
+	job := m.t.Jobs[target]
+	if road := m.featuredRoad(job, closed, reach); len(road) > 0 {
+		return &projFeatured{Job: road[0], By: "admin", Goal: target}
+	}
+	if road := m.featuredRoad(job, closed, openWorldBySubway(&m.t, closed)); len(road) > 0 {
+		return &projFeatured{Job: road[0], By: "admin", Goal: target, Subway: true}
+	}
+	return nil
+}
+
+// featuredRoad is the street projects to build, in order, before players can reach target (its board;
+// an upgrade's own street): the fewest unbuilt streets on a road from `from` (the open world, or the
+// open world by subway), each entered from one of its own boards, so each step's board stands open
+// once the steps before it are built (the game's js/street-graph.js fewestClosures; report #780's
+// reach780.py). Roads, free ways and closures are openWorld's. Empty when target stands in `from`,
+// nil when no road leads there. Ties go to the first found, starting from the open world's streets
+// in order, so every server answers the same.
+func (m *projects) featuredRoad(target projJob, closed, from map[string]bool) []string {
+	if from == nil {
+		return nil
+	}
+	goal := map[string]bool{}
+	if target.Kind == "upgrade" {
+		goal[gStreet(target.Street)] = true
+	} else {
+		for _, s := range target.Offer {
+			goal[gStreet(s)] = true
+		}
+	}
+	builds := map[string][]string{} // unbuilt street -> the open street projects that build it
+	for id, job := range m.t.Jobs {
+		if job.Kind == "street" && closed[gStreet(job.Street)] && m.featuredOK(id) {
+			builds[gStreet(job.Street)] = append(builds[gStreet(job.Street)], id)
+		}
+	}
+	for _, ids := range builds {
+		sort.Slice(ids, func(i, j int) bool { return jobIDLess(ids[i], ids[j]) })
+	}
+	builtFrom := func(street, board string) string {
+		for _, id := range builds[street] {
+			for _, s := range m.t.Jobs[id].Offer {
+				if gStreet(s) == board {
+					return id
+				}
+			}
+		}
+		return ""
+	}
+	type step struct {
+		cost      int
+		prev, job string
+	}
+	seen := map[string]step{}
+	var buckets [][]string // 0-1 search: buckets[c] holds the streets c unbuilt streets away
+	push := func(s string, c int, prev, job string) {
+		if n, ok := seen[s]; ok && n.cost <= c {
+			return
+		}
+		seen[s] = step{c, prev, job}
+		for len(buckets) <= c {
+			buckets = append(buckets, nil)
+		}
+		buckets[c] = append(buckets[c], s)
+	}
+	starts := make([]string, 0, len(from))
+	for s, ok := range from {
+		if ok {
+			starts = append(starts, s)
+		}
+	}
+	sort.Strings(starts)
+	for _, s := range starts {
+		push(s, 0, "", "")
+	}
+	for c := 0; c < len(buckets); c++ {
+		for i := 0; i < len(buckets[c]); i++ {
+			at := buckets[c][i]
+			if seen[at].cost != c {
+				continue // reached more cheaply since
+			}
+			if goal[at] {
+				road := []string{}
+				for s := at; s != ""; s = seen[s].prev {
+					if id := seen[s].job; id != "" {
+						road = append(road, id)
+					}
+				}
+				for a, b := 0, len(road)-1; a < b; a, b = a+1, b-1 {
+					road[a], road[b] = road[b], road[a]
+				}
+				return road
+			}
+			for _, to := range m.t.Roads[at] {
+				to = gStreet(to)
+				if !closed[to] {
+					push(to, c, at, "")
+				} else if id := builtFrom(to, at); id != "" {
+					push(to, c+1, at, id)
+				}
+			}
+			for _, to := range m.t.Free[at] {
+				push(gStreet(to), c, at, "")
+			}
+		}
+	}
+	return nil
+}
+
+func (m *projects) logAdminFeatured(f *projFeatured) {
+	if f.Goal != "" {
+		log.Printf("projects: featured street project %s, the first step on the road to %s (an administrator's choice no road reaches yet)", f.Job, f.Goal)
+		return
+	}
+	log.Printf("projects: featured street project %s chosen by an administrator", f.Job)
 }
 
 // featuredWaitEnd is when a job's next phase opens (ms), 0 when it is not waiting between phases.
@@ -431,6 +626,10 @@ func (m *projects) featuredWorld(job projJob) (closed, reach map[string]bool, by
 func (m *projects) featuredBuilt(jobID string) {
 	if f := m.st.Featured; f == nil || f.Job != jobID {
 		if f != nil {
+			// #780: the road may now reach the administrator's goal itself.
+			if f.By == "admin" && f.Goal != "" && m.ensureFeatured() {
+				m.flushFeaturedNotice()
+			}
 			m.toAll(m.featuredMsg())
 		}
 		return
@@ -521,8 +720,9 @@ func (m *projects) jobLabel(job projJob) string {
 	return "a street"
 }
 
-// featuredText is Global's line when a project becomes featured ("(by subway)" when only the subway reaches it).
-func (m *projects) featuredText(jobID string) string {
+// featuredText is Global's line when a project becomes featured ("(by subway)" when only the subway
+// reaches it; "on the way to" the administrator's goal when it is a step on the road there, #780).
+func (m *projects) featuredText(jobID string, goal ...string) string {
 	job := m.t.Jobs[jobID]
 	label := m.jobLabel(job)
 	in := ""
@@ -531,6 +731,11 @@ func (m *projects) featuredText(jobID string) string {
 	}
 	if m.featuredBySubway(jobID) {
 		in += " (by subway)"
+	}
+	if len(goal) > 0 && goal[0] != "" {
+		if g, ok := m.t.Jobs[goal[0]]; ok {
+			in += ", on the way to " + m.jobLabel(g)
+		}
 	}
 	if job.Kind == "upgrade" {
 		return fmt.Sprintf("The featured street project is now the upgrade of %s%s. Help build it!", label, in)
@@ -607,6 +812,11 @@ func (m *projects) featuredMsg() map[string]any {
 		}
 		msg["back"] = back
 	}
+	// #780: a step on the road to an administrator's choice no road reaches yet.
+	if f.Goal != "" && m.featuredOK(f.Goal) {
+		g := m.t.Jobs[f.Goal]
+		msg["goal"] = map[string]any{"job": f.Goal, "label": m.jobLabel(g), "hub": g.Hub, "kind": g.Kind}
+	}
 	// The board's row (rowJSON, nobody's share): the Projects panel shows what it still needs anywhere.
 	msg["row"] = m.rowJSON(f.Job, r, 0)
 	return msg
@@ -626,20 +836,39 @@ func (m *projects) setFeatured(jobID string) string {
 	if !m.featuredOK(jobID) {
 		return "bad"
 	}
-	if f := m.st.Featured; f != nil && f.Job == jobID {
-		f.By, f.Back = "admin", nil
+	// #780: one players cannot reach gives way to the first step on its road, or (no road) to the rule.
+	next := m.adminFeatured(jobID)
+	if next == nil {
+		log.Printf("projects: no road reaches %s, the street project an administrator chose to feature; the rule picks", jobID)
+		if f := m.st.Featured; f != nil && f.By == "admin" {
+			m.st.Featured = nil
+		}
+		m.ensureFeatured()
+		m.save()
+		m.flushFeaturedNotice()
+		m.toAll(m.featuredMsg())
+		return "auto"
+	}
+	status := "set"
+	if next.Goal != "" {
+		status = "step"
+	}
+	if f := m.st.Featured; f != nil && f.Job == next.Job {
+		f.By, f.Back, f.Goal, f.Subway = "admin", nil, next.Goal, next.Subway
 		m.armFeaturedBack()
 		m.save()
-		return "set"
+		m.toAll(m.featuredMsg())
+		return status
 	}
-	m.st.Featured = &projFeatured{Job: jobID, Since: m.ms(), By: "admin"}
+	next.Since = m.ms()
+	m.st.Featured = next
 	m.armFeaturedBack()
-	m.queueNotice(m.featuredText(jobID))
+	m.queueNotice(m.featuredText(next.Job, next.Goal))
 	m.save()
 	m.flushFeaturedNotice()
 	m.toAll(m.featuredMsg())
-	log.Printf("projects: featured street project %s chosen by an administrator", jobID)
-	return "set"
+	m.logAdminFeatured(next)
+	return status
 }
 
 func adminProjectFeatured(h *Hub, body []byte) (int, any) {
@@ -660,15 +889,22 @@ func adminProjectFeatured(h *Hub, body []byte) (int, any) {
 		if st == "bad" {
 			return http.StatusBadRequest, adminBad
 		}
-		job := ""
-		if m.st.Featured != nil {
-			job = m.st.Featured.Job
+		// #780: "job" is what is featured now, which may be a step on the road to the one asked for.
+		out := map[string]any{"status": st, "job": ""}
+		if f := m.st.Featured; f != nil {
+			out["job"], out["by"] = f.Job, f.By
+			if f.Goal != "" {
+				out["goal"] = f.Goal
+			}
 		}
-		return http.StatusOK, map[string]any{"status": st, "job": job}
+		return http.StatusOK, out
 	}
 	out := map[string]any{"status": "ok", "job": ""}
 	if f := m.st.Featured; f != nil {
 		out["job"], out["by"], out["since"] = f.Job, f.By, f.Since
+		if f.Goal != "" {
+			out["goal"] = f.Goal
+		}
 	}
 	return http.StatusOK, out
 }

@@ -128,9 +128,14 @@ func TestFeaturedSkipsAFrontierStreetBehindAClosedRoad(t *testing.T) {
 	if !m.featuredOK("1") {
 		t.Fatal("job 1 should still be an open street project")
 	}
+	// #780: an administrator's choice no road reaches gives way to the first step on its road (job 2
+	// builds GX, the way from GA to GB), the choice kept as the goal.
 	m.st.Featured = &projFeatured{Job: "1", By: "admin"}
-	if m.ensureFeatured() || m.st.Featured.Job != "1" {
-		t.Fatalf("an administrator's choice was replaced: %+v", m.st.Featured)
+	if !m.ensureFeatured() || m.st.Featured.Job != "2" || m.st.Featured.Goal != "1" || m.st.Featured.By != "admin" {
+		t.Fatalf("an unreachable administrator's choice: %+v, want job 2 on the way to 1", m.st.Featured)
+	}
+	if m.ensureFeatured() || m.st.Featured.Job != "2" {
+		t.Fatalf("the step moved: %+v", m.st.Featured)
 	}
 	// Once the road in is built, the pocket's project is reachable and next in line.
 	m.st.Featured = nil
