@@ -40,7 +40,7 @@ package main
 //
 //	{"t":"home_machine","req":3,"owner":7,"verb":"place","class":"fuelmaker","rx":120,"fuel":50,"ox":640,"oy":570}
 //	{"t":"home_machine","req":4,"owner":7,"verb":"use","id":"hm-…","key":"fuel_cell","qty":2}
-//	{"t":"home_machine","req":5,"owner":7,"verb":"refuel|collect|take|music|check","id":"hm-…","all":true,"force":true,"on":false}
+//	{"t":"home_machine","req":5,"owner":7,"verb":"refuel|collect|take|music|check|disassemble|disassemble_full|pickup","id":"hm-…","all":true,"force":true,"on":false}
 //	{"t":"home_machine","req":6,"owner":7,"verb":"move","id":"hm-…","rx":460}
 //
 // Server to client:
@@ -102,7 +102,10 @@ var (
 	machineIDRe    = regexp.MustCompile(`^hm-[0-9a-f]{16}$`)
 	machineClassRe = regexp.MustCompile(`^(fuelmaker|blockmaker|metalmaker|woodworker)$`)
 	machineKeyRe   = regexp.MustCompile(`^[a-z][a-z0-9_]{1,47}$`)
-	machineVerbs   = map[string]bool{"place": true, "take": true, "use": true, "collect": true, "refuel": true, "music": true, "check": true, "move": true}
+	// #781: disassemble, disassemble_full and pickup take a placed machine apart where it stands, as
+	// Glitch did (fuelmaker.js 46-420, machine_stand.js 114-505); the site does each (HomeMachines::apart).
+	machineVerbs = map[string]bool{"place": true, "take": true, "use": true, "collect": true, "refuel": true, "music": true, "check": true, "move": true,
+		"disassemble": true, "disassemble_full": true, "pickup": true}
 )
 
 func init() { modules = append(modules, newHomeMachines) }
@@ -323,7 +326,8 @@ func (m *homeMachines) act(cl *Client, frame json.RawMessage) {
 	if msg.Verb != "refuel" {
 		a.All = false
 	}
-	if msg.Verb != "take" {
+	// verifyDisassemble (fuelmaker.js 1570-1585): taking it apart with others' output in it asks first, as a pick up does.
+	if msg.Verb != "take" && msg.Verb != "disassemble" && msg.Verb != "disassemble_full" {
 		a.Force = false
 	}
 	if msg.Verb != "music" {

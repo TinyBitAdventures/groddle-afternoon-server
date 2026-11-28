@@ -529,3 +529,30 @@ func TestTheOwnerSlidesAPlacedMachineAlongHerFloor(t *testing.T) {
 		t.Fatalf("the site is not asked again: %v", r.site.calls)
 	}
 }
+
+// #781: a placed machine is taken apart where it stands, as Glitch did (fuelmaker.js 46-420,
+// machine_stand.js 114-505): disassemble, disassemble_full and pickup go to the site, which decides
+// who may and what comes off; taking it apart with others' output in it carries the yes (force), as a
+// pick up does (verifyDisassemble 1570-1585); a pickup never does.
+func TestMachinesComeApartWhereTheyStand(t *testing.T) {
+	r := newMachineRig(t)
+	ada, _, _ := r.onHerStreet()
+	for i, verb := range []string{"disassemble", "pickup", "disassemble_full"} {
+		r.do(ada, map[string]any{"t": "home_machine", "req": i + 1, "owner": 7, "verb": verb, "id": "hm-00000000000000aa", "force": true})
+		r.settle()
+		if a := only(t, drain(ada), "home_machine_done"); a["status"] != "settled" || a["verb"] != verb {
+			t.Fatalf("%s: %v", verb, a)
+		}
+		c := r.site.calls[i]
+		if c.Verb != verb || c.ID != "hm-00000000000000aa" || c.Actor != 7 || c.Place != "street" {
+			t.Fatalf("the site hears %s: %+v", verb, c)
+		}
+		if c.Force != (verb != "pickup") {
+			t.Fatalf("%s carries the yes only for a take-apart: %+v", verb, c)
+		}
+	}
+	r.do(ada, map[string]any{"t": "home_machine", "req": 9, "owner": 7, "verb": "pickup"})
+	if f := only(t, drain(ada), "home_machine_done"); f["why"] != "bad" {
+		t.Fatalf("a pickup names the machine: %v", f)
+	}
+}
