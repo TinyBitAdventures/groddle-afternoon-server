@@ -181,6 +181,12 @@ const (
 	dropPlaceNear  = 300.0 // ours: a stack lands within this of the dropper (main.js:2944 required_range)
 	dropLift       = 20.0  // takeable.js:167 pc.y-20
 	dropStreetMax  = 60    // ours
+	// #764: a class with obey_physics false (trade.json float: cubimals, furniture, machines, letter
+	// blocks) stays where it is put, mid-air included, so it goes in at the dropper's feet as in the
+	// original (takeable.js 164-167 used the server's own pc.x, pc.y-20): one sent further across than
+	// this, or higher over the feet, is put at the feet. The game puts it a step ahead (72 px) on the
+	// ground and at the feet in the air; below the feet it has fallen to a line under them.
+	dropFloatNear = 120.0
 	// A drop on a house or Tower floor joins a like stack this near (Eleven Location.addItem 475-503:
 	// dist² < 10000, the rebuild of apiPutItemIntoPosition's default merge; takeable.js 202-207).
 	dropMergeRadius = 100.0
@@ -862,6 +868,9 @@ func (m *drops) dropFrame(cl *Client, frame json.RawMessage) {
 	anywhere := dropIndoors(street) && dropHomeOwner(street) == cl.ID()
 	if msg.X != nil && msg.Y != nil && !math.IsNaN(*msg.X) && !math.IsNaN(*msg.Y) && math.Abs(*msg.X) <= 1e6 && math.Abs(*msg.Y) <= 1e6 && (anywhere || math.Hypot(*msg.X-px, *msg.Y-py) <= dropPlaceNear) {
 		x, y = *msg.X, *msg.Y
+		if !anywhere && !dropFloatAt(cls, px, py, x, y) {
+			x, y = px, py-dropLift
+		}
 	}
 	// On a home street the stack is kept from the house (the header, "A home street").
 	x -= dropOrigin(street, msg.Ox)
@@ -920,6 +929,14 @@ func (m *drops) dropFrame(cl *Client, frame json.RawMessage) {
 			}
 		})
 	})
+}
+
+// dropFloatAt reports whether a stack of cls may go in at (x, y) for a dropper whose feet are at (px, py):
+// any class that falls may (it lands on a line under its point), and a floating one (#764, obey_physics
+// false) no further across than dropFloatNear and no higher over the feet than that, so it hangs where
+// the dropper stood, inside the street and out of its walls, never out where the dropper could not be.
+func dropFloatAt(cls tradeClass, px, py, x, y float64) bool {
+	return !cls.Float || (math.Abs(x-px) <= dropFloatNear && y >= py-dropFloatNear)
 }
 
 // dropPileMax is the most one pile holds on a house or Tower floor: the count a stack may hold anywhere

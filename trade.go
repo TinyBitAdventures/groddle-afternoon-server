@@ -175,6 +175,7 @@ type tradeClass struct {
 	Cost   int    `json:"cost,omitempty"`  // a food's base_cost: what it adds to a Batterfly's food counter (npc_batterfly.js 796-797)
 	Tag    string `json:"tag,omitempty"`   // the kind of words a copy carries as t (copytags.go): name, phrases, giant, still, script, plop
 	Seed   string `json:"seed,omitempty"`  // a crop's seed class (crop_base produced_by_class): fed to a street Piggy it counts toward a Plop (objects_pigs_plops.go)
+	Float  bool   `json:"float,omitempty"` // #764: itemDef obey_physics false, it stays where it is dropped, mid-air included (drops.go dropFloatAt)
 }
 
 type tradeTable struct {
