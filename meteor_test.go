@@ -15,7 +15,8 @@ import (
 func startMeteorServer(t *testing.T) (ws, base string, advance func(time.Duration)) {
 	t.Helper()
 	var mu sync.Mutex
-	at := time.Now()
+	// Noon on Ur's clock today: the night's own shower (meteor_nightly_test.go) is never on or coming.
+	at := time.UnixMilli(gameEpochMs + meteorDay(time.Now())*gameDayMs + 12*60*meteorGameMinuteMs)
 	hub := NewHub(func() time.Time { mu.Lock(); defer mu.Unlock(); return at })
 	srv := httptest.NewServer(NewServer(NewTickets(testSecret, nil), hub, nil))
 	t.Cleanup(srv.Close)
