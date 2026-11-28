@@ -18,6 +18,7 @@ package main
 // Client to server:
 //
 //	{"t":"summon","id":8}                                  Summon <name> (the summoner's game has checked its own side)
+//	{"t":"summon","id":8,"greeter":true}                   a greeter summoning another greeter, free (greeters.go)
 //	{"t":"summon_answer","from":7,"accept":true}           the target's Yes (No: false; "timeout":true when the prompt ran out)
 //	{"t":"summon_answer","from":7,"accept":false,"why":"dead"}   the target's game refusing without a prompt: dead, busy, contraband
 //	{"t":"summon_paid","id":8,"ok":true}                   the summoner's game paid for the summons (ok false: it could not, and said why itself)
@@ -30,6 +31,7 @@ package main
 //	{"t":"summon_gone","from":7}                                                 to the target: that summons is over (offline, answered elsewhere)
 //	{"t":"summon_refused","id":8,"name":"Bo","why":"…","text":"…"}               to the summoner
 //	{"t":"summon_pay","id":8,"name":"Bo"}                                        to the summoner: Bo said yes, pay now (teleportation_summon; "door" as asked)
+//	  … "greeter":true                                                           a free summons between greeters: the summoner's game pays nothing
 //	{"t":"summon_declined","id":8,"name":"Bo","text":"Bo did not accept your summons."}
 //	{"t":"summon_go","from":{"id":7,"name":"Ada"},"street":"GA5…","x":120,"y":-80,"party":false}   to the target: go there
 //	{"t":"summon_go","from":{…},"street":"HOME_5","door":{"owner":5,"name":"Cy"},"party":false}  to the target: the front door of Cy's house
@@ -82,6 +84,16 @@ package main
 //     Something happened with that teleport." (614).
 //   - No, or the 30 seconds running out, is "<name> did not accept your
 //     summons." (608-610, 718-725).
+//
+// Greeters (main.js 3661-3720 doPcVerbMenu, 3879-3920 doPcMenu): in a greeting
+// location a greeter summons another greeter without Teleportation V and for
+// nothing (the menu's tooltip has no energy; can_summon is not asked). Here
+// the summoner's game sends "greeter":true; the server lets it through only
+// when greeters.go says both are greeters and the summoner stands in a
+// greeting location (else "You can't summon them here."), asks the target with
+// "greeter":true, and the Yes is a summon_pay with "greeter":true that the
+// summoner's game answers without paying. Every place rule stands as for any
+// summons.
 //
 // Ours: the request rate, summonMaxHeld, summonPayWait (the summoner's game
 // has that long to pay), a target in another party or a full party refused
@@ -137,6 +149,7 @@ type summonReq struct {
 	fromName, toName string
 	paying           bool   // the target said yes; the summoner's game is paying
 	party            string // the Party Space's label when it was asked from one
+	greeter          bool   // a free summons between greeters (greeters.go freeSummon)
 	stop             func() bool
 }
 
@@ -303,7 +316,8 @@ func (m *summons) target(cl *Client, id int64) (to *Client, why, text string) {
 // ask is main.js doPcMenu 'summon' 3878-3935.
 func (m *summons) ask(cl *Client, frame json.RawMessage) {
 	var msg struct {
-		ID int64 `json:"id"`
+		ID      int64 `json:"id"`
+		Greeter bool  `json:"greeter"`
 	}
 	if json.Unmarshal(frame, &msg) != nil || msg.ID <= 0 {
 		m.h.ErrorLocked(cl, "bad_summon", "No player specified")
@@ -335,12 +349,18 @@ func (m *summons) ask(cl *Client, frame json.RawMessage) {
 		m.refuse(cl, msg.ID, name, "crowded", summonTextBusy)
 		return
 	}
+	if msg.Greeter {
+		if free, ok := m.h.ProvidedLocked("greeters.freeSummon").(func(from, to int64) bool); !ok || !free(cl.ID(), msg.ID) {
+			m.refuse(cl, msg.ID, name, "them", summonTextThem)
+			return
+		}
+	}
 	why, text, party := m.place(cl, to)
 	if why != "" {
 		m.refuse(cl, msg.ID, name, why, text)
 		return
 	}
-	q := &summonReq{from: cl.ID(), to: msg.ID, fromName: cl.Name(), toName: name, party: party}
+	q := &summonReq{from: cl.ID(), to: msg.ID, fromName: cl.Name(), toName: name, party: party, greeter: msg.Greeter}
 	m.by[q.from] = q
 	if m.held[q.to] == nil {
 		m.held[q.to] = map[int64]*summonReq{}
@@ -360,6 +380,9 @@ func (m *summons) ask(cl *Client, frame json.RawMessage) {
 	asked := map[string]any{"t": "summon_asked", "from": map[string]any{"id": q.from, "name": q.fromName}, "street": cl.Street(), "timeout": seconds}
 	if party != "" {
 		asked["party"] = party
+	}
+	if q.greeter {
+		asked["greeter"] = true
 	}
 	if owner := doorOf(cl, to); owner > 0 {
 		asked["door"] = m.door(cl, owner)
@@ -425,6 +448,9 @@ func (m *summons) answer(cl *Client, frame json.RawMessage) {
 		m.send(q.to, map[string]any{"t": "summon_failed", "text": summonTextOops})
 	})
 	pay := map[string]any{"t": "summon_pay", "id": q.to, "name": q.toName}
+	if q.greeter {
+		pay["greeter"] = true
+	}
 	if owner := doorOf(from, cl); owner > 0 {
 		pay["door"] = m.door(from, owner)
 	}
