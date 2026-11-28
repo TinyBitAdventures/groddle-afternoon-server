@@ -556,3 +556,37 @@ func TestMachinesComeApartWhereTheyStand(t *testing.T) {
 		t.Fatalf("a pickup names the machine: %v", f)
 	}
 }
+
+// #774 (Austin 2026-11-28: machines in the back yard, as Glitch): the back yard is part of the house's
+// street (Glitch's house-right location began at minus the yard's width, locations/inc_homes.js
+// 520-526). A place there is the house's ("house"), at a negative room x, and where Ada stands is read
+// against the yard's ground the game sends (oy 680, the house's floor being 620), so standing on that
+// ground she is on the line; a visitor in the house is told.
+func TestABackYardPlaceIsTheHousesAndReadAgainstTheYardGround(t *testing.T) {
+	r := newMachineRig(t)
+	ada, bo, _ := r.onHerStreet()
+	r.join(ada, house(7))
+	r.pass(bo, 7, "Ada", true)
+	r.join(bo, house(7))
+	drain(ada)
+	drain(bo)
+	// The yard is 750 px wide: the house's left end (room x 0) at world x 750; Ada on the yard ground.
+	r.do(ada, map[string]any{"t": "move", "x": 600, "y": 680, "dir": -1, "anim": "stand"})
+	drain(bo)
+	r.do(ada, map[string]any{"t": "home_machine", "req": 1, "owner": 7, "verb": "place", "class": "fuelmaker", "rx": -150, "ox": 750, "oy": 680})
+	r.settle()
+	c := r.site.calls[0]
+	if c.Place != "house" || c.Rx == nil || *c.Rx != -150 || c.From == nil || c.From.Rx != -150 || c.From.Dy != 0 {
+		t.Fatalf("the house's place, at room x -150, from where she stands on the yard ground: %+v %+v", c, c.From)
+	}
+	only(t, drain(ada), "home_machine_done")
+	if a := only(t, drain(bo), "home_machine_changed"); a["verb"] != "place" {
+		t.Fatalf("a key-holder in the house sees it: %v", a)
+	}
+	// The yard's far end is the site's to judge: the server passes any rx in reach.
+	r.do(ada, map[string]any{"t": "home_machine", "req": 2, "owner": 7, "verb": "move", "id": "hm-00000000000000aa", "rx": -2900})
+	r.settle()
+	if c := r.site.calls[1]; c.Verb != "move" || c.Place != "house" || c.Rx == nil || *c.Rx != -2900 {
+		t.Fatalf("a slide into a 20-segment yard reaches the site: %+v", c)
+	}
+}
