@@ -104,6 +104,10 @@ const (
 var (
 	machineIDRe    = regexp.MustCompile(`^hm-[0-9a-f]{16}$`)
 	machineClassRe = regexp.MustCompile(`^(fuelmaker|blockmaker|metalmaker|woodworker)$`)
+	// #781 (reopened): what may be set down from the pack: a machine, or the folded Machine Stand
+	// (machine_stand.js place 507-650: takeable_drop where canDrop allows, to be assembled there). The
+	// stand has no tank; the site takes it from the owner's ledger and refuses it in a machine room.
+	machinePlaceRe = regexp.MustCompile(`^(fuelmaker|blockmaker|metalmaker|woodworker|machine_stand)$`)
 	machineKeyRe   = regexp.MustCompile(`^[a-z][a-z0-9_]{1,47}$`)
 	// #781: disassemble, disassemble_full and pickup take a placed machine apart where it stands, as
 	// Glitch did (fuelmaker.js 46-420, machine_stand.js 114-505); the site does each (HomeMachines::apart).
@@ -282,7 +286,7 @@ func (m *homeMachines) act(cl *Client, frame json.RawMessage) {
 	ok := owner > 0 && machineVerbs[msg.Verb]
 	switch msg.Verb {
 	case "place":
-		ok = ok && machineClassRe.MatchString(msg.Class) && msg.Rx != nil && *msg.Rx >= -machineRxMax && *msg.Rx <= machineRxMax && (msg.Fuel == nil || (*msg.Fuel >= 0 && *msg.Fuel <= 200))
+		ok = ok && machinePlaceRe.MatchString(msg.Class) && msg.Rx != nil && *msg.Rx >= -machineRxMax && *msg.Rx <= machineRxMax && (msg.Fuel == nil || (*msg.Fuel >= 0 && *msg.Fuel <= 200))
 	case "move":
 		ok = ok && machineIDRe.MatchString(msg.ID) && msg.Rx != nil && *msg.Rx >= -machineRxMax && *msg.Rx <= machineRxMax
 	case "use":
@@ -327,6 +331,9 @@ func (m *homeMachines) act(cl *Client, frame json.RawMessage) {
 	if msg.Verb == "place" {
 		px, py := cl.Pos()
 		a.From = machineFromPos(px, py, msg.Ox, msg.Oy)
+		if msg.Class == "machine_stand" {
+			a.Fuel = nil
+		}
 	} else if msg.Verb == "move" {
 		a.Class, a.Fuel = "", nil
 	} else if msg.Verb == "add" || msg.Verb == "assemble_full" {

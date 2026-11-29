@@ -625,3 +625,40 @@ func TestPartsGoBackOnWhereTheyStand(t *testing.T) {
 		}
 	}
 }
+
+// #781 (reopened): the folded Machine Stand is set down from the pack as a machine is (machine_stand.js
+// place 507-650), by the owner only; it has no tank, so the site never hears a fuel for it. It is no
+// machine to assemble in one go.
+func TestTheOwnerSetsAFoldedStandDown(t *testing.T) {
+	r := newMachineRig(t)
+	ada, bo, cy := r.onHerStreet()
+	r.do(ada, map[string]any{"t": "home_machine", "req": 1, "owner": 7, "verb": "place", "class": "machine_stand", "rx": 300, "fuel": 50})
+	r.settle()
+	if a := only(t, drain(ada), "home_machine_done"); a["status"] != "settled" || a["verb"] != "place" {
+		t.Fatalf("Ada is answered: %v", a)
+	}
+	c := r.site.calls[0]
+	if c.Verb != "place" || c.Class != "machine_stand" || c.Rx == nil || *c.Rx != 300 || c.Fuel != nil || c.Actor != 7 || c.Owner != 7 {
+		t.Fatalf("the site hears the stand with no tank: %+v", c)
+	}
+	for _, who := range []*Client{bo, cy} {
+		only(t, drain(who), "home_machine_changed")
+	}
+	r.do(bo, map[string]any{"t": "home_machine", "req": 2, "owner": 7, "verb": "place", "class": "machine_stand", "rx": 600})
+	if f := only(t, drain(bo), "home_machine_done"); f["why"] != "own" {
+		t.Fatalf("a visitor sets no stand down on her street: %v", f)
+	}
+	for _, bad := range []map[string]any{
+		{"verb": "assemble_full", "id": "hm-00000000000000aa", "class": "machine_stand"},
+		{"verb": "place", "class": "machine_stands", "rx": 300},
+	} {
+		bad["t"], bad["req"], bad["owner"] = "home_machine", 20, 7
+		r.do(ada, bad)
+		if f := only(t, drain(ada), "home_machine_done"); f["why"] != "bad" {
+			t.Fatalf("%v is refused: %v", bad, f)
+		}
+	}
+	if len(r.site.calls) != 1 {
+		t.Fatalf("the site heard only the owner's stand: %+v", r.site.calls)
+	}
+}
