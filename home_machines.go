@@ -42,6 +42,9 @@ package main
 //	{"t":"home_machine","req":4,"owner":7,"verb":"use","id":"hm-…","key":"fuel_cell","qty":2}
 //	{"t":"home_machine","req":5,"owner":7,"verb":"refuel|collect|take|music|check|disassemble|disassemble_full|pickup","id":"hm-…","all":true,"force":true,"on":false}
 //	{"t":"home_machine","req":6,"owner":7,"verb":"move","id":"hm-…","rx":460}
+//	{"t":"home_machine","req":7,"owner":7,"verb":"stand_assemble|install","id":"hm-…"}
+//	{"t":"home_machine","req":8,"owner":7,"verb":"add","id":"hm-…","class":"fuelmaker_core"}
+//	{"t":"home_machine","req":9,"owner":7,"verb":"assemble_full","id":"hm-…","class":"fuelmaker"}
 //
 // Server to client:
 //
@@ -104,8 +107,12 @@ var (
 	machineKeyRe   = regexp.MustCompile(`^[a-z][a-z0-9_]{1,47}$`)
 	// #781: disassemble, disassemble_full and pickup take a placed machine apart where it stands, as
 	// Glitch did (fuelmaker.js 46-420, machine_stand.js 114-505); the site does each (HomeMachines::apart).
+	// Lane partsback: stand_assemble, add, install and assemble_full put parts back on a placed stand or
+	// machine where it stands, as Glitch did (machine_stand.js 31-400, 652-740; fuelmaker.js 107-294);
+	// the site does each (HomeMachines::build), and refuses a part out of order or for another machine.
 	machineVerbs = map[string]bool{"place": true, "take": true, "use": true, "collect": true, "refuel": true, "music": true, "check": true, "move": true,
-		"disassemble": true, "disassemble_full": true, "pickup": true}
+		"disassemble": true, "disassemble_full": true, "pickup": true,
+		"stand_assemble": true, "add": true, "install": true, "assemble_full": true}
 )
 
 func init() { modules = append(modules, newHomeMachines) }
@@ -280,6 +287,11 @@ func (m *homeMachines) act(cl *Client, frame json.RawMessage) {
 		ok = ok && machineIDRe.MatchString(msg.ID) && msg.Rx != nil && *msg.Rx >= -machineRxMax && *msg.Rx <= machineRxMax
 	case "use":
 		ok = ok && machineIDRe.MatchString(msg.ID) && machineKeyRe.MatchString(msg.Key) && msg.Qty >= 1 && msg.Qty <= 999
+	case "add":
+		// The part: any class name; the site says whether it goes on next.
+		ok = ok && machineIDRe.MatchString(msg.ID) && machineKeyRe.MatchString(msg.Class)
+	case "assemble_full":
+		ok = ok && machineIDRe.MatchString(msg.ID) && machineClassRe.MatchString(msg.Class)
 	default:
 		ok = ok && machineIDRe.MatchString(msg.ID)
 	}
@@ -317,6 +329,8 @@ func (m *homeMachines) act(cl *Client, frame json.RawMessage) {
 		a.From = machineFromPos(px, py, msg.Ox, msg.Oy)
 	} else if msg.Verb == "move" {
 		a.Class, a.Fuel = "", nil
+	} else if msg.Verb == "add" || msg.Verb == "assemble_full" {
+		a.Rx, a.Fuel = nil, nil
 	} else {
 		a.Class, a.Rx, a.Fuel = "", nil, nil
 	}

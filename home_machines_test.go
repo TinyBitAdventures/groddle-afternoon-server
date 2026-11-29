@@ -590,3 +590,38 @@ func TestABackYardPlaceIsTheHousesAndReadAgainstTheYardGround(t *testing.T) {
 		t.Fatalf("a slide into a 20-segment yard reaches the site: %+v", c)
 	}
 }
+
+func TestPartsGoBackOnWhereTheyStand(t *testing.T) {
+	r := newMachineRig(t)
+	ada, _, _ := r.onHerStreet()
+	cases := []struct {
+		verb, class string
+	}{{"stand_assemble", ""}, {"add", "fuelmaker_case"}, {"install", ""}, {"assemble_full", "fuelmaker"}}
+	for i, c := range cases {
+		frame := map[string]any{"t": "home_machine", "req": i + 1, "owner": 7, "verb": c.verb, "id": "hm-00000000000000aa", "rx": 5, "fuel": 9}
+		if c.class != "" {
+			frame["class"] = c.class
+		}
+		r.do(ada, frame)
+		r.settle()
+		if a := only(t, drain(ada), "home_machine_done"); a["status"] != "settled" || a["verb"] != c.verb {
+			t.Fatalf("%s: %v", c.verb, a)
+		}
+		got := r.site.calls[i]
+		if got.Verb != c.verb || got.ID != "hm-00000000000000aa" || got.Class != c.class || got.Rx != nil || got.Fuel != nil || got.Force {
+			t.Fatalf("the site hears %s with only what it needs: %+v", c.verb, got)
+		}
+	}
+	for _, bad := range []map[string]any{
+		{"verb": "add", "id": "hm-00000000000000aa"},
+		{"verb": "add", "id": "hm-00000000000000aa", "class": "Fuelmaker Case"},
+		{"verb": "assemble_full", "id": "hm-00000000000000aa", "class": "fuelmaker_case"},
+		{"verb": "install"},
+	} {
+		bad["t"], bad["req"], bad["owner"] = "home_machine", 20, 7
+		r.do(ada, bad)
+		if f := only(t, drain(ada), "home_machine_done"); f["why"] != "bad" {
+			t.Fatalf("%v is refused: %v", bad, f)
+		}
+	}
+}
