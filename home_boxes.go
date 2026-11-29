@@ -56,16 +56,17 @@ const (
 	cabinetMoveBurst   = 8
 	cabinetMoveEvery   = time.Second
 
-	sdbTextAway = "You need to be in their house to buy that."      // ours
-	sdbTextOwn  = "That's yours already."                           // ours: the source shows the owner no purchase verb
-	sdbTextBad  = "Oops, something went wrong with that store."     // bag_furniture_sdb.js:1167
-	sdbTextZero = "You can't buy a negative/zero amount of things!" // :1155
-	sdbTextGone = "Oops, that store is no longer selling."          // :1144
-	boxTextBusy = "Hold on, that is still going through."           // ours
-	boxTextOff  = "Nobody can buy anything here right now."         // ours: no ledger to carry it
-	cabTextAway = "You need to be in their house to do that."       // ours
-	cabTextOwn  = "Your own cabinet is yours to open."              // ours: the owner's moves are their save's
-	cabTextBad  = "That did not work. Try again in a moment."       // ours
+	sdbTextAway      = "You need to be in their house to buy that."               // ours
+	sdbTextAwayTower = "You need to be on that floor of their Tower to buy that." // ours
+	sdbTextOwn       = "That's yours already."                                    // ours: the source shows the owner no purchase verb
+	sdbTextBad       = "Oops, something went wrong with that store."              // bag_furniture_sdb.js:1167
+	sdbTextZero      = "You can't buy a negative/zero amount of things!"          // :1155
+	sdbTextGone      = "Oops, that store is no longer selling."                   // :1144
+	boxTextBusy      = "Hold on, that is still going through."                    // ours
+	boxTextOff       = "Nobody can buy anything here right now."                  // ours: no ledger to carry it
+	cabTextAway      = "You need to be in their house to do that."                // ours
+	cabTextOwn       = "Your own cabinet is yours to open."                       // ours: the owner's moves are their save's
+	cabTextBad       = "That did not work. Try again in a moment."                // ours
 )
 
 var (
@@ -194,6 +195,26 @@ func (m *homeBoxes) blocked(owner, visitor int64) bool {
 
 func houseOf(owner int64) string { return houseStreetPrefix + strconv.FormatInt(owner, 10) }
 
+// towerBoxUIDBase: a Storage Display Box on a Tower floor is keyed towerBoxUIDBase x (floor + 1) + its
+// piece id (a piece's id is its room's own), one in the house by its id; the game's js/home-storage.js
+// boxSiteUid and the site's LedgerBoxes::place read the same number. Find Sellers (Austin 2026-11-29):
+// Glitch's Tower was a public home location (locations/tower.js is_public) where its SDB shops stood
+// (blog 2012-09-04, 2012-11-01), so anyone on that floor may buy; the house's boxes still need you in
+// the house.
+const towerBoxUIDBase = 1000000
+
+// boxStreet is the street a buyer must stand on for this box: the Tower floor it stands on, or the house.
+func boxStreet(owner, uid int64) string {
+	if uid < towerBoxUIDBase {
+		return houseOf(owner)
+	}
+	f := uid/towerBoxUIDBase - 1
+	if f < 0 || f >= towerFloorsMax || uid%towerBoxUIDBase == 0 {
+		return ""
+	}
+	return towerStreetPrefix + strconv.FormatInt(owner, 10) + "_" + strconv.FormatInt(f, 10)
+}
+
 // buy is purchase and sellItem for a visitor in the owner's house.
 func (m *homeBoxes) buy(cl *Client, frame json.RawMessage) {
 	if !m.allow("sdb", cl, sdbBuyBurst, sdbBuyEvery) {
@@ -223,8 +244,12 @@ func (m *homeBoxes) buy(cl *Client, frame json.RawMessage) {
 		refuse("own", sdbTextOwn)
 		return
 	}
-	if cl.Street() != houseOf(owner) {
-		refuse("away", sdbTextAway)
+	if street := boxStreet(owner, msg.UID); street == "" || cl.Street() != street {
+		if msg.UID >= towerBoxUIDBase {
+			refuse("away", sdbTextAwayTower)
+		} else {
+			refuse("away", sdbTextAway)
+		}
 		return
 	}
 	if m.blocked(owner, buyer) {
@@ -278,7 +303,7 @@ func (m *homeBoxes) bought(c sdbCall, name string, a boxAnswer) {
 		m.h.SendLocked(o, map[string]any{"t": "sdb_sold", "op": c.Op, "uid": c.UID, "buyer": map[string]any{"id": c.Buyer, "name": name}, "class": a.Class, "n": a.N, "total": a.Total})
 	}
 	changed := map[string]any{"t": "box_changed", "owner": c.Owner, "uid": c.UID, "stock": a.Stock}
-	for _, other := range m.h.StreetLocked(houseOf(c.Owner)) {
+	for _, other := range m.h.StreetLocked(boxStreet(c.Owner, c.UID)) {
 		if other.ID() != c.Buyer && other.ID() != c.Owner {
 			m.h.SendLocked(other, changed)
 		}
@@ -373,7 +398,7 @@ func (m *homeBoxes) moved(c cabinetCall, name string, a boxAnswer) {
 		m.h.SendLocked(o, changed)
 		told[c.Owner] = true
 	}
-	for _, other := range m.h.StreetLocked(houseOf(c.Owner)) {
+	for _, other := range m.h.StreetLocked(boxStreet(c.Owner, c.UID)) {
 		if !told[other.ID()] {
 			m.h.SendLocked(other, changed)
 		}
