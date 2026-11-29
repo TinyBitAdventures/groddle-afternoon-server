@@ -655,14 +655,23 @@ func stripControl(s string) string {
 	}, s)
 }
 
-// cleanChat keeps a chat line to one trimmed line of at most maxChat characters.
+// cleanChat keeps a chat line to one trimmed line of at most maxChat characters. A line cut at maxChat
+// loses a link to an item or a place it cut in half (chatLinkWrap), so no line ends in half a link.
 func cleanChat(s string) string {
 	s = strings.Join(strings.Fields(stripControl(strings.Join(strings.Fields(strings.ToValidUTF8(s, "")), " "))), " ")
 	if r := []rune(s); len(r) > maxChat {
 		s = string(r[:maxChat])
+		if strings.Count(s, chatLinkWrap)%2 != 0 {
+			s = strings.TrimRight(s[:strings.LastIndex(s, chatLinkWrap)], " ")
+		}
 	}
 	return s
 }
+
+// chatLinkWrap wraps a link to an item or a place in a chat line: "!##TS##!item|apple|Apple!##TS##!"
+// (the game's js/chat-game-links.js; Glitch's RightSideManager.as CLIENT_LINK_WRAP 76). The server
+// passes links through as words; only the game reads them.
+const chatLinkWrap = "!##TS##!"
 
 // —— Close lines and the reconnect-loop watch ——
 //
