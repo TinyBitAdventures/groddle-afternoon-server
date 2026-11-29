@@ -168,7 +168,7 @@ func TestAChallengeNobodyTakesExpiresAndGivesTheTicketBack(t *testing.T) {
 	drain(bo)
 	r.do(ada, map[string]any{"t": "race_challenge", "course": "grab_em_good"})
 	w := one(t, drain(ada), "race_waiting")
-	if w["text"] != "Waiting for other players..." || w["timeout"].(float64) != 60 || w["need"].(float64) != 1 {
+	if w["text"] != "Waiting for other players..." || w["timeout"].(float64) != 60 || w["need"].(float64) != 1 || w["got"].(float64) != 0 {
 		t.Fatalf("waiting %v", w)
 	}
 	r.do(ada, map[string]any{"t": "race_challenge", "course": "grab_em_good"})

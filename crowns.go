@@ -115,9 +115,16 @@ package main
 //
 // Server to client:
 //
-//	{"t":"crown_challenged","from":{"id","name"},"title":"Game of Crowns","text":"…","timeout":60}
+//	{"t":"crown_challenged","from":{"id","name"},"title":"Game of Crowns","text":"…","timeout":60,"got":1,"need":3[,"update":true]}
 //	{"t":"crown_unchallenged","from":7,"text":"…"}
-//	{"t":"crown_waiting","from":7,"text":"Waiting for other players...","timeout":60,"have":1,"need":3}
+//	{"t":"crown_waiting","from":7,"text":"Waiting for other players...","timeout":60,"got":1,"need":3}
+//
+// got and need are the challenge's count, as broadcastActionRequest / updateActionRequest sent them
+// (inc_requests.js 16-60, 227-244; inc_games.js 2392, 2511, 2568, 2592): need is min_players-1 and
+// never changes, got is how many have accepted. The page draws "got/need joined" (glitch-client
+// ActionRequestUI.as:91). A join or a leave short of full tells everyone on the street the new got:
+// the challenger and accepters a new crown_waiting, the rest crown_challenged with update (a page
+// changes an open challenge prompt and ignores one it has closed).
 //	{"t":"crown_failed","text":"…","refund":true|false}
 //	{"t":"crown_refused","why":"alone|busy|full|gone|street|slow|dead","text":"…"}
 //	{"t":"crown_ticket","refund":true,"text":"…"}                    the answer to crown_pending
@@ -471,7 +478,33 @@ func (m *crowns) need() int { return m.a.Players.Min - 1 }
 
 func (m *crowns) challengedMsg(inv *crownInvite) map[string]any {
 	return map[string]any{"t": "crown_challenged", "from": inv.from, "title": m.a.Title,
-		"text": inv.from.Name + " is looking for a challenger for " + m.a.Title + ".", "timeout": m.secondsLeft(inv)}
+		"text": inv.from.Name + " is looking for a challenger for " + m.a.Title + ".", "timeout": m.secondsLeft(inv),
+		"got": len(inv.opponents), "need": m.need()}
+}
+
+func (m *crowns) waitingMsg(inv *crownInvite) map[string]any {
+	return map[string]any{"t": "crown_waiting", "from": inv.from.ID, "title": m.a.Title,
+		"text": "Waiting for other players...", "timeout": m.secondsLeft(inv), "got": len(inv.opponents), "need": m.need()}
+}
+
+// count is updateActionRequest(null, got) (inc_requests.js 227-244) after games_add_opponent 2568 or
+// games_remove_opponent 2592: the whole street hears the new got, need unchanged. skip is a player
+// who just left the challenge.
+func (m *crowns) count(inv *crownInvite, skip int64) {
+	in := map[int64]bool{skip: true}
+	for _, id := range append([]int64{inv.from.ID}, crownIDs(inv.opponents)...) {
+		in[id] = true
+		if oc := m.h.ClientLocked(id); oc != nil {
+			m.h.SendLocked(oc, m.waitingMsg(inv))
+		}
+	}
+	upd := m.challengedMsg(inv)
+	upd["update"] = true
+	for _, oc := range m.h.StreetLocked(inv.street) {
+		if !in[oc.ID()] {
+			m.h.SendLocked(oc, upd)
+		}
+	}
 }
 
 func crownsPrivate(street string) bool {
@@ -559,8 +592,8 @@ func (m *crowns) open(cl *Client, street string, use map[string]any) {
 	from := cl.ID()
 	delete(m.fates, from) // a new ticket: the last challenge's fate is told
 	inv.stop = m.h.After(crownsInviteTimeout, func() { m.expire(from, inv) })
-	waiting := map[string]any{"t": "crown_waiting", "from": from, "title": m.a.Title,
-		"text": "Waiting for other players...", "timeout": m.secondsLeft(inv), "have": 0, "need": m.need(), "ticket": crownsTicket}
+	waiting := m.waitingMsg(inv)
+	waiting["ticket"] = crownsTicket
 	if use != nil {
 		waiting["use"] = use
 	}
@@ -634,14 +667,8 @@ func (m *crowns) accept(cl *Client, frame json.RawMessage) {
 	inv.opponents = append(inv.opponents, crownRef{cl.ID(), cl.Name()})
 	m.joined[cl.ID()] = msg.From
 	if len(inv.opponents) < m.need() {
-		// games_add_opponent 2569-2579: the accepter waits too.
-		need := m.need() - len(inv.opponents)
-		for _, id := range append([]int64{inv.from.ID}, crownIDs(inv.opponents)...) {
-			if oc := m.h.ClientLocked(id); oc != nil {
-				m.h.SendLocked(oc, map[string]any{"t": "crown_waiting", "from": inv.from.ID, "title": m.a.Title,
-					"text": "Waiting for other players...", "timeout": m.secondsLeft(inv), "have": len(inv.opponents), "need": need})
-			}
-		}
+		// games_add_opponent 2568-2579: the accepter waits too, and the street hears the new count.
+		m.count(inv, 0)
 		return
 	}
 	// Full (2507-2559): the street's request closes and everyone starts in 5 s.
@@ -1626,6 +1653,7 @@ func (m *crowns) onLeave(cl *Client, street string) {
 					break
 				}
 			}
+			m.count(inv, id)
 		}
 	}
 	if mt := m.matchOf[id]; mt != nil && street == mt.street {

@@ -209,7 +209,7 @@ func TestMayhemJoinFillsOneGameAndNeedsFour(t *testing.T) {
 		t.Fatalf("di %v", rm)
 	}
 	look := one(t, drain(ed), "mayhem_looking")
-	if look["text"] != "Di wants to play Math Mayhem. Need 1 more." || look["need"].(float64) != 1 {
+	if look["text"] != "Di wants to play Math Mayhem." || look["got"].(float64) != 3 || look["need"].(float64) != 3 {
 		t.Fatalf("looking %v", look)
 	}
 	if p := one(t, drain(cls[0]), "mayhem_players"); p["text"] != "Di joined Math Mayhem." {

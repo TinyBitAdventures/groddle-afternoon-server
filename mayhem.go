@@ -53,6 +53,9 @@ package main
 //     is taken out; a new player in the arena must click before it starts.
 //   - The street a player joins from hears that they want a game (as
 //     crowns.go's challenge, inc_games.js 2392), and anyone there can join.
+//     It carries a challenge's count (broadcastActionRequest's got and need,
+//     drawn "got/need joined" by glitch-client ActionRequestUI.as:91): need
+//     min_players-1, got the others already in that game.
 //   - A member who drops has mayhemGrace to come back; a game ends by itself
 //     after mayhemMaxLife.
 //   - Each touch reach has mayhemSlack more across, because positions arrive
@@ -77,7 +80,7 @@ package main
 //
 //	{"t":"mayhem_room","room":"…","street":"MAYHEM_…","title":"Math Mayhem","slot":0,"spawn":[x,y],"players":[{"id","name"}],"min":4,"max":20,"autoLeave":120}
 //	{"t":"mayhem_refused","why":"busy|street|dead|slow|full","text":"…"}
-//	{"t":"mayhem_looking","from":{"id","name"},"text":"…","need":2}     to the joiner's street
+//	{"t":"mayhem_looking","from":{"id","name"},"text":"…","got":2,"need":3}     to the joiner's street
 //	{"t":"mayhem_players","room":"…","players":[…],"ready":[7],"need":2,"text":"…"}
 //	{"t":"mayhem_soon","room":"…","in":5000,"text":"YAY! THE GAME IS STARTING SOON."}
 //	{"t":"mayhem_countdown","room":"…","round":1,"in":4000,"players":[…]}
@@ -453,16 +456,11 @@ func (m *mayhem) join(cl *Client, _ json.RawMessage) {
 	m.h.SendLocked(cl, map[string]any{"t": "mayhem_room", "room": rm.id, "street": rm.street, "title": m.a.Title,
 		"slot": slot, "spawn": []float64{sx, sy}, "players": m.namesJSON(rm), "min": m.a.Players.Min, "max": m.a.Players.Max,
 		"autoLeave": int(mayhemAutoLeave.Seconds())})
-	need := m.need(rm)
 	m.sendRoom(rm, m.playersMsg(rm, cl.Name()+" joined "+m.a.Title+"."), id)
-	// The street hears (ours, as a crowns challenge): anyone there can join.
+	// The street hears (ours, as a crowns challenge): anyone there can join. The count is a challenge's
+	// (inc_games.js 2392): need min_players-1, got the others in the game.
 	m.h.BroadcastStreetLocked(street, map[string]any{"t": "mayhem_looking", "from": mem.mayhemRef, "title": m.a.Title,
-		"text": cl.Name() + " wants to play " + m.a.Title + "." + func() string {
-			if need > 0 {
-				return " Need " + itoa(need) + " more."
-			}
-			return ""
-		}(), "need": need}, id)
+		"text": cl.Name() + " wants to play " + m.a.Title + ".", "got": len(rm.live()) - 1, "need": m.a.Players.Min - 1}, id)
 	log.Printf("mayhem %s: %s joined (%d)", rm.id, cl.Name(), len(rm.live()))
 }
 

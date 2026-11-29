@@ -107,19 +107,27 @@ func (r *crownRig) four() ([]*Client, map[string]any) {
 	}
 	r.do(cls[0], map[string]any{"t": "crown_challenge"})
 	w := one(r.t, drain(cls[0]), "crown_waiting")
-	if w["need"].(float64) != 3 || w["text"] != "Waiting for other players..." {
+	if w["need"].(float64) != 3 || w["got"].(float64) != 0 || w["text"] != "Waiting for other players..." {
 		r.t.Fatalf("waiting %v", w)
 	}
 	ch := one(r.t, drain(cls[1]), "crown_challenged")
-	if ch["text"] != "Ada is looking for a challenger for Game of Crowns." {
-		r.t.Fatalf("challenge text %v", ch["text"])
+	if ch["text"] != "Ada is looking for a challenger for Game of Crowns." || ch["got"].(float64) != 0 || ch["need"].(float64) != 3 {
+		r.t.Fatalf("challenge %v", ch)
 	}
 	drain(cls[2])
 	drain(cls[3])
 	r.do(cls[1], map[string]any{"t": "crown_accept", "from": 1})
-	if w := one(r.t, drain(cls[1]), "crown_waiting"); w["need"].(float64) != 2 {
-		r.t.Fatalf("bo waits for 2 more: %v", w)
+	// updateActionRequest(null, got): need stays min_players-1, got counts the accepters.
+	if w := one(r.t, drain(cls[1]), "crown_waiting"); w["need"].(float64) != 3 || w["got"].(float64) != 1 {
+		r.t.Fatalf("bo waits, 1/3 joined: %v", w)
 	}
+	if w := one(r.t, drain(cls[0]), "crown_waiting"); w["need"].(float64) != 3 || w["got"].(float64) != 1 {
+		r.t.Fatalf("ada hears 1/3 joined: %v", w)
+	}
+	if u := one(r.t, drain(cls[2]), "crown_challenged"); u["update"] != true || u["got"].(float64) != 1 || u["need"].(float64) != 3 {
+		r.t.Fatalf("cy's challenge prompt counts 1/3: %v", u)
+	}
+	drain(cls[3])
 	r.do(cls[2], map[string]any{"t": "crown_accept", "from": 1})
 	r.do(cls[3], map[string]any{"t": "crown_accept", "from": 1})
 	st := one(r.t, drain(cls[0]), "crown_starting")
@@ -536,5 +544,68 @@ func TestACrownsChallengeSpendsATicketTheLedgerHolds(t *testing.T) {
 	}
 	if len(*got) != 1 || !sameCredit((*got)[0], creditEvent{User: 1, Why: "race", Got: creditItem(crownsTicket, 1)}) {
 		t.Fatalf("the ticket back: %+v", *got)
+	}
+}
+
+// glitch-client ActionRequestUI.as:91 draws "got/need joined": need stays min_players-1 and got
+// follows games_add_opponent / games_remove_opponent (inc_games.js 2568, 2592) for the whole street.
+func TestAChallengeCountsWhoJoinedForTheWholeStreet(t *testing.T) {
+	r := newCrownRig(t)
+	var cls []*Client
+	for i := 0; i < 4; i++ {
+		cl := r.hub.Connect(Claims{Sub: int64(i + 1), Name: crownNames[i]})
+		r.at(cl, "GA1", float64(i*50), 0)
+		cls = append(cls, cl)
+	}
+	for _, cl := range cls {
+		drain(cl)
+	}
+	r.do(cls[0], map[string]any{"t": "crown_challenge"})
+	drain(cls[0])
+	for _, cl := range cls[1:] {
+		if ch := one(t, drain(cl), "crown_challenged"); ch["got"].(float64) != 0 || ch["need"].(float64) != 3 {
+			t.Fatalf("0/3 joined: %v", ch)
+		}
+	}
+	r.do(cls[1], map[string]any{"t": "crown_accept", "from": 1})
+	r.do(cls[2], map[string]any{"t": "crown_accept", "from": 1})
+	for _, cl := range cls[:3] {
+		var last map[string]any
+		for _, m := range drain(cl) {
+			if m["t"] == "crown_waiting" {
+				last = m
+			}
+		}
+		if last == nil || last["got"].(float64) != 2 || last["need"].(float64) != 3 {
+			t.Fatalf("%s waits at 2/3 joined: %v", cl.Name(), last)
+		}
+	}
+	var upd map[string]any
+	for _, m := range drain(cls[3]) {
+		if m["t"] == "crown_challenged" {
+			upd = m
+		}
+	}
+	if upd == nil || upd["update"] != true || upd["got"].(float64) != 2 || upd["need"].(float64) != 3 {
+		t.Fatalf("di's prompt reads 2/3 joined: %v", upd)
+	}
+	// Bo walks off: he is out of the challenge and the street counts 1/3 again.
+	r.at(cls[1], "GA2", 0, 0)
+	if w := one(t, drain(cls[0]), "crown_waiting"); w["got"].(float64) != 1 || w["need"].(float64) != 3 {
+		t.Fatalf("ada back at 1/3: %v", w)
+	}
+	if u := one(t, drain(cls[3]), "crown_challenged"); u["update"] != true || u["got"].(float64) != 1 {
+		t.Fatalf("di back at 1/3: %v", u)
+	}
+	for _, m := range drain(cls[1]) {
+		if m["t"] == "crown_waiting" || m["t"] == "crown_challenged" {
+			t.Fatalf("bo left, yet hears %v", m)
+		}
+	}
+	// A newcomer hears the open challenge with the count as it stands.
+	ed := r.hub.Connect(Claims{Sub: 5, Name: "Ed"})
+	r.at(ed, "GA1", 0, 0)
+	if ch := one(t, drain(ed), "crown_challenged"); ch["got"].(float64) != 1 || ch["need"].(float64) != 3 || ch["update"] != nil {
+		t.Fatalf("ed hears 1/3: %v", ch)
 	}
 }
