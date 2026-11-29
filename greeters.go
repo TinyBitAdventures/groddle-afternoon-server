@@ -20,6 +20,7 @@ package main
 // Server to client:
 //
 //	{"t":"greeter_state","gr":"f|t|","muted":true,"greeting":false}   after a mute, a change of status, entering or leaving a greeting location
+//	                                               "muted" only once the player's game has said its saved mute on this socket
 //	{"t":"greeter_refused","text":"You can't do that yet."}
 //	{"t":"greeter_available","free":2,"here":false}
 //	{"t":"greeter_summon_refused","why":"here|street|open","text":"…"}
@@ -199,8 +200,9 @@ type greeters struct {
 	secret []byte
 
 	override map[int64]greeterWord // the site's signed call
-	unmuted  map[int64]bool
-	paged    map[int64]string // greeter -> the uid of the page open to them
+	unmuted  map[int64]bool        // this socket's unmute: the player's game says it from the save on connect
+	heard    map[int64]bool        // the player's game has said its mute on this socket
+	paged    map[int64]string      // greeter -> the uid of the page open to them
 	summons  map[int64]*greeterSummons
 	byUID    map[string]int64 // summons uid -> new player
 	backups  map[string]*greeterBackup
@@ -234,7 +236,7 @@ func newGreeters(h *Hub) Module {
 		}
 		secret, _ = readSecret(path)
 	}
-	return &greeters{h: h, secret: secret, override: map[int64]greeterWord{}, unmuted: map[int64]bool{}, paged: map[int64]string{},
+	return &greeters{h: h, secret: secret, override: map[int64]greeterWord{}, unmuted: map[int64]bool{}, heard: map[int64]bool{}, paged: map[int64]string{},
 		summons: map[int64]*greeterSummons{}, byUID: map[string]int64{}, backups: map[string]*greeterBackup{}, ended: map[string]endedPage{},
 		greets: map[int64]*greet{}, lastBack: map[int64]time.Time{}, rates: map[int64]*bucket{}, greeting: map[int64]bool{}, sentGr: map[int64]string{},
 		shuffle: func(ids []int64) { mrand.Shuffle(len(ids), func(i, j int) { ids[i], ids[j] = ids[j], ids[i] }) },
@@ -274,6 +276,19 @@ func (m *greeters) gr(id int64) string {
 }
 
 func (m *greeters) isGreeter(id int64) bool { return m.gr(id) != "" }
+
+// known: the site's word on id has reached this server (a live signed list or an administrator's call).
+func (m *greeters) known(id int64) bool {
+	if _, ok := m.override[id]; ok {
+		return true
+	}
+	fn, ok := m.h.ProvidedLocked("channels.greeter").(func(int64) (string, int64, bool))
+	if !ok {
+		return false
+	}
+	_, _, has := fn(id)
+	return has
+}
 
 func (m *greeters) inRoom(id int64) bool {
 	fn, ok := m.h.ProvidedLocked("channels.inRoom").(func(string, int64) bool)
@@ -372,12 +387,18 @@ func (m *greeters) uid(prefix string, id int64) string {
 	return prefix + "-" + strconv.FormatInt(id, 10) + "-" + strconv.Itoa(m.seq)
 }
 
-// state tells cl their status, mute and place.
+// state tells cl their status, mute and place. The mute is the player's setting, kept in their save:
+// until their game has said it on this socket, the server has no word on it and sends none (a
+// default "muted" here once overwrote an unmuted badge on every reload).
 func (m *greeters) state(cl *Client) {
 	id := cl.ID()
 	g := m.greetingStreet(cl.Street())
 	m.greeting[id] = g
-	m.h.SendLocked(cl, map[string]any{"t": "greeter_state", "gr": m.gr(id), "muted": !m.unmuted[id], "greeting": g})
+	msg := map[string]any{"t": "greeter_state", "gr": m.gr(id), "greeting": g}
+	if m.heard[id] {
+		msg["muted"] = !m.unmuted[id]
+	}
+	m.h.SendLocked(cl, msg)
 }
 
 // refreshPlace tells each greeter on street whose place changed (a greeting location or not).
@@ -444,6 +465,7 @@ func (m *greeters) mute(cl *Client, frame json.RawMessage) {
 		return
 	}
 	id := cl.ID()
+	m.heard[id] = true
 	if *msg.Muted {
 		delete(m.unmuted, id)
 	} else {
@@ -452,6 +474,12 @@ func (m *greeters) mute(cl *Client, frame json.RawMessage) {
 			m.unmuted[id] = true
 		case "t":
 			m.h.SendLocked(cl, map[string]any{"t": "greeter_refused", "text": greeterTextTrainee})
+		case "":
+			// A game says its saved unmute as the socket opens, often before the groups list: kept
+			// until the list comes (statusChanged drops it for anyone the list makes no full greeter).
+			if !m.known(id) {
+				m.unmuted[id] = true
+			}
 		}
 	}
 	m.sentGr[id] = m.gr(id)
@@ -872,6 +900,7 @@ func (m *greeters) disconnected(cl *Client) {
 	}
 	delete(m.paged, id)
 	delete(m.unmuted, id)
+	delete(m.heard, id)
 	delete(m.rates, id)
 	delete(m.greeting, id)
 	delete(m.sentGr, id)

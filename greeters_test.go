@@ -483,3 +483,60 @@ func TestGreetersRoster(t *testing.T) {
 		t.Fatalf("roster %v", ro)
 	}
 }
+
+// The badge's mute is the player's save: a reconnecting graduate's game says "unmuted" as the socket
+// opens, often before the groups list; the server keeps it, and never sends a default "muted" first.
+func TestGreetersUnmuteSurvivesReconnect(t *testing.T) {
+	r := newGreeterRig(t)
+	fay := r.ready(2, "Fay", "GA")
+	if !r.g.isFree(fay) {
+		t.Fatal("not free before the reconnect")
+	}
+	r.hub.Disconnect(fay)
+
+	// The game's unmute first, then the groups list.
+	cl := r.hub.Connect(Claims{Sub: 2, Name: "Fay"})
+	r.do(cl, map[string]any{"t": "greeter_mute", "muted": false})
+	r.do(cl, map[string]any{"t": "groups_watch", "token": chanSign(chanTestSecret, map[string]any{"k": "groups", "sub": 2, "g": "", "c": "global,help,greeters", "gr": "f", "s": "", "iat": r.now.Unix(), "exp": r.now.Add(time.Hour).Unix()})})
+	r.do(cl, map[string]any{"t": "channel_join", "channel": "greeters"})
+	r.at(cl, "GA", 0, 0)
+	for _, st := range kinds(drain(cl), "greeter_state") {
+		if st["muted"] == true {
+			t.Fatalf("a muted state after the game said unmuted: %v", st)
+		}
+	}
+	if !r.g.isFree(cl) {
+		t.Fatal("the unmute said before the groups list was lost")
+	}
+	r.hub.Disconnect(cl)
+
+	// The groups list first: the state on connect carries no mute until the game says it.
+	cl = r.player(2, "Fay", "f")
+	st := kinds(drain(cl), "greeter_state")
+	if len(st) == 0 {
+		t.Fatal("no greeter_state on connect")
+	}
+	for _, s := range st {
+		if _, has := s["muted"]; has {
+			t.Fatalf("a mute the player never said: %v", s)
+		}
+	}
+	r.do(cl, map[string]any{"t": "greeter_mute", "muted": false})
+	if s := greeterOne(t, drain(cl), "greeter_state"); s["muted"] != false || s["gr"] != "f" {
+		t.Fatalf("state %v", s)
+	}
+
+	// An early unmute from someone the list makes no full greeter is dropped.
+	tam := r.hub.Connect(Claims{Sub: 3, Name: "Tam"})
+	r.do(tam, map[string]any{"t": "greeter_mute", "muted": false})
+	r.do(tam, map[string]any{"t": "groups_watch", "token": chanSign(chanTestSecret, map[string]any{"k": "groups", "sub": 3, "g": "", "c": "global,help,greeters", "gr": "t", "s": "", "iat": r.now.Unix(), "exp": r.now.Add(time.Hour).Unix()})})
+	if r.g.unmuted[3] {
+		t.Fatal("a trainee kept an early unmute")
+	}
+	nia := r.hub.Connect(Claims{Sub: 1, Name: "Nia"})
+	r.do(nia, map[string]any{"t": "groups_watch", "token": chanSign(chanTestSecret, map[string]any{"k": "groups", "sub": 1, "g": "", "c": "global,help", "s": "", "iat": r.now.Unix(), "exp": r.now.Add(time.Hour).Unix()})})
+	r.do(nia, map[string]any{"t": "greeter_mute", "muted": false})
+	if r.g.unmuted[1] {
+		t.Fatal("a non-greeter kept an unmute")
+	}
+}
