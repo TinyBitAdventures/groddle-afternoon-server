@@ -169,7 +169,7 @@ func (m *homes) Register(r *Registry) {
 		}
 		m.called[visitor][owner] = m.h.Now().Add(homeSummonLife)
 		// G1018: the site shows the house to someone the owner summoned into it.
-		if proof := m.insideProof(visitor, owner); proof != "" {
+		if proof := m.insideProof(visitor, owner, placeHouse); proof != "" {
 			m.send(visitor, map[string]any{"t": "home_inside", "owner": owner, "inside": proof})
 		}
 	})
@@ -318,6 +318,7 @@ func doorOwner(street string) (owner int64, house bool) {
 // —— Tokens ——
 
 type homeClaims struct {
+	At  string `json:"at"` // a let-in proof's place (insideProof)
 	K   string `json:"k"`
 	Sub int64  `json:"sub"`
 	O   int64  `json:"o"`
@@ -389,13 +390,15 @@ func (m *homes) ownerName(owner int64, p *homePass) string {
 	return "The owner"
 }
 
-// insideProof is the let-in proof for the site (G1018), or "" with no secret.
-func (m *homes) insideProof(visitor, owner int64) string {
+// insideProof is the let-in proof for the site (G1018) for one place, or "" with no secret: "at" names
+// it (placeHouse: the house and its back yard; placeApartment: the apartment), so the site shows the
+// visitor what stands in the place they were let into and nothing else (Neighbours::insidePlace).
+func (m *homes) insideProof(visitor, owner int64, place string) string {
 	if len(m.secret) == 0 {
 		return ""
 	}
 	now := m.h.Now()
-	raw, _ := json.Marshal(map[string]any{"k": "house_in", "sub": visitor, "o": owner, "iat": now.Unix(), "exp": now.Add(homeInLife).Unix()})
+	raw, _ := json.Marshal(map[string]any{"k": "house_in", "sub": visitor, "o": owner, "at": place, "iat": now.Unix(), "exp": now.Add(homeInLife).Unix()})
 	body := base64.RawURLEncoding.EncodeToString(raw)
 	mac := hmac.New(sha256.New, m.secret)
 	mac.Write([]byte(body))
@@ -405,11 +408,6 @@ func (m *homes) insideProof(visitor, owner int64) string {
 // letIn: the owner, online, let visitor into place (placeHouse, placeApartment) this session (house_auth).
 func (m *homes) letIn(owner, visitor int64, place string) bool {
 	return m.authed[owner][visitor][place] && m.h.ClientLocked(owner) != nil
-}
-
-// letInAnywhere: let into the house or the apartment (the site's let-in proof shows the home either way).
-func (m *homes) letInAnywhere(owner, visitor int64) bool {
-	return m.letIn(owner, visitor, placeHouse) || m.letIn(owner, visitor, placeApartment)
 }
 
 // knockPlace is the door a knock is on, read from where the knocker stands on this server, never from
@@ -497,7 +495,9 @@ func (m *homes) gate(cl *Client, street string) (bool, string, string) {
 	if apartment {
 		place = placeApartment
 	}
-	if !house || p.key || m.letIn(owner, cl.ID(), place) {
+	// A house key opens the house, not the apartment: Glitch kept keys per place (inc_acl_keys.js
+	// acl_keys_player_has_key reads this location's own keys), and the keyring gives house keys only.
+	if !house || (p.key && !apartment) || m.letIn(owner, cl.ID(), place) {
 		return true, "", ""
 	}
 	// Nothing else opens the apartment: no walk between floors, no summons (those are the house's).
@@ -543,7 +543,7 @@ func (m *homes) joined(cl *Client) {
 	if o, in := doorOwner(from); in && o == owner {
 		return
 	}
-	if p := m.pass(cl.ID(), owner); p != nil && p.key {
+	if p := m.pass(cl.ID(), owner); p != nil && p.key && apartmentOwner(cl.Street()) == 0 {
 		m.send(owner, map[string]any{"t": "home_entered", "id": cl.ID(), "name": cl.Name(), "text": cl.Name() + homeTextEntered})
 	}
 }
@@ -576,7 +576,8 @@ func (m *homes) disconnected(cl *Client) {
 	// R5: every floor of the house ("<name> went offline, so you are outside again" upstairs too), and the apartment.
 	for _, street := range append(houseStreets(id), apartmentStreet(id)) {
 		for _, o := range m.h.StreetLocked(street) {
-			if p := m.pass(o.ID(), id); p != nil && p.key {
+			// A key keeps a holder in the house; in the apartment they stood only by being let in.
+			if p := m.pass(o.ID(), id); p != nil && p.key && apartmentOwner(street) == 0 {
 				continue
 			}
 			m.out(o, id, "owner_left")
@@ -617,8 +618,12 @@ func (m *homes) passMsg(cl *Client, frame json.RawMessage) {
 	}
 	m.passes[cl.ID()][c.O] = &homePass{name: cleanName(c.Nm), key: c.Key == 1, exp: exp}
 	ok := map[string]any{"t": "home_pass_ok", "owner": c.O, "key": c.Key == 1}
-	if c.Key != 1 && m.letInAnywhere(c.O, cl.ID()) {
-		ok["inside"] = m.insideProof(cl.ID(), c.O)
+	// Each place they are let into has its own proof: the house's (or a key's) as "inside", the apartment's as "insideApt".
+	if c.Key != 1 && m.letIn(c.O, cl.ID(), placeHouse) {
+		ok["inside"] = m.insideProof(cl.ID(), c.O, placeHouse)
+	}
+	if m.letIn(c.O, cl.ID(), placeApartment) {
+		ok["insideApt"] = m.insideProof(cl.ID(), c.O, placeApartment)
 	}
 	m.h.SendLocked(cl, ok)
 }
@@ -658,11 +663,13 @@ func (m *homes) knock(cl *Client, frame json.RawMessage) {
 		return
 	}
 	owner := m.h.ClientLocked(o)
-	if p.key || (owner != nil && m.authed[o][cl.ID()][place]) {
+	// A house key opens the house's door only; at the apartment's a key-holder knocks like anyone.
+	key := p.key && place == placeHouse
+	if key || (owner != nil && m.authed[o][cl.ID()][place]) {
 		open := map[string]any{"t": "home_open", "owner": o, "why": "key", "at": place}
-		if !p.key {
+		if !key {
 			open["why"] = "let_in"
-			open["inside"] = m.insideProof(cl.ID(), o)
+			open["inside"] = m.insideProof(cl.ID(), o, place)
 		}
 		m.h.SendLocked(cl, open)
 		return
@@ -736,7 +743,7 @@ func (m *homes) answer(cl *Client, frame json.RawMessage) {
 		m.authed[cl.ID()][msg.ID] = map[string]bool{}
 	}
 	m.authed[cl.ID()][msg.ID][place] = true
-	m.send(msg.ID, map[string]any{"t": "home_let_in", "owner": map[string]any{"id": cl.ID(), "name": cl.Name()}, "at": place, "text": cl.Name() + homeTextLetIn, "inside": m.insideProof(msg.ID, cl.ID())})
+	m.send(msg.ID, map[string]any{"t": "home_let_in", "owner": map[string]any{"id": cl.ID(), "name": cl.Name()}, "at": place, "text": cl.Name() + homeTextLetIn, "inside": m.insideProof(msg.ID, cl.ID(), place)})
 }
 
 // keyTell is acl_keys_grant_receive 44-65 (a key given) and acl_keys_remove 67-81 (taken back).

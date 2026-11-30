@@ -645,39 +645,45 @@ func TestTheApartmentKeepsTheHousesDoor(t *testing.T) {
 	if got := buddyKinds(drain(bo)); got != "error:home_locked" {
 		t.Fatalf("no key: %s", got)
 	}
+	// A house key is the house's (Glitch kept keys per place: inc_acl_keys.js acl_keys_player_has_key).
 	r.join(cy, "APT_7")
-	if f := drain(cy); f[0]["t"] != "street" {
-		t.Fatalf("a key opens the apartment: %v", f)
+	if got := buddyKinds(drain(cy)); got != "error:home_locked" {
+		t.Fatalf("a house key does not open the apartment: %s", got)
 	}
-	if got := buddyKinds(drain(ada)); got != "joined,home_entered" {
-		t.Fatalf("Ada hears Cy come in: %s", got)
-	}
+	r.atAptDoor(cy, 7)
+	r.do(cy, map[string]any{"t": "home_knock", "owner": 7})
+	only(t, drain(cy), "home_knock_sent")
+	only(t, drain(ada), "home_knocked")
+	r.do(ada, map[string]any{"t": "home_answer", "id": 11, "allow": false})
+	drain(cy)
 	// Ada in her apartment is at home: Bo's knock at its door, in its hall, reaches her.
 	r.atAptDoor(bo, 7)
 	r.do(bo, map[string]any{"t": "home_knock", "owner": 7})
 	only(t, drain(bo), "home_knock_sent")
 	only(t, drain(ada), "home_knocked")
 	r.do(ada, map[string]any{"t": "home_answer", "id": 9, "allow": true})
-	if f := only(t, drain(bo), "home_let_in"); f["at"] != placeApartment {
+	f := only(t, drain(bo), "home_let_in")
+	if f["at"] != placeApartment {
 		t.Fatalf("let into the apartment: %v", f)
+	}
+	if c := insideClaims(t, f["inside"].(string)); c.At != placeApartment || c.Sub != 9 || c.O != 7 {
+		t.Fatalf("the site's proof names the apartment: %+v", c)
+	}
+	// A fresh pass while let in brings the apartment's proof, not the house's.
+	r.pass(bo, 7, "Ada", false)
+	if ok := only(t, drain(bo), "home_pass_ok"); ok["inside"] != nil || ok["insideApt"] == nil || insideClaims(t, ok["insideApt"].(string)).At != placeApartment {
+		t.Fatalf("pass ok: %v", ok)
 	}
 	r.join(bo, "APT_7")
 	if f := drain(bo); f[0]["t"] != "street" {
 		t.Fatalf("let in: %v", f)
 	}
+	if got := buddyKinds(drain(ada)); got != "joined" {
+		t.Fatalf("a let-in visitor's coming in is no key-holder's: %s", got)
+	}
 	r.hub.Disconnect(ada)
 	if got := buddyKinds(drain(bo)); got != "left,home_out" || bo.Street() != "" {
 		t.Fatalf("Bo goes out of the apartment: %s (%q)", got, bo.Street())
-	}
-	if cy.Street() != "APT_7" {
-		t.Fatalf("Cy has a key and stays: %q", cy.Street())
-	}
-	ada = r.connect(7, "Ada")
-	drain(cy)
-	r.do(ada, map[string]any{"t": "home_key_tell", "token": r.keyProof(7, 11, false)})
-	frames := drain(cy)
-	if got := buddyKinds(frames); got != "home_key,home_out" || cy.Street() != "" {
-		t.Fatalf("Cy's key taken back in the apartment: %v (%q)", frames, cy.Street())
 	}
 }
 
@@ -731,8 +737,8 @@ func TestALetInOpensOnlyThePlaceKnockedOn(t *testing.T) {
 	only(t, drain(bo), "home_knock_sent")
 	only(t, drain(ada), "home_knocked")
 	r.do(ada, map[string]any{"t": "home_answer", "id": 9, "allow": true})
-	if f := only(t, drain(bo), "home_let_in"); f["at"] != placeHouse {
-		t.Fatalf("let into the house: %v", f)
+	if f := only(t, drain(bo), "home_let_in"); f["at"] != placeHouse || insideClaims(t, f["inside"].(string)).At != placeHouse {
+		t.Fatalf("let into the house, its proof the house's: %v", f)
 	}
 	r.join(bo, house(7))
 	if f := drain(bo); f[0]["t"] != "street" {
