@@ -20,6 +20,7 @@ import (
 	"flag"
 	"log"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -92,6 +93,21 @@ func newProofJournal(path string, now func() time.Time) *proofJournal {
 		log.Printf("proofs %s: %d one-use proofs still live after the restart", path, len(p.spent))
 	}
 	return p
+}
+
+// liveIDs is the ids of kind not yet expired by now (unix seconds): homes.go reads its key changes back
+// from them, so a key taken back stays taken back across a restart.
+func (p *proofJournal) liveIDs(kind string, now int64) []string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	var out []string
+	pre := kind + "\x00"
+	for k, e := range p.spent {
+		if e >= now && strings.HasPrefix(k, pre) {
+			out = append(out, k[len(pre):])
+		}
+	}
+	return out
 }
 
 // spend takes proof id of kind once: true the first time, false when it was spent before and

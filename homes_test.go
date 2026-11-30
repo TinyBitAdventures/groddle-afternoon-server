@@ -22,19 +22,21 @@ type homesRig struct {
 	hub    *Hub
 	m      *homes
 	ign    *fakeIgnores
+	quart  *fakeQuarter
 	now    time.Time
 	timers []*rigTimer
 	n      int
 }
 
 func newHomesRig(t *testing.T) *homesRig {
-	r := &homesRig{t: t, now: time.Unix(1_700_000_000, 0), ign: &fakeIgnores{ign: map[[2]int64]bool{}}}
+	r := &homesRig{t: t, now: time.Unix(1_700_000_000, 0), ign: &fakeIgnores{ign: map[[2]int64]bool{}}, quart: &fakeQuarter{held: map[string]int{}}}
 	savedSecret := homesSecretForTest
 	homesSecretForTest = homesTestSecret
 	saved := modules
 	modules = []moduleFactory{
 		func(h *Hub) Module { r.m = newHomes(h).(*homes); return r.m },
 		func(h *Hub) Module { return r.ign },
+		func(h *Hub) Module { return r.quart },
 	}
 	r.hub = NewHub(func() time.Time { return r.now })
 	modules = saved
@@ -92,6 +94,22 @@ func (r *homesRig) keyProof(owner, holder int64, on bool) string {
 		o = 1
 	}
 	return signBuddy(homesTestSecret, map[string]any{"k": "house_key", "sub": owner, "to": holder, "on": o, "iat": r.now.Unix(), "exp": r.now.Add(time.Minute).Unix(), "n": "n" + strconv.Itoa(r.n)})
+}
+
+// atDoor stands cl at owner's house door, on their home street (homes.go knockPlace reads the door from it).
+func (r *homesRig) atDoor(cl *Client, owner int64) {
+	r.join(cl, home(owner))
+	drain(cl)
+}
+
+// fakeQuarter stands in for quarter.go's quarter.heldOn: {street, owner} -> the door they hold there, on an apartment floor.
+type fakeQuarter struct{ held map[string]int }
+
+func (f *fakeQuarter) Register(r *Registry) {
+	r.Provide("quarter.heldOn", func(street string, owner int64) (int, bool) {
+		lot := f.held[street+"#"+strconv.FormatInt(owner, 10)]
+		return lot, lot > 0
+	})
 }
 
 func home(id int64) string  { return "HOME_" + strconv.FormatInt(id, 10) }
@@ -208,6 +226,7 @@ func TestKnockingAnsweredYes(t *testing.T) {
 	r := newHomesRig(t)
 	ada, bo := r.connect(7, "Ada"), r.connect(9, "Bo")
 	r.pass(bo, 7, "Ada", false)
+	r.atDoor(bo, 7) // knocks come from the owner's home street, at the house's door
 	drain(bo)
 	// Ada is out in the world: not at home.
 	r.join(ada, "GA5101HF7F429V5")
@@ -218,6 +237,7 @@ func TestKnockingAnsweredYes(t *testing.T) {
 	}
 	r.join(ada, home(7))
 	drain(ada)
+	drain(bo)
 	r.do(bo, map[string]any{"t": "home_knock", "owner": 7})
 	if f := only(t, drain(bo), "home_knock_sent"); f["text"] != "Ok! We'll let you know if they answer the door" {
 		t.Fatalf("sent: %v", f)
@@ -260,6 +280,7 @@ func TestAKnockNobodyAnswers(t *testing.T) {
 	r := newHomesRig(t)
 	ada, bo := r.connect(7, "Ada"), r.connect(9, "Bo")
 	r.pass(bo, 7, "Ada", false)
+	r.atDoor(bo, 7) // knocks come from the owner's home street, at the house's door
 	r.join(ada, house(7))
 	drain(ada)
 	drain(bo)
@@ -295,6 +316,7 @@ func TestKnockingOnAnOfflineOrBlockingOwner(t *testing.T) {
 		t.Fatalf("no pass: %v", f)
 	}
 	r.pass(bo, 7, "Ada", false)
+	r.atDoor(bo, 7) // knocks come from the owner's home street, at the house's door
 	drain(bo)
 	r.do(bo, map[string]any{"t": "home_knock", "owner": 7})
 	if f := only(t, drain(bo), "home_refused"); f["why"] != "offline" || f["text"] != "The owner of this location (Ada) is currently offline" {
@@ -352,6 +374,7 @@ func TestAnOwnerGoingOfflineEmptiesTheHouseButKeyHolders(t *testing.T) {
 	ada, bo, cy := r.connect(7, "Ada"), r.connect(9, "Bo"), r.connect(11, "Cy")
 	r.join(ada, house(7))
 	r.pass(bo, 7, "Ada", false)
+	r.atDoor(bo, 7) // knocks come from the owner's home street, at the house's door
 	r.pass(cy, 7, "Ada", true)
 	drain(bo)
 	r.do(bo, map[string]any{"t": "home_knock", "owner": 7})
@@ -520,6 +543,7 @@ func TestLetInAndSummonedVisitorsGoUpstairs(t *testing.T) {
 	ada, bo, cy := r.connect(7, "Ada"), r.connect(9, "Bo"), r.connect(11, "Cy")
 	r.join(ada, house(7))
 	r.pass(bo, 7, "Ada", false)
+	r.atDoor(bo, 7) // knocks come from the owner's home street, at the house's door
 	r.pass(cy, 7, "Ada", false)
 	drain(bo)
 	drain(cy)
@@ -562,6 +586,7 @@ func TestWalkOutsReachEveryFloor(t *testing.T) {
 	ada, bo, cy := r.connect(7, "Ada"), r.connect(9, "Bo"), r.connect(11, "Cy")
 	r.join(ada, house(7))
 	r.pass(bo, 7, "Ada", false)
+	r.atDoor(bo, 7) // knocks come from the owner's home street, at the house's door
 	r.pass(cy, 7, "Ada", true)
 	drain(bo)
 	r.do(bo, map[string]any{"t": "home_knock", "owner": 7})
@@ -583,5 +608,237 @@ func TestWalkOutsReachEveryFloor(t *testing.T) {
 	frames := drain(cy)
 	if got := buddyKinds(frames); got != "home_key,home_out" || frames[1]["why"] != "revoked" || cy.Street() != "" {
 		t.Fatalf("Cy's key taken back upstairs: %v (%q)", frames, cy.Street())
+	}
+}
+
+// The owner's apartment (the game's js/apartment.js, Austin 2026-11-30) keeps the house's door rules:
+// a key or the owner's word lets a visitor into APT_<owner>, a knock reaches an owner standing in it,
+// and the owner going offline or a key taken back walks visitors out of it.
+// aptHall is Gregarious Towers, floor 2: Ada holds its door 240 in the apartment tests.
+const aptHall = "GDOBRNDMU2V2Q34"
+
+// atAptDoor stands cl in the hall of owner's apartment, at its door (quarter.heldOn says they hold one there).
+func (r *homesRig) atAptDoor(cl *Client, owner int64) {
+	r.quart.held[aptHall+"#"+strconv.FormatInt(owner, 10)] = 240
+	r.join(cl, aptHall)
+	drain(cl)
+}
+
+func TestTheApartmentKeepsTheHousesDoor(t *testing.T) {
+	for street, want := range map[string]int64{"APT_7": 7, "APT_07": 0, "APT_": 0, "APT_x": 0, "HOUSE_7": 0} {
+		if got := apartmentOwner(street); got != want {
+			t.Fatalf("apartmentOwner(%q) = %d, want %d", street, got, want)
+		}
+	}
+	if o, house := homeOwner("APT_7"); o != 0 || house {
+		t.Fatal("the apartment is no home street for drops, machines or summons")
+	}
+	r := newHomesRig(t)
+	ada, bo, cy := r.connect(7, "Ada"), r.connect(9, "Bo"), r.connect(11, "Cy")
+	r.join(ada, "APT_7")
+	drain(ada)
+	r.pass(bo, 7, "Ada", false)
+	r.pass(cy, 7, "Ada", true)
+	drain(bo)
+	drain(cy)
+	r.join(bo, "APT_7")
+	if got := buddyKinds(drain(bo)); got != "error:home_locked" {
+		t.Fatalf("no key: %s", got)
+	}
+	// A house key is the house's (Glitch kept keys per place: inc_acl_keys.js acl_keys_player_has_key).
+	r.join(cy, "APT_7")
+	if got := buddyKinds(drain(cy)); got != "error:home_locked" {
+		t.Fatalf("a house key does not open the apartment: %s", got)
+	}
+	r.atAptDoor(cy, 7)
+	r.do(cy, map[string]any{"t": "home_knock", "owner": 7})
+	only(t, drain(cy), "home_knock_sent")
+	only(t, drain(ada), "home_knocked")
+	r.do(ada, map[string]any{"t": "home_answer", "id": 11, "allow": false})
+	drain(cy)
+	// Ada in her apartment is at home: Bo's knock at its door, in its hall, reaches her.
+	r.atAptDoor(bo, 7)
+	r.do(bo, map[string]any{"t": "home_knock", "owner": 7})
+	only(t, drain(bo), "home_knock_sent")
+	only(t, drain(ada), "home_knocked")
+	r.do(ada, map[string]any{"t": "home_answer", "id": 9, "allow": true})
+	f := only(t, drain(bo), "home_let_in")
+	if f["at"] != placeApartment {
+		t.Fatalf("let into the apartment: %v", f)
+	}
+	if c := insideClaims(t, f["inside"].(string)); c.At != placeApartment || c.Sub != 9 || c.O != 7 {
+		t.Fatalf("the site's proof names the apartment: %+v", c)
+	}
+	// A fresh pass while let in brings the apartment's proof, not the house's.
+	r.pass(bo, 7, "Ada", false)
+	if ok := only(t, drain(bo), "home_pass_ok"); ok["inside"] != nil || ok["insideApt"] == nil || insideClaims(t, ok["insideApt"].(string)).At != placeApartment {
+		t.Fatalf("pass ok: %v", ok)
+	}
+	r.join(bo, "APT_7")
+	if f := drain(bo); f[0]["t"] != "street" {
+		t.Fatalf("let in: %v", f)
+	}
+	if got := buddyKinds(drain(ada)); got != "joined" {
+		t.Fatalf("a let-in visitor's coming in is no key-holder's: %s", got)
+	}
+	r.hub.Disconnect(ada)
+	if got := buddyKinds(drain(bo)); got != "left,home_out" || bo.Street() != "" {
+		t.Fatalf("Bo goes out of the apartment: %s (%q)", got, bo.Street())
+	}
+}
+
+// A knock on the apartment's door finds its owner only in the apartment (houses_is_at_home: the place
+// knocked on), never on the home street or in the house, where a yes would let a visitor into an empty
+// apartment; and a knock on the house's door finds nobody home while the owner is in the apartment.
+func TestAnApartmentKnockNeedsItsOwnerInside(t *testing.T) {
+	r := newHomesRig(t)
+	ada, bo := r.connect(7, "Ada"), r.connect(9, "Bo")
+	r.pass(bo, 7, "Ada", false)
+	r.atAptDoor(bo, 7)
+	for _, street := range []string{home(7), house(7), "HOUSE_7_1"} {
+		r.join(ada, street)
+		drain(ada)
+		r.now = r.now.Add(homeKnockEvery * 2) // past the knock rate limit
+		r.do(bo, map[string]any{"t": "home_knock", "owner": 7})
+		if f := only(t, drain(bo), "home_refused"); f["why"] != "away" || f["text"] != "The owner of this location (Ada) is not at home right now" {
+			t.Fatalf("Ada on %s: %v", street, f)
+		}
+		if got := buddyKinds(drain(ada)); got != "" {
+			t.Fatalf("Ada on %s hears no knock: %s", street, got)
+		}
+	}
+	r.join(ada, "APT_7")
+	drain(ada)
+	// The house's door (Bo on the home street) while Ada is in her apartment: nobody home.
+	r.atDoor(bo, 7)
+	r.now = r.now.Add(homeKnockEvery * 2)
+	r.do(bo, map[string]any{"t": "home_knock", "owner": 7})
+	if f := only(t, drain(bo), "home_refused"); f["why"] != "away" {
+		t.Fatalf("the house's door while Ada is in her apartment: %v", f)
+	}
+	r.atAptDoor(bo, 7)
+	r.now = r.now.Add(homeKnockEvery * 2)
+	r.do(bo, map[string]any{"t": "home_knock", "owner": 7})
+	only(t, drain(bo), "home_knock_sent")
+	only(t, drain(ada), "home_knocked")
+}
+
+// A yes opens the place knocked on only (house_auth per door): the house's let-in never opens the
+// apartment, the apartment's never the house.
+func TestALetInOpensOnlyThePlaceKnockedOn(t *testing.T) {
+	r := newHomesRig(t)
+	ada, bo := r.connect(7, "Ada"), r.connect(9, "Bo")
+	r.pass(bo, 7, "Ada", false)
+	r.join(ada, home(7))
+	drain(ada)
+	r.atDoor(bo, 7)
+	drain(ada)
+	r.do(bo, map[string]any{"t": "home_knock", "owner": 7})
+	only(t, drain(bo), "home_knock_sent")
+	only(t, drain(ada), "home_knocked")
+	r.do(ada, map[string]any{"t": "home_answer", "id": 9, "allow": true})
+	if f := only(t, drain(bo), "home_let_in"); f["at"] != placeHouse || insideClaims(t, f["inside"].(string)).At != placeHouse {
+		t.Fatalf("let into the house, its proof the house's: %v", f)
+	}
+	r.join(bo, house(7))
+	if f := drain(bo); f[0]["t"] != "street" {
+		t.Fatalf("the house opens: %v", f)
+	}
+	r.join(bo, "APT_7")
+	if got := buddyKinds(drain(bo)); got != "error:home_locked" {
+		t.Fatalf("the empty apartment stays shut: %s", got)
+	}
+
+	r2 := newHomesRig(t)
+	ada2, bo2 := r2.connect(7, "Ada"), r2.connect(9, "Bo")
+	r2.pass(bo2, 7, "Ada", false)
+	r2.join(ada2, "APT_7")
+	drain(ada2)
+	r2.atAptDoor(bo2, 7)
+	r2.do(bo2, map[string]any{"t": "home_knock", "owner": 7})
+	only(t, drain(bo2), "home_knock_sent")
+	only(t, drain(ada2), "home_knocked")
+	r2.do(ada2, map[string]any{"t": "home_answer", "id": 9, "allow": true})
+	only(t, drain(bo2), "home_let_in")
+	r2.join(bo2, "APT_7")
+	if f := drain(bo2); f[0]["t"] != "street" {
+		t.Fatalf("the apartment opens: %v", f)
+	}
+	r2.join(bo2, house(7))
+	if got := buddyKinds(drain(bo2)); got != "error:home_locked" {
+		t.Fatalf("the house stays shut: %s", got)
+	}
+}
+
+// The door is where the knocker stands, never what the knock says: "at":"apartment" from anywhere but the
+// owner's apartment hall is no apartment knock (from elsewhere refused, from the home street the house's).
+func TestAForgedDoorIsRefused(t *testing.T) {
+	r := newHomesRig(t)
+	ada, bo := r.connect(7, "Ada"), r.connect(9, "Bo")
+	r.pass(bo, 7, "Ada", false)
+	r.join(ada, "APT_7")
+	drain(ada)
+	for _, street := range []string{"GA5101HF7F429V5", aptHall} {
+		r.join(bo, street) // the hall, but Ada holds no door there yet
+		drain(bo)
+		r.now = r.now.Add(homeKnockEvery * 2)
+		r.do(bo, map[string]any{"t": "home_knock", "owner": 7, "at": "apartment"})
+		if f := only(t, drain(bo), "home_refused"); f["why"] != "door" {
+			t.Fatalf("a knock from %s: %v", street, f)
+		}
+	}
+	r.atDoor(bo, 7)
+	r.now = r.now.Add(homeKnockEvery * 2)
+	r.do(bo, map[string]any{"t": "home_knock", "owner": 7, "at": "apartment"})
+	if f := only(t, drain(bo), "home_refused"); f["why"] != "away" {
+		t.Fatalf("from the home street it is the house's door, and Ada is in her apartment: %v", f)
+	}
+	if got := buddyKinds(drain(ada)); got != "" {
+		t.Fatalf("Ada hears no forged knock: %s", got)
+	}
+}
+
+// A pass says "key" as the site saw it when it signed it, good for up to homePassLife: once the owner
+// takes the key back (home_key_tell), resending that older pass opens nothing; a key given again opens
+// the door with a pass signed after it.
+func TestAKeyTakenBackIsGoneWhateverAnOldPassSays(t *testing.T) {
+	r := newHomesRig(t)
+	ada, cy := r.connect(7, "Ada"), r.connect(11, "Cy")
+	r.join(ada, house(7))
+	drain(ada)
+	old := r.passToken(11, 7, "Ada", true)
+	r.do(cy, map[string]any{"t": "home_pass", "token": old})
+	if ok := only(t, drain(cy), "home_pass_ok"); ok["key"] != true {
+		t.Fatalf("the key: %v", ok)
+	}
+	r.join(cy, house(7))
+	if f := drain(cy); f[0]["t"] != "street" {
+		t.Fatalf("a key opens the house: %v", f)
+	}
+	drain(ada)
+	r.now = r.now.Add(time.Minute)
+	r.do(ada, map[string]any{"t": "home_key_tell", "token": r.keyProof(7, 11, false)})
+	drain(cy)
+	r.now = r.now.Add(homePassEvery * 2)
+	r.do(cy, map[string]any{"t": "home_pass", "token": old})
+	if ok := only(t, drain(cy), "home_pass_ok"); ok["key"] != false {
+		t.Fatalf("the old pass's key after it was taken back: %v", ok)
+	}
+	r.join(cy, house(7))
+	if got := buddyKinds(drain(cy)); got != "error:home_locked" {
+		t.Fatalf("an old pass reopens nothing: %s", got)
+	}
+	// Given again: a pass signed since opens the door.
+	r.now = r.now.Add(time.Minute)
+	r.do(ada, map[string]any{"t": "home_key_tell", "token": r.keyProof(7, 11, true)})
+	drain(cy)
+	r.now = r.now.Add(time.Second)
+	r.pass(cy, 7, "Ada", true)
+	if ok := only(t, drain(cy), "home_pass_ok"); ok["key"] != true {
+		t.Fatalf("a key given again: %v", ok)
+	}
+	r.join(cy, house(7))
+	if f := drain(cy); f[0]["t"] != "street" {
+		t.Fatalf("the new key opens the house: %v", f)
 	}
 }

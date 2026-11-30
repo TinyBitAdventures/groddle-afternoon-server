@@ -20,12 +20,20 @@ package main
 // HOUSE_<owner> (the house) without one (GateJoin), so the server never
 // takes a client's word for whose home it may stand in. Every floor of the
 // house is the house (R5, G1313; houseFloorOwner): HOUSE_<owner>_<floor> opens
-// to whoever the ground floor opens to.
+// to whoever the ground floor opens to. So is the owner's apartment (the game's
+// js/apartment.js, Austin 2026-11-30): APT_<owner> (apartmentOwner) opens to whoever the
+// house opens to, a key-holder or one let in after a knock, as Glitch's apartment door
+// did (inc_houses.js 434-489, inc_pols.js pols_canEnter 461-532); a knock reaches an
+// owner standing in it, and the owner going offline or taking a key back walks visitors
+// out of it too. Nothing else here counts it as the house (no shared drops, machines or
+// summons there).
 //
 // Client to server:
 //
 //	{"t":"home_pass","token":"…"}            the site's pass for one home (again after each fetch, and on a new socket)
-//	{"t":"home_knock","owner":7}             knock on the door (houses_familiar_knock 'knock')
+//	{"t":"home_knock","owner":7}             knock on the door (houses_familiar_knock 'knock'): the door is where the
+//	                                         knocker stands, the owner's home street (the house) or the hall of their
+//	                                         apartment (quarter.go quarter.heldOn); anywhere else is refused ("door")
 //	{"t":"home_answer","id":9,"allow":true}  the owner's answer (houses_auth_req)
 //	{"t":"home_key_tell","token":"…"}        the site's proof of a key given or taken back
 //
@@ -106,6 +114,7 @@ const (
 	homeTextPrivate  = "Visit their home street from the game first."                            // ours: the source never let anyone try
 	homeTextBlocked  = "You are blocked by that player."                                         // inc_houses.js:941
 	homeTextLocked   = "That house is locked."                                                   // ours
+	homeTextNoDoor   = "Knock at their door."                                                    // ours: a knock not standing at the owner's door
 )
 
 // homesSecretForTest is the secret in tests (the flag is not parsed there).
@@ -123,12 +132,13 @@ type homePass struct {
 type homes struct {
 	h      *Hub
 	secret []byte
-	passes map[int64]map[int64]*homePass   // visitor -> owner -> pass
-	authed map[int64]map[int64]bool        // owner -> visitors let in (house_auth), while the owner is online
-	asked  map[int64]map[int64]func() bool // owner -> visitors knocking now (house_auth_req) -> stop the wait
-	called map[int64]map[int64]time.Time   // visitor -> owner -> until: summoned into the owner's house, one arrival (G668)
-	left   map[int64]string                // a player's last street, while it was a floor of a house (joined: a walk between floors)
-	spent  *proofJournal                   // proofs used until they expire (proofs.go: kept across a restart)
+	passes map[int64]map[int64]*homePass       // visitor -> owner -> pass
+	authed map[int64]map[int64]map[string]bool // owner -> visitor -> places let into (house_auth: placeHouse, placeApartment), while the owner is online
+	asked  map[int64]map[int64]func() bool     // owner -> visitors knocking now (house_auth_req) -> stop the wait
+	askAt  map[[2]int64]string                 // {owner, visitor} -> the door knocked on, read from where the knocker stood
+	called map[int64]map[int64]time.Time       // visitor -> owner -> until: summoned into the owner's house, one arrival (G668)
+	left   map[int64]string                    // a player's last street, while it was a floor of a house (joined: a walk between floors)
+	spent  *proofJournal                       // proofs used until they expire (proofs.go: kept across a restart)
 	rates  map[string]*bucket
 }
 
@@ -142,8 +152,8 @@ func newHomes(h *Hub) Module {
 		// No secret leaves visiting off: every pass is refused, and only owners stand in their homes.
 		secret, _ = readSecret(path)
 	}
-	return &homes{h: h, secret: secret, passes: map[int64]map[int64]*homePass{}, authed: map[int64]map[int64]bool{},
-		asked: map[int64]map[int64]func() bool{}, called: map[int64]map[int64]time.Time{}, left: map[int64]string{}, spent: sharedProofs(), rates: map[string]*bucket{}}
+	return &homes{h: h, secret: secret, passes: map[int64]map[int64]*homePass{}, authed: map[int64]map[int64]map[string]bool{},
+		asked: map[int64]map[int64]func() bool{}, askAt: map[[2]int64]string{}, called: map[int64]map[int64]time.Time{}, left: map[int64]string{}, spent: sharedProofs(), rates: map[string]*bucket{}}
 }
 
 func (m *homes) Register(r *Registry) {
@@ -159,7 +169,7 @@ func (m *homes) Register(r *Registry) {
 		}
 		m.called[visitor][owner] = m.h.Now().Add(homeSummonLife)
 		// G1018: the site shows the house to someone the owner summoned into it.
-		if proof := m.insideProof(visitor, owner); proof != "" {
+		if proof := m.insideProof(visitor, owner, placeHouse); proof != "" {
 			m.send(visitor, map[string]any{"t": "home_inside", "owner": owner, "inside": proof})
 		}
 	})
@@ -268,9 +278,47 @@ func homeOwner(street string) (owner int64, house bool) {
 	return id, false
 }
 
+// apartmentStreetPrefix names the owner's apartment on this server (APT_<owner>).
+const apartmentStreetPrefix = "APT_"
+
+// apartmentOwner reads the owner's id from APT_<id> (their apartment, the game's js/apartment.js), or 0.
+func apartmentOwner(street string) int64 {
+	rest, ok := strings.CutPrefix(street, apartmentStreetPrefix)
+	if !ok {
+		return 0
+	}
+	id, err := strconv.ParseInt(rest, 10, 64)
+	if err != nil || id <= 0 || strconv.FormatInt(id, 10) != rest {
+		return 0
+	}
+	return id
+}
+
+// The two doors a knock can be on, and the places a let-in opens: the house (with every floor of it;
+// its door is on the home street) and the owner's apartment (its door in its hall).
+const (
+	placeHouse     = "house"
+	placeApartment = "apartment"
+)
+
+// apartmentStreet is owner's apartment: APT_<owner>.
+func apartmentStreet(owner int64) string {
+	return apartmentStreetPrefix + strconv.FormatInt(owner, 10)
+}
+
+// doorOwner is homeOwner with the owner's apartment as the house: the places the house's door rules
+// keep (who may enter, knocks reaching the owner, walk-outs, a key-holder's coming in).
+func doorOwner(street string) (owner int64, house bool) {
+	if o := apartmentOwner(street); o > 0 {
+		return o, true
+	}
+	return homeOwner(street)
+}
+
 // —— Tokens ——
 
 type homeClaims struct {
+	At  string `json:"at"` // a let-in proof's place (insideProof)
 	K   string `json:"k"`
 	Sub int64  `json:"sub"`
 	O   int64  `json:"o"`
@@ -342,31 +390,64 @@ func (m *homes) ownerName(owner int64, p *homePass) string {
 	return "The owner"
 }
 
-// insideProof is the let-in proof for the site (G1018), or "" with no secret.
-func (m *homes) insideProof(visitor, owner int64) string {
+// insideProof is the let-in proof for the site (G1018) for one place, or "" with no secret: "at" names
+// it (placeHouse: the house and its back yard; placeApartment: the apartment), so the site shows the
+// visitor what stands in the place they were let into and nothing else (Neighbours::insidePlace).
+func (m *homes) insideProof(visitor, owner int64, place string) string {
 	if len(m.secret) == 0 {
 		return ""
 	}
 	now := m.h.Now()
-	raw, _ := json.Marshal(map[string]any{"k": "house_in", "sub": visitor, "o": owner, "iat": now.Unix(), "exp": now.Add(homeInLife).Unix()})
+	raw, _ := json.Marshal(map[string]any{"k": "house_in", "sub": visitor, "o": owner, "at": place, "iat": now.Unix(), "exp": now.Add(homeInLife).Unix()})
 	body := base64.RawURLEncoding.EncodeToString(raw)
 	mac := hmac.New(sha256.New, m.secret)
 	mac.Write([]byte(body))
 	return body + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-// letIn: the owner, online, let visitor in this session (house_auth).
-func (m *homes) letIn(owner, visitor int64) bool {
-	return m.authed[owner][visitor] && m.h.ClientLocked(owner) != nil
+// letIn: the owner, online, let visitor into place (placeHouse, placeApartment) this session (house_auth).
+func (m *homes) letIn(owner, visitor int64, place string) bool {
+	return m.authed[owner][visitor][place] && m.h.ClientLocked(owner) != nil
 }
 
-// atHome is houses_is_at_home: on their home street or in their house.
+// knockPlace is the door a knock is on, read from where the knocker stands on this server, never from
+// what the knock says: the owner's home street (the house's door) or their house, their apartment, or
+// the hall of an apartment floor on which the owner holds a door (quarter.go quarter.heldOn). "" anywhere
+// else: the knock is refused.
+func (m *homes) knockPlace(cl *Client, owner int64) string {
+	street := cl.Street()
+	// On the home street at the house's door, or already in the house (any floor) or the apartment.
+	if o, _ := homeOwner(street); o == owner {
+		return placeHouse
+	}
+	if apartmentOwner(street) == owner {
+		return placeApartment
+	}
+	if heldOn, ok := m.h.ProvidedLocked("quarter.heldOn").(func(string, int64) (int, bool)); ok {
+		if lot, apartment := heldOn(street, owner); lot > 0 && apartment {
+			return placeApartment
+		}
+	}
+	return ""
+}
+
+// atHome is houses_is_at_home: on their home street or in their house (not their apartment: a knock
+// on the house's door finds nobody home while its owner is away in the apartment).
 func atHome(cl *Client) bool {
 	if cl == nil {
 		return false
 	}
 	o, _ := homeOwner(cl.Street())
 	return o == cl.ID()
+}
+
+// inApartment is the apartment's "at home": its owner standing in it, APT_<owner>. Glitch's knock asked
+// whether the owner was in the place knocked on (houses_is_at_home: this.location.homes_belongs_to),
+// so a knock on the apartment door finds nobody home while its owner is out on the home street or in
+// the house. It is asked when the knock comes; the owner's answer is not checked again (a yes given
+// after walking out of the apartment still lets the knocker into it, as houses_auth_req 154-165 did).
+func inApartment(cl *Client) bool {
+	return cl != nil && apartmentOwner(cl.Street()) == cl.ID()
 }
 
 func (m *homes) allow(kind string, cl *Client, burst float64, every time.Duration) bool {
@@ -392,8 +473,9 @@ func (m *homes) send(id int64, msg any) {
 // —— Who may stand where (pols_canEnter) ——
 
 func (m *homes) gate(cl *Client, street string) (bool, string, string) {
-	// R5 (G1313): every floor of the house is the house (homeOwner), so the same rule opens each.
-	owner, house := homeOwner(street)
+	// R5 (G1313): every floor of the house is the house (homeOwner), so the same rule opens each;
+	// and the apartment (doorOwner).
+	owner, house := doorOwner(street)
 	if t := towerOwner(street); t > 0 {
 		owner, house = t, false
 	}
@@ -408,8 +490,20 @@ func (m *homes) gate(cl *Client, street string) (bool, string, string) {
 	if m.blocked(owner, cl.ID()) {
 		return false, "home_blocked", homeTextBlocked
 	}
-	if !house || p.key || m.letIn(owner, cl.ID()) {
+	// A let-in opens the place knocked on only: the house's, the house; the apartment's, the apartment.
+	apartment := apartmentOwner(street) > 0
+	place := placeHouse
+	if apartment {
+		place = placeApartment
+	}
+	// A house key opens the house, not the apartment: Glitch kept keys per place (inc_acl_keys.js
+	// acl_keys_player_has_key reads this location's own keys), and the keyring gives house keys only.
+	if !house || (p.key && !apartment) || m.letIn(owner, cl.ID(), place) {
 		return true, "", ""
+	}
+	// Nothing else opens the apartment: no walk between floors, no summons (those are the house's).
+	if apartment {
+		return false, "home_locked", homeTextLocked
 	}
 	// R5: from one floor of the house to another (Glitch's floors were one location joined by Doors,
 	// items/furniture_door.js, which no verb guards): someone the owner summoned in stays in.
@@ -431,7 +525,7 @@ func (m *homes) gate(cl *Client, street string) (bool, string, string) {
 
 // leftStreet notes the street a player just left, so joined can tell a walk upstairs from coming in.
 func (m *homes) leftStreet(cl *Client, street string) {
-	if _, house := homeOwner(street); house {
+	if _, house := doorOwner(street); house {
 		m.left[cl.ID()] = street
 		return
 	}
@@ -443,14 +537,14 @@ func (m *homes) leftStreet(cl *Client, street string) {
 func (m *homes) joined(cl *Client) {
 	from := m.left[cl.ID()]
 	delete(m.left, cl.ID())
-	owner, house := homeOwner(cl.Street())
+	owner, house := doorOwner(cl.Street())
 	if !house || owner == cl.ID() {
 		return
 	}
-	if o, in := homeOwner(from); in && o == owner {
+	if o, in := doorOwner(from); in && o == owner {
 		return
 	}
-	if p := m.pass(cl.ID(), owner); p != nil && p.key {
+	if p := m.pass(cl.ID(), owner); p != nil && p.key && apartmentOwner(cl.Street()) == 0 {
 		m.send(owner, map[string]any{"t": "home_entered", "id": cl.ID(), "name": cl.Name(), "text": cl.Name() + homeTextEntered})
 	}
 }
@@ -475,10 +569,16 @@ func (m *homes) disconnected(cl *Client) {
 	}
 	delete(m.authed, id)
 	delete(m.left, id)
-	// R5: every floor of the house ("<name> went offline, so you are outside again" upstairs too).
-	for _, street := range houseStreets(id) {
+	for k := range m.askAt {
+		if k[0] == id || k[1] == id {
+			delete(m.askAt, k)
+		}
+	}
+	// R5: every floor of the house ("<name> went offline, so you are outside again" upstairs too), and the apartment.
+	for _, street := range append(houseStreets(id), apartmentStreet(id)) {
 		for _, o := range m.h.StreetLocked(street) {
-			if p := m.pass(o.ID(), id); p != nil && p.key {
+			// A key keeps a holder in the house; in the apartment they stood only by being let in.
+			if p := m.pass(o.ID(), id); p != nil && p.key && apartmentOwner(street) == 0 {
 				continue
 			}
 			m.out(o, id, "owner_left")
@@ -517,10 +617,17 @@ func (m *homes) passMsg(cl *Client, frame json.RawMessage) {
 	if m.passes[cl.ID()] == nil {
 		m.passes[cl.ID()] = map[int64]*homePass{}
 	}
-	m.passes[cl.ID()][c.O] = &homePass{name: cleanName(c.Nm), key: c.Key == 1, exp: exp}
-	ok := map[string]any{"t": "home_pass_ok", "owner": c.O, "key": c.Key == 1}
-	if c.Key != 1 && m.letIn(c.O, cl.ID()) {
-		ok["inside"] = m.insideProof(cl.ID(), c.O)
+	// A pass says "key" as the site saw it when it signed it, good for up to homePassLife: a key taken
+	// back since (keyTell) is gone at once, whatever an older pass says.
+	key := c.Key == 1 && !m.keyTakenBack(c.O, cl.ID(), c.Iat)
+	m.passes[cl.ID()][c.O] = &homePass{name: cleanName(c.Nm), key: key, exp: exp}
+	ok := map[string]any{"t": "home_pass_ok", "owner": c.O, "key": key}
+	// Each place they are let into has its own proof: the house's (or a key's) as "inside", the apartment's as "insideApt".
+	if !key && m.letIn(c.O, cl.ID(), placeHouse) {
+		ok["inside"] = m.insideProof(cl.ID(), c.O, placeHouse)
+	}
+	if m.letIn(c.O, cl.ID(), placeApartment) {
+		ok["insideApt"] = m.insideProof(cl.ID(), c.O, placeApartment)
 	}
 	m.h.SendLocked(cl, ok)
 }
@@ -553,12 +660,20 @@ func (m *homes) knock(cl *Client, frame json.RawMessage) {
 		m.refuse(cl, o, "blocked", name+" is blocking you.") // inc_houses.js:453
 		return
 	}
+	// The door: where the knocker stands (a client's "at" is never trusted). Nowhere near one: refused.
+	place := m.knockPlace(cl, o)
+	if place == "" {
+		m.refuse(cl, o, "door", homeTextNoDoor)
+		return
+	}
 	owner := m.h.ClientLocked(o)
-	if p.key || (owner != nil && m.authed[o][cl.ID()]) {
-		open := map[string]any{"t": "home_open", "owner": o, "why": "key"}
-		if !p.key {
+	// A house key opens the house's door only; at the apartment's a key-holder knocks like anyone.
+	key := p.key && place == placeHouse
+	if key || (owner != nil && m.authed[o][cl.ID()][place]) {
+		open := map[string]any{"t": "home_open", "owner": o, "why": "key", "at": place}
+		if !key {
 			open["why"] = "let_in"
-			open["inside"] = m.insideProof(cl.ID(), o)
+			open["inside"] = m.insideProof(cl.ID(), o, place)
 		}
 		m.h.SendLocked(cl, open)
 		return
@@ -567,7 +682,9 @@ func (m *homes) knock(cl *Client, frame json.RawMessage) {
 		m.refuse(cl, o, "offline", "The owner of this location ("+name+") is currently offline") // inc_houses.js:434
 		return
 	}
-	if !atHome(owner) {
+	// The owner in the place knocked on (houses_is_at_home): the house's door, the home street or the house;
+	// the apartment's door, inside that apartment.
+	if (place == placeApartment && !inApartment(owner)) || (place == placeHouse && !atHome(owner)) {
 		m.refuse(cl, o, "away", "The owner of this location ("+name+") is not at home right now") // inc_houses.js:441
 		return
 	}
@@ -579,10 +696,12 @@ func (m *homes) knock(cl *Client, frame json.RawMessage) {
 		m.asked[o] = map[int64]func() bool{}
 	}
 	visitor := cl.ID()
+	m.askAt[[2]int64{o, visitor}] = place
 	m.asked[o][visitor] = m.h.After(homeKnockWait, func() {
 		// timeout_value 'dismiss' (inc_houses.js:147): the request goes, unanswered.
 		if waiting := m.asked[o]; waiting != nil && waiting[visitor] != nil {
 			delete(waiting, visitor)
+			delete(m.askAt, [2]int64{o, visitor})
 			if len(waiting) == 0 {
 				delete(m.asked, o)
 			}
@@ -608,6 +727,9 @@ func (m *homes) answer(cl *Client, frame json.RawMessage) {
 	}
 	stop()
 	delete(waiting, msg.ID)
+	// The place knocked on, and only it, is what a yes opens (house_auth, per door).
+	place := m.askAt[[2]int64{cl.ID(), msg.ID}]
+	delete(m.askAt, [2]int64{cl.ID(), msg.ID})
 	if len(waiting) == 0 {
 		delete(m.asked, cl.ID())
 	}
@@ -615,11 +737,47 @@ func (m *homes) answer(cl *Client, frame json.RawMessage) {
 		m.send(msg.ID, map[string]any{"t": "home_answered", "owner": cl.ID(), "allow": false})
 		return
 	}
-	if m.authed[cl.ID()] == nil {
-		m.authed[cl.ID()] = map[int64]bool{}
+	if place == "" {
+		return
 	}
-	m.authed[cl.ID()][msg.ID] = true
-	m.send(msg.ID, map[string]any{"t": "home_let_in", "owner": map[string]any{"id": cl.ID(), "name": cl.Name()}, "text": cl.Name() + homeTextLetIn, "inside": m.insideProof(msg.ID, cl.ID())})
+	if m.authed[cl.ID()] == nil {
+		m.authed[cl.ID()] = map[int64]map[string]bool{}
+	}
+	if m.authed[cl.ID()][msg.ID] == nil {
+		m.authed[cl.ID()][msg.ID] = map[string]bool{}
+	}
+	m.authed[cl.ID()][msg.ID][place] = true
+	m.send(msg.ID, map[string]any{"t": "home_let_in", "owner": map[string]any{"id": cl.ID(), "name": cl.Name()}, "at": place, "text": cl.Name() + homeTextLetIn, "inside": m.insideProof(msg.ID, cl.ID(), place)})
+}
+
+// noteKey keeps when owner last gave holder a key or took it back, in the proof journal (proofs.go: it
+// outlives a restart), for as long as a pass can be honoured (homePassLife).
+func (m *homes) noteKey(owner, holder int64, on bool) {
+	now := m.h.Now().Unix()
+	kind := "key_off"
+	if on {
+		kind = "key_on"
+	}
+	m.spent.spend(kind, strconv.FormatInt(owner, 10)+":"+strconv.FormatInt(holder, 10)+":"+strconv.FormatInt(now, 10), now+int64(homePassLife.Seconds()), now)
+}
+
+// keyTakenBack: owner took holder's key back at or after iat (a pass's signing time) and has not given
+// it again since, so a pass that says "key" from before then opens nothing.
+func (m *homes) keyTakenBack(owner, holder, iat int64) bool {
+	latest := func(kind string) int64 {
+		pre := strconv.FormatInt(owner, 10) + ":" + strconv.FormatInt(holder, 10) + ":"
+		var at int64
+		for _, id := range m.spent.liveIDs(kind, m.h.Now().Unix()) {
+			if t, ok := strings.CutPrefix(id, pre); ok {
+				if n, err := strconv.ParseInt(t, 10, 64); err == nil && n > at {
+					at = n
+				}
+			}
+		}
+		return at
+	}
+	off := latest("key_off")
+	return off > 0 && off >= iat && off >= latest("key_on")
 }
 
 // keyTell is acl_keys_grant_receive 44-65 (a key given) and acl_keys_remove 67-81 (taken back).
@@ -653,6 +811,7 @@ func (m *homes) keyTell(cl *Client, frame json.RawMessage) {
 	if p := m.passes[holder][owner]; p != nil {
 		p.key = on
 	}
+	m.noteKey(owner, holder, on)
 	from := map[string]any{"id": owner, "name": cl.Name()}
 	if on {
 		m.send(holder, map[string]any{"t": "home_key", "from": from, "on": true, "text": cl.Name() + homeTextKey})
@@ -661,7 +820,7 @@ func (m *homes) keyTell(cl *Client, frame json.RawMessage) {
 	delete(m.authed[owner], holder)
 	m.send(holder, map[string]any{"t": "home_key", "from": from, "on": false})
 	if h := m.h.ClientLocked(holder); h != nil {
-		if o, house := homeOwner(h.Street()); house && o == owner {
+		if o, house := doorOwner(h.Street()); house && o == owner {
 			m.out(h, owner, "revoked")
 		}
 	}

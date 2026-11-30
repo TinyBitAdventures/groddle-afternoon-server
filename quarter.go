@@ -94,7 +94,7 @@ func init() { modules = append(modules, newQuarter) }
 type quarterData struct {
 	Streets map[string]struct {
 		Label string `json:"label"`
-		Kind  string `json:"kind"` // lot | apartment
+		Kind  string `json:"kind"` // lot | apartment (homes.go knows an apartment knock by it, quarter.heldOn)
 		Lots  []int  `json:"lots"`
 	} `json:"streets"`
 }
@@ -229,6 +229,16 @@ func (m *quarter) Register(r *Registry) {
 			return h.owner
 		}
 		return 0
+	})
+	// homes.go knockPlace: the door owner holds on this street (0: none here) and whether the street is an
+	// apartment floor, so a knock in an apartment hall is known to be on that owner's apartment door.
+	r.Provide("quarter.heldOn", func(street string, owner int64) (int, bool) {
+		for lot, h := range m.lots[street] {
+			if h.owner == owner {
+				return lot, m.kindOf(street) == "apartment"
+			}
+		}
+		return 0, false
 	})
 }
 
