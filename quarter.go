@@ -7,7 +7,17 @@ package main
 // locations/inc_pols.js pols_canBuy 15-63): a house with an owner could not be bought
 // ("owned", 24-29), and a player who owned one could not buy another ("has_other", 31-36: "This
 // location is for sale. You already own a location, which you'll need to sell before you can
-// buy a new one."). Ours: a lot is free, one per player, and giving it up puts it back on sale.
+// buy a new one."). A lot costs currants as Glitch's did (Austin 2026-11-30: pols_canBuy no_money,
+// pols_buyHouse "Not enough currants!", pols_sellHouse paying 80% back): the price, the purse and the
+// refund are all the site's (its ledger and the game's street JSON), never this module's; it passes
+// the site's refusal ("currants", with its words) and the currants each op moved through to the
+// player. Giving it up puts it back on sale.
+//
+// One of each kind (Austin 2026-11-30): a player may hold one Quarter lot and one apartment at once
+// (Glitch: one location in all, has_other). A block's kind comes with its data (data/quarters.json
+// `kind`: "apartment" for a tower floor, else "lot"); has_other is judged per kind, and a give-up
+// names the kind it gives up (or the block the sender stands on names it; with one home held, that
+// one).
 //
 // The site keeps the claims (groddle-afternoon-site src/Quarter.php, table groddle_quarter_lots,
 // one row per lot, one lot per player by its keys); this module holds the same table for the
@@ -20,21 +30,25 @@ package main
 // Client to server:
 //
 //	{"t":"quarter_claim","lot":1105}   on the block, a lot it has
-//	{"t":"quarter_release"}            the sender's lot, wherever it is
+//	{"t":"quarter_release","kind"?:"lot"|"apartment"}   the sender's home of that kind, wherever it is
+//	                                   (no kind: the kind of the block the sender stands on, else the only home held)
 //
 // Server to client:
 //
 //	{"t":"quarter_lots","street":"GQR…","lots":[{"lot":1105,"owner":{"id":7,"name":"Ada"}}]}   after each join of a block, and to the block after each change
-//	{"t":"quarter_claimed","op":"quarter-…","lot":1105,"status":"settled"|"refused","why":"lot|taken|have|no_home|newxp|busy|off","text":"…"}
-//	{"t":"quarter_released","op":"quarter-…","lot":1105,"status":"settled"|"refused","why":"none|busy|off","text":"…"}
+//	{"t":"quarter_claimed","op":"quarter-…","lot":1105,"status":"settled"|"refused","why":"lot|taken|have|currants|no_home|newxp|busy|off","text":"…","currants":4000}
+//	{"t":"quarter_released","op":"quarter-…","lot":1105,"status":"settled"|"refused","why":"none|which|busy|off","text":"…","currants":3200}
+//
+// `currants` (settled only, as the site said it): what the claim took out of the player's ledger or
+// the release put back, under `op`; the game applies it to its purse once by that op.
 //
 // Ours: one claim or give-up at a time per player and per lot; a lot the site is weighing a
 // claim on is refused to everyone else as taken.
 //
 // Several blocks (the 1100 block, the 1200 block from 2026-11-27, ...): data/quarters.json names
-// each block street and its lots, and nothing here names one, so a new block is the game's data
-// rebuilt. One lot per player across every block (lotOf looks at all of them; the site's user_id
-// key holds it too). A row written on the site directly reaches this table with the next claim or
+// each block street, its kind and its lots, and nothing here names one, so a new block is the game's
+// data rebuilt. One home of each kind per player across every block (lotOf looks at all of them; the
+// site's (user_id, kind) key holds it too). A row written on the site directly reaches this table with the next claim or
 // give-up answer (each carries the whole table) or the load at start.
 
 import (
@@ -61,14 +75,17 @@ const (
 	quarterBurst     = 4
 	quarterEvery     = 2 * time.Second
 
-	quarterTextTaken = "Someone else has just claimed that lot."                                                                             // ours
-	quarterTextHave  = "This location is for sale. You already own a location, which you'll need to give up before you can claim a new one." // inc_houses.js:344 (sell and buy as give up and claim)
-	quarterTextLot   = "There is no lot like that here."                                                                                     // ours
-	quarterTextNone  = "You don't have a lot in the Quarter."                                                                                // ours
-	quarterTextBusy  = "Wait a moment, the Quarter is still answering."                                                                      // ours
-	quarterTextOff   = "The Quarter can not be reached right now."                                                                           // ours
-	quarterTextHome  = "You need a home street first."                                                                                       // ours (Neighbours TEXT_NO_HOME)
-	quarterTextNewxp = "You can't do that until you finish the tutorial."                                                                    // inc_houses.js admin_houses_visit newxp_us
+	quarterTextTaken         = "Someone else has just claimed that lot."                                                                           // ours
+	quarterTextHave          = "This location is for sale. You already own a Quarter lot, which you'll need to sell before you can buy a new one." // inc_houses.js:344, the kind named (one of each)
+	quarterTextHaveApartment = "This location is for sale. You already own an apartment, which you'll need to sell before you can buy a new one."  // inc_houses.js:344, the kind named
+	quarterTextWhich         = "Say which home to give up: your Quarter lot or your apartment."                                                    // ours
+	quarterTextCurrants      = "Not enough currants!"                                                                                              // inc_pols.js:83 (the site's refusal; the site sends its own words)
+	quarterTextLot           = "There is no lot like that here."                                                                                   // ours
+	quarterTextNone          = "You don't have a lot in the Quarter."                                                                              // ours
+	quarterTextBusy          = "Wait a moment, the Quarter is still answering."                                                                    // ours
+	quarterTextOff           = "The Quarter can not be reached right now."                                                                         // ours
+	quarterTextHome          = "You need a home street first."                                                                                     // ours (Neighbours TEXT_NO_HOME)
+	quarterTextNewxp         = "You can't do that until you finish the tutorial."                                                                  // inc_houses.js admin_houses_visit newxp_us
 )
 
 func init() { modules = append(modules, newQuarter) }
@@ -77,6 +94,7 @@ func init() { modules = append(modules, newQuarter) }
 type quarterData struct {
 	Streets map[string]struct {
 		Label string `json:"label"`
+		Kind  string `json:"kind"` // lot | apartment
 		Lots  []int  `json:"lots"`
 	} `json:"streets"`
 }
@@ -103,16 +121,18 @@ type quarterCall struct {
 	ID     int64  `json:"id"`
 	Street string `json:"street,omitempty"`
 	Lot    int    `json:"lot,omitempty"`
+	Kind   string `json:"kind,omitempty"` // a give-up: the kind given up
 }
 
 // quarterAnswer is the site's word. Status "" means no answer came.
 type quarterAnswer struct {
-	Status string       `json:"status"` // settled | refused
-	Why    string       `json:"why,omitempty"`
-	Text   string       `json:"text,omitempty"`
-	Street string       `json:"street,omitempty"`
-	Lot    int          `json:"lot,omitempty"`
-	Lots   []quarterRow `json:"lots"` // the whole table after it (nil: none sent)
+	Status   string       `json:"status"` // settled | refused
+	Why      string       `json:"why,omitempty"`
+	Text     string       `json:"text,omitempty"`
+	Street   string       `json:"street,omitempty"`
+	Lot      int          `json:"lot,omitempty"`
+	Currants int          `json:"currants,omitempty"` // settled: what the op moved in the player's ledger
+	Lots     []quarterRow `json:"lots"`               // the whole table after it (nil: none sent)
 }
 
 // quarterSite is the site's ledger (httpLedger). Calls block; the module makes them off the hub lock.
@@ -227,9 +247,20 @@ func (m *quarter) hasLot(street string, lot int) bool {
 	return false
 }
 
-// lotOf is the lot a player holds: its street and number, or "", 0.
-func (m *quarter) lotOf(id int64) (string, int) {
+// kindOf is a block's kind of home: "apartment" for a tower floor, else "lot".
+func (m *quarter) kindOf(street string) string {
+	if m.data.Streets[street].Kind == "apartment" {
+		return "apartment"
+	}
+	return "lot"
+}
+
+// lotOf is the home of a kind a player holds: its street and number, or "", 0.
+func (m *quarter) lotOf(id int64, kind string) (string, int) {
 	for street, lots := range m.lots {
+		if m.kindOf(street) != kind {
+			continue
+		}
 		for lot, h := range lots {
 			if h.owner == id {
 				return street, lot
@@ -242,9 +273,10 @@ func (m *quarter) lotOf(id int64) (string, int) {
 // setTable takes the site's whole table; it answers the blocks whose owners changed.
 func (m *quarter) setTable(rows []quarterRow) []string {
 	next := map[string]map[int]*quarterHold{}
-	seen := map[int64]bool{}
+	seen := map[string]bool{} // "owner#kind": one of each kind
 	for _, r := range rows {
-		if !m.hasLot(r.Street, r.Lot) || r.Owner <= 0 || seen[r.Owner] {
+		k := fmt.Sprintf("%d#%s", r.Owner, m.kindOf(r.Street))
+		if !m.hasLot(r.Street, r.Lot) || r.Owner <= 0 || seen[k] {
 			continue
 		}
 		if next[r.Street] == nil {
@@ -257,7 +289,7 @@ func (m *quarter) setTable(rows []quarterRow) []string {
 		if name == "" {
 			name = unnamedPlayer
 		}
-		seen[r.Owner] = true
+		seen[k] = true
 		next[r.Street][r.Lot] = &quarterHold{owner: r.Owner, name: name}
 	}
 	changed := []string{}
@@ -350,6 +382,10 @@ func quarterText(why string) string {
 		return quarterTextTaken
 	case "have":
 		return quarterTextHave
+	case "currants":
+		return quarterTextCurrants
+	case "which":
+		return quarterTextWhich
 	case "lot":
 		return quarterTextLot
 	case "none":
@@ -364,11 +400,15 @@ func quarterText(why string) string {
 	return quarterTextOff
 }
 
-func (m *quarter) answer(cl *Client, kind, op string, lot int, status, why, text string) {
+func (m *quarter) answer(cl *Client, kind, op string, lot int, status, why, text string, currants ...int) {
 	if text == "" && status == "refused" {
 		text = quarterText(why)
 	}
-	m.h.SendLocked(cl, map[string]any{"t": kind, "op": op, "lot": lot, "status": status, "why": why, "text": text})
+	msg := map[string]any{"t": kind, "op": op, "lot": lot, "status": status, "why": why, "text": text}
+	if len(currants) > 0 && status == "settled" {
+		msg["currants"] = currants[0]
+	}
+	m.h.SendLocked(cl, msg)
 }
 
 // judgeClaim is pols_canBuy against the table here (the site checks again): "" or why.
@@ -382,8 +422,8 @@ func (m *quarter) judgeClaim(id int64, street string, lot int) string {
 	if by, ok := m.claiming[fmt.Sprintf("%s#%d", street, lot)]; ok && by != id {
 		return "taken"
 	}
-	if s, l := m.lotOf(id); l != 0 && (s != street || l != lot) {
-		return "have" // inc_pols.js 31-36 'has_other'
+	if s, l := m.lotOf(id, m.kindOf(street)); l != 0 && (s != street || l != lot) {
+		return "have" // inc_pols.js 31-36 'has_other', per kind (one of each)
 	}
 	return ""
 }
@@ -410,7 +450,11 @@ func (m *quarter) claimFrame(cl *Client, frame json.RawMessage) {
 		return
 	}
 	if why := m.judgeClaim(id, street, msg.Lot); why != "" {
-		m.answer(cl, "quarter_claimed", "", msg.Lot, "refused", why, "")
+		text := ""
+		if why == "have" && m.kindOf(street) == "apartment" {
+			text = quarterTextHaveApartment
+		}
+		m.answer(cl, "quarter_claimed", "", msg.Lot, "refused", why, text)
 		return
 	}
 	call := quarterCall{Op: "quarter-" + m.newID(), ID: id, Street: street, Lot: msg.Lot}
@@ -437,6 +481,10 @@ func (m *quarter) releaseFrame(cl *Client, frame json.RawMessage) {
 	if !m.allow(cl) {
 		return
 	}
+	var msg struct {
+		Kind string `json:"kind"`
+	}
+	_ = json.Unmarshal(frame, &msg)
 	id := cl.ID()
 	if m.site == nil || !m.loaded {
 		m.answer(cl, "quarter_released", "", 0, "refused", "off", "")
@@ -446,12 +494,13 @@ func (m *quarter) releaseFrame(cl *Client, frame json.RawMessage) {
 		m.answer(cl, "quarter_released", "", 0, "refused", "busy", "")
 		return
 	}
-	street, lot := m.lotOf(id)
-	if lot == 0 {
-		m.answer(cl, "quarter_released", "", 0, "refused", "none", "")
+	kind, why := m.releaseKind(id, cl.Street(), msg.Kind)
+	if why != "" {
+		m.answer(cl, "quarter_released", "", 0, "refused", why, "")
 		return
 	}
-	call := quarterCall{Op: "quarter-" + m.newID(), ID: id, Street: street, Lot: lot}
+	street, lot := m.lotOf(id, kind)
+	call := quarterCall{Op: "quarter-" + m.newID(), ID: id, Street: street, Lot: lot, Kind: kind}
 	m.asking[id] = call.Op
 	site := m.site
 	m.spawn(func() {
@@ -465,6 +514,33 @@ func (m *quarter) releaseFrame(cl *Client, frame json.RawMessage) {
 	})
 }
 
+// releaseKind is which home a give-up gives up: the kind named, else the kind of the block the
+// sender stands on when they hold one there, else the only home held; or why not ("none", "which").
+func (m *quarter) releaseKind(id int64, at, named string) (string, string) {
+	if named == "lot" || named == "apartment" {
+		if _, l := m.lotOf(id, named); l != 0 {
+			return named, ""
+		}
+		return "", "none"
+	}
+	if m.isBlock(at) {
+		if _, l := m.lotOf(id, m.kindOf(at)); l != 0 {
+			return m.kindOf(at), ""
+		}
+	}
+	_, lot := m.lotOf(id, "lot")
+	_, apt := m.lotOf(id, "apartment")
+	switch {
+	case lot != 0 && apt != 0:
+		return "", "which"
+	case lot != 0:
+		return "lot", ""
+	case apt != 0:
+		return "apartment", ""
+	}
+	return "", "none"
+}
+
 // settle tells the asker and, when the site sent the table, every block whose owners changed.
 func (m *quarter) settle(id int64, kind string, call quarterCall, a quarterAnswer) {
 	if a.Status == "" {
@@ -475,7 +551,7 @@ func (m *quarter) settle(id int64, kind string, call quarterCall, a quarterAnswe
 		lot = a.Lot
 	}
 	if c := m.h.ClientLocked(id); c != nil {
-		m.answer(c, kind, call.Op, lot, a.Status, a.Why, a.Text)
+		m.answer(c, kind, call.Op, lot, a.Status, a.Why, a.Text, a.Currants)
 	}
 	if a.Lots == nil {
 		return

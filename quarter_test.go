@@ -22,10 +22,15 @@ type fakeQuarterSite struct {
 	loads   int
 	silent  bool
 	loadErr error
+	// The site's ledger (2026-11-30): a lot costs price, a purse short of it is refused "currants"
+	// with the site's words, and a release pays 80% back. price 0: free, as before.
+	price  int
+	purses map[int64]int
+	paid   map[int64]int
 }
 
 func newFakeQuarterSite() *fakeQuarterSite {
-	return &fakeQuarterSite{rows: map[string]quarterRow{}, names: map[int64]string{7: "Ada", 9: "Bo", 11: "Cy"}, noHome: map[int64]bool{}}
+	return &fakeQuarterSite{rows: map[string]quarterRow{}, names: map[int64]string{7: "Ada", 9: "Bo", 11: "Cy"}, noHome: map[int64]bool{}, purses: map[int64]int{}, paid: map[int64]int{}}
 }
 
 func (f *fakeQuarterSite) table() []quarterRow {
@@ -51,16 +56,24 @@ func (f *fakeQuarterSite) quarterClaim(c quarterCall) quarterAnswer {
 		}
 		return quarterAnswer{Status: "refused", Why: "taken", Lots: f.table()}
 	}
+	// One of each kind (Austin 2026-11-30), as the site's (user_id, kind) key.
 	for _, r := range f.rows {
-		if r.Owner == c.ID {
+		if r.Owner == c.ID && fakeKind(r.Street) == fakeKind(c.Street) {
 			return quarterAnswer{Status: "refused", Why: "have", Lots: f.table()}
 		}
+	}
+	if f.price > 0 && f.purses[c.ID] < f.price {
+		return quarterAnswer{Status: "refused", Why: "currants", Text: "Not enough currants!", Lots: f.table()}
 	}
 	if f.noHome[c.ID] {
 		return quarterAnswer{Status: "refused", Why: "no_home", Lots: f.table()}
 	}
 	f.rows[key] = quarterRow{Street: c.Street, Lot: c.Lot, Owner: c.ID, Name: f.names[c.ID]}
-	return quarterAnswer{Status: "settled", Lot: c.Lot, Lots: f.table()}
+	if f.price > 0 {
+		f.purses[c.ID] -= f.price
+		f.paid[c.ID] = f.price
+	}
+	return quarterAnswer{Status: "settled", Lot: c.Lot, Currants: f.price, Lots: f.table()}
 }
 
 func (f *fakeQuarterSite) quarterRelease(c quarterCall) quarterAnswer {
@@ -71,12 +84,28 @@ func (f *fakeQuarterSite) quarterRelease(c quarterCall) quarterAnswer {
 		return quarterAnswer{}
 	}
 	for k, r := range f.rows {
-		if r.Owner == c.ID {
+		// The kind the server names (it always names one now), else the street it gives up.
+		want := c.Kind
+		if want == "" && c.Street != "" {
+			want = fakeKind(c.Street)
+		}
+		if r.Owner == c.ID && (want == "" || fakeKind(r.Street) == want) {
 			delete(f.rows, k)
-			return quarterAnswer{Status: "settled", Street: r.Street, Lot: r.Lot, Lots: f.table()}
+			back := f.paid[c.ID] * 4 / 5
+			delete(f.paid, c.ID)
+			f.purses[c.ID] += back
+			return quarterAnswer{Status: "settled", Street: r.Street, Lot: r.Lot, Currants: back, Lots: f.table()}
 		}
 	}
 	return quarterAnswer{Status: "refused", Why: "none", Lots: f.table()}
+}
+
+// fakeKind is a street's kind as the site reads it from the game's street JSON (quarter.style).
+func fakeKind(street string) string {
+	if parseQuarterData(quartersJSON).Streets[street].Kind == "apartment" {
+		return "apartment"
+	}
+	return "lot"
 }
 
 func (f *fakeQuarterSite) quarterLoad() ([]quarterRow, error) {
@@ -498,5 +527,50 @@ func TestQuarterLoadsAgainAfterAFailureAndSurvivesARestart(t *testing.T) {
 	r2 := newQuarterRig(t, site)
 	if r2.hub.provided["quarter.owner"].(func(string, int) int64)(quarterBlock, 1105) != 7 {
 		t.Fatalf("a restart loads Ada's lot from the site")
+	}
+}
+
+// Prices (Austin 2026-11-30): the site decides the price, the purse and the refund; this module only
+// passes its refusal ("currants", in the site's words) and the currants each op moved to the player,
+// and asks the site whatever the purse (it keeps none). A refused claim leaves the lot for sale.
+func TestTheSitesPriceAndRefundReachThePlayer(t *testing.T) {
+	site := newFakeQuarterSite()
+	site.price = 4000
+	site.purses[7] = 3999
+	site.purses[9] = 10000
+	r := newQuarterRig(t, site)
+	ada, bo := r.connect(7, "Ada"), r.connect(9, "Bo")
+	r.at(ada, quarterBlock)
+	r.at(bo, quarterBlock)
+	drain(ada)
+	drain(bo)
+	r.claim(ada, 1105)
+	got := pick(t, drain(ada), "quarter_claimed")
+	if got["status"] != "refused" || got["why"] != "currants" || got["text"] != "Not enough currants!" {
+		t.Fatalf("one currant short: the site's refusal in its words: %v", got)
+	}
+	if _, has := got["currants"]; has {
+		t.Fatalf("a refusal moves no currants: %v", got)
+	}
+	if len(site.claims) != 1 {
+		t.Fatalf("the purse is the site's: asked it (%d)", len(site.claims))
+	}
+	owner := r.hub.provided["quarter.owner"].(func(string, int) int64)
+	if owner(quarterBlock, 1105) != 0 {
+		t.Fatalf("still for sale")
+	}
+	r.claim(bo, 1105)
+	got = pick(t, drain(bo), "quarter_claimed")
+	if got["status"] != "settled" || got["currants"] != float64(4000) || got["op"] == "" {
+		t.Fatalf("Bo bought 1105: the currants and the op reach him: %v", got)
+	}
+	r.do(bo, map[string]any{"t": "quarter_release"})
+	r.settle()
+	got = pick(t, drain(bo), "quarter_released")
+	if got["status"] != "settled" || got["currants"] != float64(3200) {
+		t.Fatalf("selling it back: 80%% of 4,000: %v", got)
+	}
+	if quarterText("currants") != quarterTextCurrants || quarterTextCurrants != "Not enough currants!" {
+		t.Fatalf("inc_pols.js:83")
 	}
 }

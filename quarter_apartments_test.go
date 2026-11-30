@@ -8,9 +8,9 @@ import (
 
 // Apartments (Austin 2026-11-29): two abandoned towers reopen as apartment quarters, every floor a
 // block of eight doors (the game's js/quarter.js apartmentQuarter, written to data/quarters.json by
-// tools/build-realtime-quarters.mjs). Nothing here names one: a floor is a block like any other, and
-// one home per player holds across quarter lots and apartments together (inc_pols.js pols_canBuy
-// has_other, 31-35: a house or an apartment).
+// tools/build-realtime-quarters.mjs). Nothing here names one: a floor is a block like any other. Glitch
+// held one home per player across houses and apartments (inc_pols.js pols_canBuy has_other, 31-35);
+// since 2026-11-30 (Austin) one Quarter lot and one apartment, one of each kind.
 
 const (
 	aptGregarious2 = "GDOBRNDMU2V2Q34" // Gregarious Towers, floor 2
@@ -45,13 +45,18 @@ func TestApartmentFloorsAreDataWithEightDoorsEach(t *testing.T) {
 	}
 }
 
-func TestOneHomeAcrossQuarterLotsAndApartments(t *testing.T) {
+// One of each kind (Austin 2026-11-30): a player may hold one Quarter lot and one apartment at once.
+// A second of the same kind is refused here (has_other, the kind named) without asking the site, and
+// giving one up never touches the other.
+func TestOneOfEachKindALotAndAnApartment(t *testing.T) {
 	site := newFakeQuarterSite()
 	r := newQuarterRig(t, site)
-	ada, bo := r.connect(7, "Ada"), r.connect(9, "Bo")
+	ada := r.connect(7, "Ada")
 	owner := r.hub.provided["quarter.owner"].(func(string, int) int64)
+	if parseQuarterData(quartersJSON).Streets[aptGregarious2].Kind != "apartment" || parseQuarterData(quartersJSON).Streets[quarterBlock].Kind != "lot" {
+		t.Fatalf("data/quarters.json names each block's kind")
+	}
 
-	// A lot, then an apartment: refused here, without asking the site.
 	r.at(ada, quarterBlock)
 	drain(ada)
 	r.claim(ada, 1105)
@@ -62,54 +67,92 @@ func TestOneHomeAcrossQuarterLotsAndApartments(t *testing.T) {
 	if st := pick(t, drain(ada), "quarter_lots"); st["street"] != aptGregarious2 || len(st["lots"].([]any)) != 0 {
 		t.Fatalf("an apartment floor has its own table: %v", st)
 	}
-	asked := len(site.claims)
 	r.claim(ada, 240)
-	if got := pick(t, drain(ada), "quarter_claimed"); got["why"] != "have" || got["text"] != quarterTextHave {
-		t.Fatalf("an apartment after a lot is refused (has_other): %v", got)
+	if got := pick(t, drain(ada), "quarter_claimed"); got["status"] != "settled" || got["lot"] != float64(240) {
+		t.Fatalf("a lot and an apartment: one of each: %v", got)
 	}
-	if len(site.claims) != asked {
-		t.Fatalf("refused here without asking the site")
+	asked := len(site.claims)
+	r.claim(ada, 230)
+	if got := pick(t, drain(ada), "quarter_claimed"); got["why"] != "have" || got["text"] != quarterTextHaveApartment {
+		t.Fatalf("a second apartment is refused, naming the apartment: %v", got)
 	}
-	// A door the floor does not have.
 	r.claim(ada, 250)
 	if got := pick(t, drain(ada), "quarter_claimed"); got["why"] != "lot" {
 		t.Fatalf("250 is the lift's slot, no door: %v", got)
 	}
+	r.at(ada, quarterBlock2)
+	drain(ada)
+	r.claim(ada, 1215)
+	if got := pick(t, drain(ada), "quarter_claimed"); got["why"] != "have" || got["text"] != quarterTextHave {
+		t.Fatalf("a second Quarter lot is refused, naming the lot: %v", got)
+	}
+	if len(site.claims) != asked {
+		t.Fatalf("refused here without asking the site")
+	}
 
-	// An apartment, then a lot.
-	r.at(bo, aptGregarious2)
-	drain(bo)
-	r.claim(bo, 240)
-	if got := pick(t, drain(bo), "quarter_claimed"); got["status"] != "settled" || got["lot"] != float64(240) {
-		t.Fatalf("Bo has 240 Gregarious Towers: %v", got)
-	}
-	r.at(bo, quarterBlock)
-	drain(bo)
-	r.claim(bo, 1115)
-	if got := pick(t, drain(bo), "quarter_claimed"); got["why"] != "have" {
-		t.Fatalf("a lot after an apartment is refused (has_other): %v", got)
-	}
-	if owner(aptGregarious2, 240) != 9 || owner(quarterBlock, 1105) != 7 || owner(quarterBlock, 1115) != 0 {
-		t.Fatalf("one home each: %d %d %d", owner(aptGregarious2, 240), owner(quarterBlock, 1105), owner(quarterBlock, 1115))
-	}
-	// Given up from the quarter block, the apartment goes back on sale; then the lot is Bo's.
-	r.do(bo, map[string]any{"t": "quarter_release"})
+	// Away from both, a give-up that names no kind is refused: which one?
+	r.at(ada, quarterOther)
+	drain(ada)
+	r.do(ada, map[string]any{"t": "quarter_release"})
 	r.settle()
-	if got := pick(t, drain(bo), "quarter_released"); got["status"] != "settled" || got["lot"] != float64(240) {
-		t.Fatalf("Bo's 240 given up: %v", got)
+	if got := pick(t, drain(ada), "quarter_released"); got["why"] != "which" || got["text"] != quarterTextWhich {
+		t.Fatalf("two homes and no kind: %v", got)
 	}
-	r.claim(bo, 1115)
-	if got := pick(t, drain(bo), "quarter_claimed"); got["status"] != "settled" {
-		t.Fatalf("then a lot: %v", got)
+	// Giving up the apartment by name keeps the lot.
+	r.do(ada, map[string]any{"t": "quarter_release", "kind": "apartment"})
+	r.settle()
+	if got := pick(t, drain(ada), "quarter_released"); got["status"] != "settled" || got["lot"] != float64(240) {
+		t.Fatalf("the apartment given up: %v", got)
 	}
-	// Sabudana Drama Towers' 410 and Gregarious Towers' floors are other streets: the same number on
-	// two towers is two homes.
-	cy := r.connect(11, "Cy")
-	r.at(cy, aptSabudana4)
-	drain(cy)
-	r.claim(cy, 410)
-	if got := pick(t, drain(cy), "quarter_claimed"); got["status"] != "settled" {
-		t.Fatalf("Cy has 410 Sabudana Drama Towers: %v", got)
+	if owner(aptGregarious2, 240) != 0 || owner(quarterBlock, 1105) != 7 {
+		t.Fatalf("the lot stays: %d %d", owner(aptGregarious2, 240), owner(quarterBlock, 1105))
+	}
+	if c := site.frees[len(site.frees)-1]; c.Kind != "apartment" || c.Street != aptGregarious2 || c.Lot != 240 {
+		t.Fatalf("the site is told which: %+v", c)
+	}
+	// An apartment again, then the lot given up from its own block (no kind: the block names it).
+	r.at(ada, aptSabudana4)
+	drain(ada)
+	r.claim(ada, 410)
+	if got := pick(t, drain(ada), "quarter_claimed"); got["status"] != "settled" {
+		t.Fatalf("another apartment once the first is gone: %v", got)
+	}
+	r.at(ada, quarterBlock)
+	drain(ada)
+	r.do(ada, map[string]any{"t": "quarter_release"})
+	r.settle()
+	if got := pick(t, drain(ada), "quarter_released"); got["status"] != "settled" || got["lot"] != float64(1105) {
+		t.Fatalf("the lot given up from its block: %v", got)
+	}
+	if owner(quarterBlock, 1105) != 0 || owner(aptSabudana4, 410) != 7 {
+		t.Fatalf("the apartment stays: %d %d", owner(quarterBlock, 1105), owner(aptSabudana4, 410))
+	}
+	// A kind not held.
+	r.do(ada, map[string]any{"t": "quarter_release", "kind": "lot"})
+	r.settle()
+	if got := pick(t, drain(ada), "quarter_released"); got["why"] != "none" {
+		t.Fatalf("no lot to give up: %v", got)
+	}
+	// With only one home, a give-up from anywhere gives up that one.
+	r.at(ada, quarterOther)
+	drain(ada)
+	r.do(ada, map[string]any{"t": "quarter_release"})
+	r.settle()
+	if got := pick(t, drain(ada), "quarter_released"); got["status"] != "settled" || got["lot"] != float64(410) {
+		t.Fatalf("the only home: %v", got)
+	}
+}
+
+// The site's table may hold one of each for a player: both reach the blocks.
+func TestTheTableKeepsOneOfEachPerPlayer(t *testing.T) {
+	site := newFakeQuarterSite()
+	site.rows[quarterBlock+"#1105"] = quarterRow{Street: quarterBlock, Lot: 1105, Owner: 7, Name: "Ada"}
+	site.rows[aptGregarious2+"#240"] = quarterRow{Street: aptGregarious2, Lot: 240, Owner: 7, Name: "Ada"}
+	site.rows[quarterBlock+"#1115"] = quarterRow{Street: quarterBlock, Lot: 1115, Owner: 7, Name: "Ada"} // a second lot: not kept
+	r := newQuarterRig(t, site)
+	owner := r.hub.provided["quarter.owner"].(func(string, int) int64)
+	if owner(quarterBlock, 1105) != 7 || owner(aptGregarious2, 240) != 7 || owner(quarterBlock, 1115) != 0 {
+		t.Fatalf("one of each: %d %d %d", owner(quarterBlock, 1105), owner(aptGregarious2, 240), owner(quarterBlock, 1115))
 	}
 }
 
