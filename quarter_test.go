@@ -56,8 +56,9 @@ func (f *fakeQuarterSite) quarterClaim(c quarterCall) quarterAnswer {
 		}
 		return quarterAnswer{Status: "refused", Why: "taken", Lots: f.table()}
 	}
+	// One of each kind (Austin 2026-11-30), as the site's (user_id, kind) key.
 	for _, r := range f.rows {
-		if r.Owner == c.ID {
+		if r.Owner == c.ID && fakeKind(r.Street) == fakeKind(c.Street) {
 			return quarterAnswer{Status: "refused", Why: "have", Lots: f.table()}
 		}
 	}
@@ -83,7 +84,12 @@ func (f *fakeQuarterSite) quarterRelease(c quarterCall) quarterAnswer {
 		return quarterAnswer{}
 	}
 	for k, r := range f.rows {
-		if r.Owner == c.ID {
+		// The kind the server names (it always names one now), else the street it gives up.
+		want := c.Kind
+		if want == "" && c.Street != "" {
+			want = fakeKind(c.Street)
+		}
+		if r.Owner == c.ID && (want == "" || fakeKind(r.Street) == want) {
 			delete(f.rows, k)
 			back := f.paid[c.ID] * 4 / 5
 			delete(f.paid, c.ID)
@@ -92,6 +98,14 @@ func (f *fakeQuarterSite) quarterRelease(c quarterCall) quarterAnswer {
 		}
 	}
 	return quarterAnswer{Status: "refused", Why: "none", Lots: f.table()}
+}
+
+// fakeKind is a street's kind as the site reads it from the game's street JSON (quarter.style).
+func fakeKind(street string) string {
+	if parseQuarterData(quartersJSON).Streets[street].Kind == "apartment" {
+		return "apartment"
+	}
+	return "lot"
 }
 
 func (f *fakeQuarterSite) quarterLoad() ([]quarterRow, error) {
