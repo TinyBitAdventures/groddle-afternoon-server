@@ -306,3 +306,41 @@ func TestSDBTowerFloorBoxSellsToEveryVisitorOnThatFloor(t *testing.T) {
 		t.Fatalf("owner: %v", sold)
 	}
 }
+
+// Apartment keys (Austin 2026-11-30): a key-holder opens the cabinets in the owner's apartment
+// (bag_cabinet_crap_2_3.js isOwner 88-96), standing in the apartment; an apartment cabinet's uid is
+// apartmentBoxUIDBase + its piece id, and only APT_<owner> reaches it (the site checks the key).
+func TestCabinetMoveForKeyHoldersInTheApartment(t *testing.T) {
+	r := newHomeBoxesRig(t)
+	owner := r.at(7, "Ada", "APT_7")
+	bo := r.at(9, "Bo", "APT_7")
+	inHouse := r.at(10, "Cy", "HOUSE_7")
+	uid := int64(apartmentBoxUIDBase + 5)
+	move := func(op string, uid int64) map[string]any {
+		return map[string]any{"t": "cabinet_move", "owner": 7, "uid": uid, "op": op, "kind": "take", "slot": 2, "class": "apple", "n": 1}
+	}
+	r.do(inHouse, move(cabOp, uid))
+	if got := kinds(drain(inHouse), "cabinet_moved"); len(got) != 1 || got[0]["why"] != "away" || got[0]["text"] != cabTextAwayApt {
+		t.Fatalf("from the house: %v", got)
+	}
+	r.do(bo, move(cabOp, 5))
+	if got := kinds(drain(bo), "cabinet_moved"); len(got) != 1 || got[0]["why"] != "away" {
+		t.Fatalf("a house cabinet from the apartment: %v", got)
+	}
+	slot := int64(2)
+	r.site.answer = boxAnswer{Status: "settled", Kind: "take", Class: "apple", UID: uid, N: 1, Slot: &slot}
+	r.do(bo, move(cabOp, uid))
+	r.run()
+	if len(r.site.moves) != 1 || r.site.moves[0].UID != uid || r.site.moves[0].Actor != 9 {
+		t.Fatalf("site: %+v", r.site.moves)
+	}
+	if got := kinds(drain(bo), "cabinet_moved"); len(got) != 1 || got[0]["status"] != "settled" {
+		t.Fatalf("actor: %v", got)
+	}
+	if ch := kinds(drain(owner), "cabinet_changed"); len(ch) != 1 {
+		t.Fatalf("the owner hears it: %v", ch)
+	}
+	if ch := kinds(drain(inHouse), "cabinet_changed"); len(ch) != 0 {
+		t.Fatalf("the house hears nothing of the apartment's cabinet: %v", ch)
+	}
+}

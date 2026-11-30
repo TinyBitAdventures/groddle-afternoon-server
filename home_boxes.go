@@ -14,7 +14,9 @@ package main
 // move carries the client's own op id and settles once.
 //
 // Here: the buyer or key-holder must stand in HOUSE_<owner> (homes.go lets in
-// only a key-holder, or someone the owner, online, let in), not be blocked
+// only a key-holder, or someone the owner, online, let in), or for a cabinet in
+// the owner's apartment in APT_<owner> (its own keys, Austin 2026-11-30: Glitch's
+// bag_cabinet_crap_2_3.js isOwner 88-96, the owner or a key-holder), not be blocked
 // by the owner, and not be asking too fast. The owner, online, is told, and
 // so is everyone else in the house (the box's stock, a cabinet changed).
 //
@@ -65,6 +67,7 @@ const (
 	boxTextBusy      = "Hold on, that is still going through."                    // ours
 	boxTextOff       = "Nobody can buy anything here right now."                  // ours: no ledger to carry it
 	cabTextAway      = "You need to be in their house to do that."                // ours
+	cabTextAwayApt   = "You need to be in their apartment to do that."            // ours
 	cabTextOwn       = "Your own cabinet is yours to open."                       // ours: the owner's moves are their save's
 	cabTextBad       = "That did not work. Try again in a moment."                // ours
 )
@@ -215,6 +218,23 @@ func boxStreet(owner, uid int64) string {
 	return towerStreetPrefix + strconv.FormatInt(owner, 10) + "_" + strconv.FormatInt(f, 10)
 }
 
+// apartmentBoxUIDBase: a cabinet in the owner's apartment (js/apartment.js) is keyed apartmentBoxUIDBase +
+// its piece id (the game's js/home-storage.js boxSiteUid, the site's LedgerBoxes::place); past every
+// Tower floor's numbers.
+const apartmentBoxUIDBase = 100000000
+
+// cabinetStreet is the street a key-holder must stand on to reach this cabinet: the apartment for one in
+// it, else the house (cabinets stay off the Tower).
+func cabinetStreet(owner, uid int64) string {
+	if uid >= apartmentBoxUIDBase {
+		return apartmentStreet(owner)
+	}
+	if uid < towerBoxUIDBase {
+		return houseOf(owner)
+	}
+	return ""
+}
+
 // buy is purchase and sellItem for a visitor in the owner's house.
 func (m *homeBoxes) buy(cl *Client, frame json.RawMessage) {
 	if !m.allow("sdb", cl, sdbBuyBurst, sdbBuyEvery) {
@@ -337,8 +357,12 @@ func (m *homeBoxes) move(cl *Client, frame json.RawMessage) {
 		refuse("own", cabTextOwn)
 		return
 	}
-	if cl.Street() != houseOf(owner) {
-		refuse("away", cabTextAway)
+	if street := cabinetStreet(owner, msg.UID); street == "" || cl.Street() != street {
+		if msg.UID >= apartmentBoxUIDBase {
+			refuse("away", cabTextAwayApt)
+		} else {
+			refuse("away", cabTextAway)
+		}
 		return
 	}
 	if m.blocked(owner, actor) {
@@ -398,7 +422,7 @@ func (m *homeBoxes) moved(c cabinetCall, name string, a boxAnswer) {
 		m.h.SendLocked(o, changed)
 		told[c.Owner] = true
 	}
-	for _, other := range m.h.StreetLocked(boxStreet(c.Owner, c.UID)) {
+	for _, other := range m.h.StreetLocked(cabinetStreet(c.Owner, c.UID)) {
 		if !told[other.ID()] {
 			m.h.SendLocked(other, changed)
 		}
