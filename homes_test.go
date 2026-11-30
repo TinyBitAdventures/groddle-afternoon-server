@@ -797,3 +797,48 @@ func TestAForgedDoorIsRefused(t *testing.T) {
 		t.Fatalf("Ada hears no forged knock: %s", got)
 	}
 }
+
+// A pass says "key" as the site saw it when it signed it, good for up to homePassLife: once the owner
+// takes the key back (home_key_tell), resending that older pass opens nothing; a key given again opens
+// the door with a pass signed after it.
+func TestAKeyTakenBackIsGoneWhateverAnOldPassSays(t *testing.T) {
+	r := newHomesRig(t)
+	ada, cy := r.connect(7, "Ada"), r.connect(11, "Cy")
+	r.join(ada, house(7))
+	drain(ada)
+	old := r.passToken(11, 7, "Ada", true)
+	r.do(cy, map[string]any{"t": "home_pass", "token": old})
+	if ok := only(t, drain(cy), "home_pass_ok"); ok["key"] != true {
+		t.Fatalf("the key: %v", ok)
+	}
+	r.join(cy, house(7))
+	if f := drain(cy); f[0]["t"] != "street" {
+		t.Fatalf("a key opens the house: %v", f)
+	}
+	drain(ada)
+	r.now = r.now.Add(time.Minute)
+	r.do(ada, map[string]any{"t": "home_key_tell", "token": r.keyProof(7, 11, false)})
+	drain(cy)
+	r.now = r.now.Add(homePassEvery * 2)
+	r.do(cy, map[string]any{"t": "home_pass", "token": old})
+	if ok := only(t, drain(cy), "home_pass_ok"); ok["key"] != false {
+		t.Fatalf("the old pass's key after it was taken back: %v", ok)
+	}
+	r.join(cy, house(7))
+	if got := buddyKinds(drain(cy)); got != "error:home_locked" {
+		t.Fatalf("an old pass reopens nothing: %s", got)
+	}
+	// Given again: a pass signed since opens the door.
+	r.now = r.now.Add(time.Minute)
+	r.do(ada, map[string]any{"t": "home_key_tell", "token": r.keyProof(7, 11, true)})
+	drain(cy)
+	r.now = r.now.Add(time.Second)
+	r.pass(cy, 7, "Ada", true)
+	if ok := only(t, drain(cy), "home_pass_ok"); ok["key"] != true {
+		t.Fatalf("a key given again: %v", ok)
+	}
+	r.join(cy, house(7))
+	if f := drain(cy); f[0]["t"] != "street" {
+		t.Fatalf("the new key opens the house: %v", f)
+	}
+}

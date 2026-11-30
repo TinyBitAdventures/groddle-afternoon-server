@@ -444,7 +444,8 @@ func atHome(cl *Client) bool {
 // inApartment is the apartment's "at home": its owner standing in it, APT_<owner>. Glitch's knock asked
 // whether the owner was in the place knocked on (houses_is_at_home: this.location.homes_belongs_to),
 // so a knock on the apartment door finds nobody home while its owner is out on the home street or in
-// the house, and a yes from there never lets anyone into an empty apartment.
+// the house. It is asked when the knock comes; the owner's answer is not checked again (a yes given
+// after walking out of the apartment still lets the knocker into it, as houses_auth_req 154-165 did).
 func inApartment(cl *Client) bool {
 	return cl != nil && apartmentOwner(cl.Street()) == cl.ID()
 }
@@ -616,10 +617,13 @@ func (m *homes) passMsg(cl *Client, frame json.RawMessage) {
 	if m.passes[cl.ID()] == nil {
 		m.passes[cl.ID()] = map[int64]*homePass{}
 	}
-	m.passes[cl.ID()][c.O] = &homePass{name: cleanName(c.Nm), key: c.Key == 1, exp: exp}
-	ok := map[string]any{"t": "home_pass_ok", "owner": c.O, "key": c.Key == 1}
+	// A pass says "key" as the site saw it when it signed it, good for up to homePassLife: a key taken
+	// back since (keyTell) is gone at once, whatever an older pass says.
+	key := c.Key == 1 && !m.keyTakenBack(c.O, cl.ID(), c.Iat)
+	m.passes[cl.ID()][c.O] = &homePass{name: cleanName(c.Nm), key: key, exp: exp}
+	ok := map[string]any{"t": "home_pass_ok", "owner": c.O, "key": key}
 	// Each place they are let into has its own proof: the house's (or a key's) as "inside", the apartment's as "insideApt".
-	if c.Key != 1 && m.letIn(c.O, cl.ID(), placeHouse) {
+	if !key && m.letIn(c.O, cl.ID(), placeHouse) {
 		ok["inside"] = m.insideProof(cl.ID(), c.O, placeHouse)
 	}
 	if m.letIn(c.O, cl.ID(), placeApartment) {
@@ -746,6 +750,36 @@ func (m *homes) answer(cl *Client, frame json.RawMessage) {
 	m.send(msg.ID, map[string]any{"t": "home_let_in", "owner": map[string]any{"id": cl.ID(), "name": cl.Name()}, "at": place, "text": cl.Name() + homeTextLetIn, "inside": m.insideProof(msg.ID, cl.ID(), place)})
 }
 
+// noteKey keeps when owner last gave holder a key or took it back, in the proof journal (proofs.go: it
+// outlives a restart), for as long as a pass can be honoured (homePassLife).
+func (m *homes) noteKey(owner, holder int64, on bool) {
+	now := m.h.Now().Unix()
+	kind := "key_off"
+	if on {
+		kind = "key_on"
+	}
+	m.spent.spend(kind, strconv.FormatInt(owner, 10)+":"+strconv.FormatInt(holder, 10)+":"+strconv.FormatInt(now, 10), now+int64(homePassLife.Seconds()), now)
+}
+
+// keyTakenBack: owner took holder's key back at or after iat (a pass's signing time) and has not given
+// it again since, so a pass that says "key" from before then opens nothing.
+func (m *homes) keyTakenBack(owner, holder, iat int64) bool {
+	latest := func(kind string) int64 {
+		pre := strconv.FormatInt(owner, 10) + ":" + strconv.FormatInt(holder, 10) + ":"
+		var at int64
+		for _, id := range m.spent.liveIDs(kind, m.h.Now().Unix()) {
+			if t, ok := strings.CutPrefix(id, pre); ok {
+				if n, err := strconv.ParseInt(t, 10, 64); err == nil && n > at {
+					at = n
+				}
+			}
+		}
+		return at
+	}
+	off := latest("key_off")
+	return off > 0 && off >= iat && off >= latest("key_on")
+}
+
 // keyTell is acl_keys_grant_receive 44-65 (a key given) and acl_keys_remove 67-81 (taken back).
 func (m *homes) keyTell(cl *Client, frame json.RawMessage) {
 	if !m.allow("key", cl, homeTellBurst, homeTellEvery) {
@@ -777,6 +811,7 @@ func (m *homes) keyTell(cl *Client, frame json.RawMessage) {
 	if p := m.passes[holder][owner]; p != nil {
 		p.key = on
 	}
+	m.noteKey(owner, holder, on)
 	from := map[string]any{"id": owner, "name": cl.Name()}
 	if on {
 		m.send(holder, map[string]any{"t": "home_key", "from": from, "on": true, "text": cl.Name() + homeTextKey})
