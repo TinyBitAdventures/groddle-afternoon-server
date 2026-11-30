@@ -197,6 +197,26 @@ func TestPlayForCarriesTheBlockAndKissTheGarlic(t *testing.T) {
 	drain(ada)
 }
 
+// #847: the Conch's Play for (items/conch.js verbs.play_for 130-288) goes the musicblock's way:
+// same street, reach, blocks, and the target hears it; any other item is still refused.
+func TestPlayForTakesTheConch(t *testing.T) {
+	r := newVerbsRig(t)
+	ada, bo := r.pair()
+	r.do(ada, map[string]any{"t": "verb_do", "verb": "play_for", "to": 9, "block": "conch"})
+	done := verbOne(t, drain(ada), "verb_done")
+	got := verbOne(t, drain(bo), "verb_got")
+	if done["status"] != "ok" || done["block"] != "conch" || got["verb"] != "play_for" || got["block"] != "conch" {
+		t.Fatalf("conch play for: %v / %v", done, got)
+	}
+	for _, block := range []string{"conch_decoy", "conchx", "Conch", "musicblock_"} {
+		r.do(ada, map[string]any{"t": "verb_do", "verb": "play_for", "to": 9, "block": block})
+		if done := verbOne(t, drain(ada), "verb_done"); done["text"] != verbTextBad {
+			t.Fatalf("%q: %v", block, done)
+		}
+	}
+	drain(bo)
+}
+
 func TestVerbsAreRateLimited(t *testing.T) {
 	r := newVerbsRig(t)
 	ada, _ := r.pair()

@@ -9,8 +9,9 @@ package main
 //     Kiss and Moon (items/emotional_bear.js 54-400) and the Plank's Splank
 //     (items/plank.js 30-89).
 //   - Two pack verbs that ask whom (requires_target_pc, not emotes): the
-//     Watering Can's Soak (items/watering_can.js 273-332) and a Musicblock's
-//     Play for (musicblock_*.js verbs.play_for 94-252).
+//     Watering Can's Soak (items/watering_can.js 273-332) and the Play for
+//     of a Musicblock (musicblock_*.js verbs.play_for 94-252) or the Conch
+//     (items/conch.js verbs.play_for 130-288, #847).
 //   - Random Kindness's Bestow (items/random_kindness.js 274-328, requires_target_pc,
 //     disable_proximity): a third pack verb that asks whom, within the street, with no
 //     distance limit. Each one uses a point of the item through the site's ledger first
@@ -153,7 +154,7 @@ const (
 
 var (
 	verbRefRe   = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
-	verbBlockRe = regexp.MustCompile(`^musicblock_[a-z0-9_]{1,40}$`)
+	verbBlockRe = regexp.MustCompile(`^(musicblock_[a-z0-9_]{1,40}|conch)$`) // a Musicblock or the Conch (conch.js verbs.play_for 130-288)
 	charadesBad = regexp.MustCompile(`(?i)[^a-z0-9 -]`)
 )
 
