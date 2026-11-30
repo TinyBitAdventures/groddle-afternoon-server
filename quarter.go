@@ -76,8 +76,9 @@ func init() { modules = append(modules, newQuarter) }
 // quarterData is data/quarters.json (the game's tools/build-realtime-quarters.mjs).
 type quarterData struct {
 	Streets map[string]struct {
-		Label string `json:"label"`
-		Lots  []int  `json:"lots"`
+		Label     string `json:"label"`
+		Lots      []int  `json:"lots"`
+		Apartment bool   `json:"apartment"` // an apartment floor (the game's js/quarter.js style 'apartment')
 	} `json:"streets"`
 }
 
@@ -209,6 +210,16 @@ func (m *quarter) Register(r *Registry) {
 			return h.owner
 		}
 		return 0
+	})
+	// homes.go knockPlace: the door owner holds on this street (0: none here) and whether the street is an
+	// apartment floor, so a knock in an apartment hall is known to be on that owner's apartment door.
+	r.Provide("quarter.heldOn", func(street string, owner int64) (int, bool) {
+		for lot, h := range m.lots[street] {
+			if h.owner == owner {
+				return lot, m.data.Streets[street].Apartment
+			}
+		}
+		return 0, false
 	})
 }
 

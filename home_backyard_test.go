@@ -87,6 +87,7 @@ func TestTheDoorSaysGlitchsWords(t *testing.T) {
 	r := newHomesRig(t)
 	bo := r.connect(9, "Bo")
 	r.pass(bo, 7, "Ada", false)
+	r.atDoor(bo, 7) // knocks come from the owner's home street, at the house's door
 	drain(bo)
 	r.do(bo, map[string]any{"t": "home_knock", "owner": 7})
 	if f := only(t, drain(bo), "home_refused"); f["text"] != "The owner of this location (Ada) is currently offline" {
