@@ -563,6 +563,12 @@ func (m *quarter) settle(id int64, kind string, call quarterCall, a quarterAnswe
 	if c := m.h.ClientLocked(id); c != nil {
 		m.answer(c, kind, call.Op, lot, a.Status, a.Why, a.Text, a.Currants)
 	}
+	// Giving the apartment up takes its keys back and walks everyone out of it (homes.go apartmentGone).
+	if kind == "quarter_released" && a.Status == "settled" && call.Kind == "apartment" {
+		if gone, ok := m.h.ProvidedLocked("homes.apartmentGone").(func(int64)); ok {
+			gone(id)
+		}
+	}
 	if a.Lots == nil {
 		return
 	}
