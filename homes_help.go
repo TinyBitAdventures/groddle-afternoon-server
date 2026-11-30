@@ -497,7 +497,8 @@ func (m *homeHelp) tendTell(cl *Client, frame json.RawMessage) {
 		told[c.O] = true
 	}
 	id := strconv.FormatInt(c.O, 10)
-	for _, street := range []string{homeStreetPrefix + id, houseStreetPrefix + id} {
+	// The apartment too: its balcony's gardens are tended by its key-holders (src/HomeTending.php yard "balcony").
+	for _, street := range []string{homeStreetPrefix + id, houseStreetPrefix + id, apartmentStreet(c.O)} {
 		for _, o := range m.h.StreetLocked(street) {
 			if !told[o.ID()] {
 				told[o.ID()] = true

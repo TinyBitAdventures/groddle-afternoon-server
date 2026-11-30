@@ -562,3 +562,18 @@ func TestAnIconUseReachesTheOwnerAndEveryoneThereOnce(t *testing.T) {
 	only(t, drain(bo), "home_iconed")
 	only(t, drain(cy), "home_iconed")
 }
+
+// Apartment keys (2026-11-30): a key-holder tending the apartment balcony's gardens is heard in the apartment too.
+func TestTendingReachesTheApartment(t *testing.T) {
+	r := newHelpRig(t)
+	ada, bo := r.visiting()
+	di := r.connect(12, "Di")
+	r.do(di, map[string]any{"t": "home_pass", "token": signBuddy(homesTestSecret, map[string]any{"k": "home", "sub": 12, "o": 7, "name": "Ada", "key": 0, "aptKey": 1, "iat": r.now.Unix(), "exp": r.now.Add(30 * time.Minute).Unix()})})
+	r.join(di, "APT_7")
+	drain(di)
+	drain(ada)
+	drain(bo)
+	r.do(bo, map[string]any{"t": "home_tend_tell", "token": r.tendToken(9, 7, "apt1", time.Minute)})
+	only(t, drain(ada), "home_tended")
+	only(t, drain(di), "home_tended")
+}
