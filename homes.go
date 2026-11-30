@@ -32,6 +32,7 @@ package main
 //
 //	{"t":"home_pass","token":"…"}            the site's pass for one home (again after each fetch, and on a new socket)
 //	{"t":"home_knock","owner":7}             knock on the door (houses_familiar_knock 'knock')
+//	{"t":"home_knock","owner":7,"at":"apartment"}  knock on their apartment's door (the owner must be in it)
 //	{"t":"home_answer","id":9,"allow":true}  the owner's answer (houses_auth_req)
 //	{"t":"home_key_tell","token":"…"}        the site's proof of a key given or taken back
 //
@@ -396,13 +397,22 @@ func (m *homes) letIn(owner, visitor int64) bool {
 	return m.authed[owner][visitor] && m.h.ClientLocked(owner) != nil
 }
 
-// atHome is houses_is_at_home: on their home street or in their house.
+// atHome is houses_is_at_home: on their home street or in their house (not their apartment: a knock
+// on the house's door finds nobody home while its owner is away in the apartment).
 func atHome(cl *Client) bool {
 	if cl == nil {
 		return false
 	}
-	o, _ := doorOwner(cl.Street())
+	o, _ := homeOwner(cl.Street())
 	return o == cl.ID()
+}
+
+// inApartment is the apartment's "at home": its owner standing in it, APT_<owner>. Glitch's knock asked
+// whether the owner was in the place knocked on (houses_is_at_home: this.location.homes_belongs_to),
+// so a knock on the apartment door finds nobody home while its owner is out on the home street or in
+// the house, and a yes from there never lets anyone into an empty apartment.
+func inApartment(cl *Client) bool {
+	return cl != nil && apartmentOwner(cl.Street()) == cl.ID()
 }
 
 func (m *homes) allow(kind string, cl *Client, burst float64, every time.Duration) bool {
@@ -572,7 +582,8 @@ func (m *homes) knock(cl *Client, frame json.RawMessage) {
 		return
 	}
 	var msg struct {
-		Owner int64 `json:"owner"`
+		Owner int64  `json:"owner"`
+		At    string `json:"at"` // "apartment": the knock is on the owner's apartment door (the game's js/apartment.js)
 	}
 	_ = json.Unmarshal(frame, &msg)
 	o := msg.Owner
@@ -604,7 +615,7 @@ func (m *homes) knock(cl *Client, frame json.RawMessage) {
 		m.refuse(cl, o, "offline", "The owner of this location ("+name+") is currently offline") // inc_houses.js:434
 		return
 	}
-	if !atHome(owner) {
+	if home := atHome(owner); (msg.At == "apartment" && !inApartment(owner)) || (msg.At != "apartment" && !home) {
 		m.refuse(cl, o, "away", "The owner of this location ("+name+") is not at home right now") // inc_houses.js:441
 		return
 	}

@@ -618,7 +618,7 @@ func TestTheApartmentKeepsTheHousesDoor(t *testing.T) {
 		t.Fatalf("Ada hears Cy come in: %s", got)
 	}
 	// Ada in her apartment is at home: Bo's knock reaches her.
-	r.do(bo, map[string]any{"t": "home_knock", "owner": 7})
+	r.do(bo, map[string]any{"t": "home_knock", "owner": 7, "at": "apartment"})
 	only(t, drain(bo), "home_knock_sent")
 	only(t, drain(ada), "home_knocked")
 	r.do(ada, map[string]any{"t": "home_answer", "id": 9, "allow": true})
@@ -641,4 +641,37 @@ func TestTheApartmentKeepsTheHousesDoor(t *testing.T) {
 	if got := buddyKinds(frames); got != "home_key,home_out" || cy.Street() != "" {
 		t.Fatalf("Cy's key taken back in the apartment: %v (%q)", frames, cy.Street())
 	}
+}
+
+// A knock on the apartment's door finds its owner only in the apartment (houses_is_at_home: the place
+// knocked on), never on the home street or in the house, where a yes would let a visitor into an empty
+// apartment; and a knock on the house's door finds nobody home while the owner is in the apartment.
+func TestAnApartmentKnockNeedsItsOwnerInside(t *testing.T) {
+	r := newHomesRig(t)
+	ada, bo := r.connect(7, "Ada"), r.connect(9, "Bo")
+	r.pass(bo, 7, "Ada", false)
+	drain(bo)
+	for _, street := range []string{home(7), house(7), "HOUSE_7_1"} {
+		r.join(ada, street)
+		drain(ada)
+		r.now = r.now.Add(homeKnockEvery * 2) // past the knock rate limit
+		r.do(bo, map[string]any{"t": "home_knock", "owner": 7, "at": "apartment"})
+		if f := only(t, drain(bo), "home_refused"); f["why"] != "away" || f["text"] != "The owner of this location (Ada) is not at home right now" {
+			t.Fatalf("Ada on %s: %v", street, f)
+		}
+		if got := buddyKinds(drain(ada)); got != "" {
+			t.Fatalf("Ada on %s hears no knock: %s", street, got)
+		}
+	}
+	r.join(ada, "APT_7")
+	drain(ada)
+	r.now = r.now.Add(homeKnockEvery * 2)
+	r.do(bo, map[string]any{"t": "home_knock", "owner": 7})
+	if f := only(t, drain(bo), "home_refused"); f["why"] != "away" {
+		t.Fatalf("the house's door while Ada is in her apartment: %v", f)
+	}
+	r.now = r.now.Add(homeKnockEvery * 2)
+	r.do(bo, map[string]any{"t": "home_knock", "owner": 7, "at": "apartment"})
+	only(t, drain(bo), "home_knock_sent")
+	only(t, drain(ada), "home_knocked")
 }
