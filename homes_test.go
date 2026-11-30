@@ -585,3 +585,60 @@ func TestWalkOutsReachEveryFloor(t *testing.T) {
 		t.Fatalf("Cy's key taken back upstairs: %v (%q)", frames, cy.Street())
 	}
 }
+
+// The owner's apartment (the game's js/apartment.js, Austin 2026-11-30) keeps the house's door rules:
+// a key or the owner's word lets a visitor into APT_<owner>, a knock reaches an owner standing in it,
+// and the owner going offline or a key taken back walks visitors out of it.
+func TestTheApartmentKeepsTheHousesDoor(t *testing.T) {
+	for street, want := range map[string]int64{"APT_7": 7, "APT_07": 0, "APT_": 0, "APT_x": 0, "HOUSE_7": 0} {
+		if got := apartmentOwner(street); got != want {
+			t.Fatalf("apartmentOwner(%q) = %d, want %d", street, got, want)
+		}
+	}
+	if o, house := homeOwner("APT_7"); o != 0 || house {
+		t.Fatal("the apartment is no home street for drops, machines or summons")
+	}
+	r := newHomesRig(t)
+	ada, bo, cy := r.connect(7, "Ada"), r.connect(9, "Bo"), r.connect(11, "Cy")
+	r.join(ada, "APT_7")
+	drain(ada)
+	r.pass(bo, 7, "Ada", false)
+	r.pass(cy, 7, "Ada", true)
+	drain(bo)
+	drain(cy)
+	r.join(bo, "APT_7")
+	if got := buddyKinds(drain(bo)); got != "error:home_locked" {
+		t.Fatalf("no key: %s", got)
+	}
+	r.join(cy, "APT_7")
+	if f := drain(cy); f[0]["t"] != "street" {
+		t.Fatalf("a key opens the apartment: %v", f)
+	}
+	if got := buddyKinds(drain(ada)); got != "joined,home_entered" {
+		t.Fatalf("Ada hears Cy come in: %s", got)
+	}
+	// Ada in her apartment is at home: Bo's knock reaches her.
+	r.do(bo, map[string]any{"t": "home_knock", "owner": 7})
+	only(t, drain(bo), "home_knock_sent")
+	only(t, drain(ada), "home_knocked")
+	r.do(ada, map[string]any{"t": "home_answer", "id": 9, "allow": true})
+	only(t, drain(bo), "home_let_in")
+	r.join(bo, "APT_7")
+	if f := drain(bo); f[0]["t"] != "street" {
+		t.Fatalf("let in: %v", f)
+	}
+	r.hub.Disconnect(ada)
+	if got := buddyKinds(drain(bo)); got != "left,home_out" || bo.Street() != "" {
+		t.Fatalf("Bo goes out of the apartment: %s (%q)", got, bo.Street())
+	}
+	if cy.Street() != "APT_7" {
+		t.Fatalf("Cy has a key and stays: %q", cy.Street())
+	}
+	ada = r.connect(7, "Ada")
+	drain(cy)
+	r.do(ada, map[string]any{"t": "home_key_tell", "token": r.keyProof(7, 11, false)})
+	frames := drain(cy)
+	if got := buddyKinds(frames); got != "home_key,home_out" || cy.Street() != "" {
+		t.Fatalf("Cy's key taken back in the apartment: %v (%q)", frames, cy.Street())
+	}
+}

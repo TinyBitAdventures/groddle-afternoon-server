@@ -20,7 +20,13 @@ package main
 // HOUSE_<owner> (the house) without one (GateJoin), so the server never
 // takes a client's word for whose home it may stand in. Every floor of the
 // house is the house (R5, G1313; houseFloorOwner): HOUSE_<owner>_<floor> opens
-// to whoever the ground floor opens to.
+// to whoever the ground floor opens to. So is the owner's apartment (the game's
+// js/apartment.js, Austin 2026-11-30): APT_<owner> (apartmentOwner) opens to whoever the
+// house opens to, a key-holder or one let in after a knock, as Glitch's apartment door
+// did (inc_houses.js 434-489, inc_pols.js pols_canEnter 461-532); a knock reaches an
+// owner standing in it, and the owner going offline or taking a key back walks visitors
+// out of it too. Nothing else here counts it as the house (no shared drops, machines or
+// summons there).
 //
 // Client to server:
 //
@@ -268,6 +274,36 @@ func homeOwner(street string) (owner int64, house bool) {
 	return id, false
 }
 
+// apartmentStreetPrefix names the owner's apartment on this server (APT_<owner>).
+const apartmentStreetPrefix = "APT_"
+
+// apartmentOwner reads the owner's id from APT_<id> (their apartment, the game's js/apartment.js), or 0.
+func apartmentOwner(street string) int64 {
+	rest, ok := strings.CutPrefix(street, apartmentStreetPrefix)
+	if !ok {
+		return 0
+	}
+	id, err := strconv.ParseInt(rest, 10, 64)
+	if err != nil || id <= 0 || strconv.FormatInt(id, 10) != rest {
+		return 0
+	}
+	return id
+}
+
+// apartmentStreet is owner's apartment: APT_<owner>.
+func apartmentStreet(owner int64) string {
+	return apartmentStreetPrefix + strconv.FormatInt(owner, 10)
+}
+
+// doorOwner is homeOwner with the owner's apartment as the house: the places the house's door rules
+// keep (who may enter, knocks reaching the owner, walk-outs, a key-holder's coming in).
+func doorOwner(street string) (owner int64, house bool) {
+	if o := apartmentOwner(street); o > 0 {
+		return o, true
+	}
+	return homeOwner(street)
+}
+
 // —— Tokens ——
 
 type homeClaims struct {
@@ -365,7 +401,7 @@ func atHome(cl *Client) bool {
 	if cl == nil {
 		return false
 	}
-	o, _ := homeOwner(cl.Street())
+	o, _ := doorOwner(cl.Street())
 	return o == cl.ID()
 }
 
@@ -392,8 +428,9 @@ func (m *homes) send(id int64, msg any) {
 // —— Who may stand where (pols_canEnter) ——
 
 func (m *homes) gate(cl *Client, street string) (bool, string, string) {
-	// R5 (G1313): every floor of the house is the house (homeOwner), so the same rule opens each.
-	owner, house := homeOwner(street)
+	// R5 (G1313): every floor of the house is the house (homeOwner), so the same rule opens each;
+	// and the apartment (doorOwner).
+	owner, house := doorOwner(street)
 	if t := towerOwner(street); t > 0 {
 		owner, house = t, false
 	}
@@ -431,7 +468,7 @@ func (m *homes) gate(cl *Client, street string) (bool, string, string) {
 
 // leftStreet notes the street a player just left, so joined can tell a walk upstairs from coming in.
 func (m *homes) leftStreet(cl *Client, street string) {
-	if _, house := homeOwner(street); house {
+	if _, house := doorOwner(street); house {
 		m.left[cl.ID()] = street
 		return
 	}
@@ -443,11 +480,11 @@ func (m *homes) leftStreet(cl *Client, street string) {
 func (m *homes) joined(cl *Client) {
 	from := m.left[cl.ID()]
 	delete(m.left, cl.ID())
-	owner, house := homeOwner(cl.Street())
+	owner, house := doorOwner(cl.Street())
 	if !house || owner == cl.ID() {
 		return
 	}
-	if o, in := homeOwner(from); in && o == owner {
+	if o, in := doorOwner(from); in && o == owner {
 		return
 	}
 	if p := m.pass(cl.ID(), owner); p != nil && p.key {
@@ -475,8 +512,8 @@ func (m *homes) disconnected(cl *Client) {
 	}
 	delete(m.authed, id)
 	delete(m.left, id)
-	// R5: every floor of the house ("<name> went offline, so you are outside again" upstairs too).
-	for _, street := range houseStreets(id) {
+	// R5: every floor of the house ("<name> went offline, so you are outside again" upstairs too), and the apartment.
+	for _, street := range append(houseStreets(id), apartmentStreet(id)) {
 		for _, o := range m.h.StreetLocked(street) {
 			if p := m.pass(o.ID(), id); p != nil && p.key {
 				continue
@@ -661,7 +698,7 @@ func (m *homes) keyTell(cl *Client, frame json.RawMessage) {
 	delete(m.authed[owner], holder)
 	m.send(holder, map[string]any{"t": "home_key", "from": from, "on": false})
 	if h := m.h.ClientLocked(holder); h != nil {
-		if o, house := homeOwner(h.Street()); house && o == owner {
+		if o, house := doorOwner(h.Street()); house && o == owner {
 			m.out(h, owner, "revoked")
 		}
 	}
