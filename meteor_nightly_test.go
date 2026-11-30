@@ -3,7 +3,9 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -224,7 +226,7 @@ func TestMeteorNightlySurvivesARestart(t *testing.T) {
 		t.Fatalf("status %v", st)
 	}
 	// The next night is its own.
-	r2.advance(meteorNightly(meteorTestDay+1).Start.Sub(r2.now))
+	r2.advance(meteorNightly(meteorTestDay + 1).Start.Sub(r2.now))
 	if f := meteorFrames(bo); len(f) != 1 || f[0]["id"] != meteorNightly(meteorTestDay+1).ID {
 		t.Fatalf("next night %v", f)
 	}
@@ -268,5 +270,18 @@ func TestMeteorHandStartedShowerReplacesOnlyItsOwnNight(t *testing.T) {
 	r.advance(meteorNightly(meteorTestDay + 1).Start.Sub(r.now))
 	if f := meteorFrames(ada); len(f) != 1 || f[0]["id"] != meteorNightly(meteorTestDay+1).ID {
 		t.Fatalf("next night %v", f)
+	}
+}
+
+// The header no longer quotes the nightly warning the game dropped (the game's meteorquiet lane, 2026-11-29).
+func TestMeteorHeaderQuotesNoNightlyWarning(t *testing.T) {
+	src, err := os.ReadFile("meteor.go")
+	if err != nil {
+		t.Skip()
+	}
+	for _, gone := range []string{"Look up tonight", "the game gives its own warning"} {
+		if strings.Contains(string(src), gone) {
+			t.Fatalf("meteor.go still says %q", gone)
+		}
 	}
 }

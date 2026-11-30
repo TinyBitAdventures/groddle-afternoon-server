@@ -11,8 +11,8 @@ package main
 // whole game minute from 21:30 to 4:00 on Ur's clock (meteorNightFrom, meteorNightSpan: never in the
 // sky's first or last quarter hour of full night, 21:15 to 4:45, and a 4 real minute shower ends by
 // 4:24), and one game hour (10 real minutes, meteorWarnLead) before it starts the event goes to
-// every game online (the game says "Look up tonight: a meteor shower is on its way."), which also
-// answers meteor_sync from then until the shower is over. The timer (wake) is armed by the first
+// every game online, which also answers meteor_sync from then until the shower is over. The game
+// shows the night's own shower without a word (Austin 2026-11-29: it comes quietly, no warning line). The timer (wake) is armed by the first
 // player online and after each night's frame.
 //
 // An administrator can still start one by hand from the site's console (groddle-afternoon-site
@@ -40,7 +40,7 @@ package main
 //	Event: {"id":"mt-<16 hex>","kind":"shower"|"star","seed":1..2^31-2,"start":ms,"dur":ms,"hint":bool[,"nightly":true]}
 //	lead (seconds, 0..meteorLeadMax): the shower starts that long after the call, and hint is true
 //	(the game's activity feed says the sky feels restless as the frame comes). nightly: the night's
-//	own shower (hint false; the game gives its own warning).
+//	own shower (hint false; the game draws it without any line).
 //	Tonight: {"night":n,"start":ms,"dur":ms,"warn":ms,"state":"due"|"warned"|"on"|"over"|"replaced"|"stopped"}
 //	the night whose sky (8:15 to 8:15) holds now: by day, the coming night.
 //
