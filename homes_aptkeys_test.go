@@ -173,3 +173,25 @@ func TestGivingUpTheApartmentClearsItsKeys(t *testing.T) {
 		t.Fatalf("the apartment key is gone, the house key stays: %v", ok)
 	}
 }
+
+// inc_houses.js 452-457: a blocked visitor at a house or apartment hears "<Name> is blocking you."
+func TestABlockedVisitorHearsWhoIsBlockingThem(t *testing.T) {
+	r := newHomesRig(t)
+	ada, bo := r.connect(7, "Ada"), r.connect(9, "Bo")
+	r.join(ada, home(7))
+	drain(ada)
+	r.placePass(bo, 7, "Ada", true, true)
+	r.ign.ign[[2]int64{7, 9}] = true
+	for _, street := range []string{house(7), "HOUSE_7_1", "APT_7"} {
+		r.join(bo, street)
+		got := drain(bo)
+		if len(got) != 1 || got[0]["t"] != "error" || got[0]["code"] != "home_blocked" || got[0]["message"] != "Ada is blocking you." {
+			t.Fatalf("%s: %v", street, got)
+		}
+	}
+	r.atAptDoor(bo, 7)
+	r.do(bo, map[string]any{"t": "home_knock", "owner": 7})
+	if f := only(t, drain(bo), "home_refused"); f["text"] != "Ada is blocking you." {
+		t.Fatalf("the apartment door's knock: %v", f)
+	}
+}

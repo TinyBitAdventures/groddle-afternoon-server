@@ -273,7 +273,7 @@ func (m *homeBoxes) buy(cl *Client, frame json.RawMessage) {
 		return
 	}
 	if m.blocked(owner, buyer) {
-		refuse("blocked", homeTextBlocked)
+		refuse("blocked", homeBlocking(m.h, buyer, owner))
 		return
 	}
 	if m.busy[op] != 0 {
@@ -366,7 +366,7 @@ func (m *homeBoxes) move(cl *Client, frame json.RawMessage) {
 		return
 	}
 	if m.blocked(owner, actor) {
-		refuse("blocked", homeTextBlocked)
+		refuse("blocked", homeBlocking(m.h, actor, owner))
 		return
 	}
 	if m.busy[op] != 0 {

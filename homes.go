@@ -118,7 +118,8 @@ const (
 	homeTextKey      = " sent you a key to their house! (Keys can be found at your Magic Rock.)"     // inc_acl_keys.js:57
 	homeTextAptKey   = " sent you a key to their apartment! (Keys can be found at your Magic Rock.)" // inc_acl_keys.js:57, the place named (one keyring, two places)
 	homeTextPrivate  = "Visit their home street from the game first."                                // ours: the source never let anyone try
-	homeTextBlocked  = "You are blocked by that player."                                             // inc_houses.js:941
+	homeTextBlocked  = "You are blocked by that player."                                             // inc_houses.js:941 (a home street; a house or apartment says homeBlocking)
+	homeTextBlocking = " is blocking you."                                                           // inc_houses.js:453 "<Name> is blocking you."
 	homeTextLocked   = "That house is locked."                                                       // ours
 	homeTextNoDoor   = "Knock at their door."                                                        // ours: a knock not standing at the owner's door
 )
@@ -204,6 +205,8 @@ func (m *homes) Register(r *Registry) {
 	// quarter.go: owner gave their apartment up. Its keys go and everyone in it walks out (inc_pols.js
 	// pols_sellHouse: acl_keys_remove_all_keys 161, everyone inside to the door 178-191).
 	r.Provide("homes.apartmentGone", m.apartmentGone)
+	// The name a blocked visitor hears (homeBlocking), for the modules that refuse in the house.
+	r.Provide("homes.blocking", func(visitor, owner int64) string { return m.blocking(owner, m.pass(visitor, owner)) })
 	r.OnJoin(m.joined)
 	r.OnLeave(m.leftStreet)
 	r.OnDisconnect(m.disconnected)
@@ -412,6 +415,30 @@ func (m *homes) ownerName(owner int64, p *homePass) string {
 	return "The owner"
 }
 
+// blocking is inc_houses.js:453, what a blocked visitor hears at a house or apartment: "<Name> is
+// blocking you." (the name the pass signed, or the owner's socket's), else the plain refusal.
+func (m *homes) blocking(owner int64, p *homePass) string {
+	name := ""
+	if cl := m.h.ClientLocked(owner); cl != nil {
+		name = cl.Name()
+	} else if p != nil {
+		name = p.name
+	}
+	if name == "" {
+		return homeTextBlocked
+	}
+	return name + homeTextBlocking
+}
+
+// homeBlocking is what a blocked visitor hears in owner's house or apartment, for another module
+// (homes.blocking), else the plain refusal.
+func homeBlocking(h *Hub, visitor, owner int64) string {
+	if fn, ok := h.ProvidedLocked("homes.blocking").(func(int64, int64) string); ok {
+		return fn(visitor, owner)
+	}
+	return homeTextBlocked
+}
+
 // insideProof is the let-in proof for the site (G1018) for one place, or "" with no secret: "at" names
 // it (placeHouse: the house and its back yard; placeApartment: the apartment), so the site shows the
 // visitor what stands in the place they were let into and nothing else (Neighbours::insidePlace).
@@ -508,8 +535,12 @@ func (m *homes) gate(cl *Client, street string) (bool, string, string) {
 	if p == nil {
 		return false, "home_private", homeTextPrivate
 	}
-	// inc_pols.js:448-455 blocked_by_owner: a block made since the pass still keeps them out.
+	// inc_pols.js:448-455 blocked_by_owner: a block made since the pass still keeps them out. At a house
+	// or apartment it is said as Glitch's door said it (inc_houses.js:453).
 	if m.blocked(owner, cl.ID()) {
+		if house {
+			return false, "home_blocked", m.blocking(owner, p)
+		}
 		return false, "home_blocked", homeTextBlocked
 	}
 	// A let-in opens the place knocked on only: the house's, the house; the apartment's, the apartment.
@@ -690,7 +721,7 @@ func (m *homes) knock(cl *Client, frame json.RawMessage) {
 	}
 	name := m.ownerName(o, p)
 	if m.blocked(o, cl.ID()) {
-		m.refuse(cl, o, "blocked", name+" is blocking you.") // inc_houses.js:453
+		m.refuse(cl, o, "blocked", name+homeTextBlocking) // inc_houses.js:453
 		return
 	}
 	// The door: where the knocker stands (a client's "at" is never trusted). Nowhere near one: refused.

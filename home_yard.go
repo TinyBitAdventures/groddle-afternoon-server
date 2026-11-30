@@ -257,7 +257,12 @@ func (m *homeYard) act(cl *Client, frame json.RawMessage) {
 		return
 	}
 	if m.blocked(owner, visitor) {
-		m.refuse(cl, req, owner, "blocked", homeTextBlocked)
+		// The back yard is the house's: there it is said as the house's door says it (inc_houses.js:453).
+		text := homeTextBlocked
+		if strings.HasPrefix(msg.ID, yardBackPrefix) {
+			text = homeBlocking(m.h, visitor, owner)
+		}
+		m.refuse(cl, req, owner, "blocked", text)
 		return
 	}
 	if m.site == nil {
