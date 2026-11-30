@@ -246,6 +246,15 @@ func TestHomeRefreshCarriesTheOwnersYardAndHome(t *testing.T) {
 			t.Fatalf("%d heard it: %v", cl.ID(), got)
 		}
 	}
+	// Find Sellers (Austin 2026-11-29): "boxes" reaches the Tower's floors too, where its boxes sell.
+	r.now = r.now.Add(5 * time.Second)
+	r.do(owner, map[string]any{"t": "home_refresh", "what": "boxes"})
+	for _, cl := range []*Client{house, tower} {
+		if got := kinds(drain(cl), "home_refresh"); len(got) != 1 || got[0]["what"] != "boxes" {
+			t.Fatalf("boxes %d: %v", cl.ID(), got)
+		}
+	}
+	drain(street)
 	// A visitor's "home" refreshes their own home only.
 	r.now = r.now.Add(5 * time.Second)
 	r.do(tower, map[string]any{"t": "home_refresh", "what": "home"})

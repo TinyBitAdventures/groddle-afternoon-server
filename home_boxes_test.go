@@ -254,3 +254,55 @@ func TestLeavingFreesBoxOps(t *testing.T) {
 		t.Fatalf("busy after leaving: %v", r.m.busy)
 	}
 }
+
+// Find Sellers (Austin 2026-11-29): a box on a Tower floor (uid towerBoxUIDBase x (floor + 1) + id)
+// sells to anyone standing on that floor, key or no key; the house's own boxes still need the house.
+func TestSDBTowerFloorBoxSellsToEveryVisitorOnThatFloor(t *testing.T) {
+	r := newHomeBoxesRig(t)
+	owner := r.at(7, "Ada", "HOME_7")
+	floor2 := r.at(9, "Bo", "TOWER_7_2")
+	floor1 := r.at(10, "Cy", "TOWER_7_1")
+	house := r.at(11, "Di", "HOUSE_7")
+	watcher := r.at(12, "Ed", "TOWER_7_2")
+	towerUID := int64(3*towerBoxUIDBase + 4)
+	if boxStreet(7, towerUID) != "TOWER_7_2" || boxStreet(7, 4) != "HOUSE_7" || boxStreet(7, 10*towerBoxUIDBase+4) != "" || boxStreet(7, 3*towerBoxUIDBase) != "" {
+		t.Fatalf("boxStreet: %q %q", boxStreet(7, towerUID), boxStreet(7, 4))
+	}
+	buy := func(cl *Client, uid int64, op string) {
+		r.now = r.now.Add(5 * time.Second)
+		r.do(cl, map[string]any{"t": "sdb_buy", "owner": 7, "uid": uid, "op": op, "count": 2, "price": 5})
+	}
+	// Another floor, the house, the home street: away.
+	for _, cl := range []*Client{floor1, house, owner} {
+		buy(cl, towerUID, sdbOp)
+		if got := kinds(drain(cl), "sdb_bought"); len(got) != 1 || got[0]["why"] != "away" && got[0]["why"] != "own" {
+			t.Fatalf("%s: %v", cl.Name(), got)
+		}
+	}
+	// A visitor on the tower floor can't reach a house box from there.
+	buy(floor2, 4, sdbOp)
+	if got := kinds(drain(floor2), "sdb_bought"); len(got) != 1 || got[0]["why"] != "away" || got[0]["text"] != sdbTextAway {
+		t.Fatalf("house box from the tower: %v", got)
+	}
+	if len(r.site.buys) != 0 {
+		t.Fatalf("the site was asked: %v", r.site.buys)
+	}
+	r.site.answer = boxAnswer{Status: "settled", Class: "plum", UID: towerUID, N: 2, Price: 5, Total: 10, Stock: 1}
+	buy(floor2, towerUID, "sdb-00000000000000aa")
+	r.run()
+	if len(r.site.buys) != 1 || r.site.buys[0].UID != towerUID || r.site.buys[0].Buyer != 9 {
+		t.Fatalf("site calls: %+v", r.site.buys)
+	}
+	if got := kinds(drain(floor2), "sdb_bought"); len(got) != 1 || got[0]["status"] != "settled" {
+		t.Fatalf("buyer: %v", got)
+	}
+	if ch := kinds(drain(watcher), "box_changed"); len(ch) != 1 || ch[0]["stock"].(float64) != 1 {
+		t.Fatalf("the floor heard: %v", ch)
+	}
+	if ch := kinds(drain(house), "box_changed"); len(ch) != 0 {
+		t.Fatalf("the house heard it: %v", ch)
+	}
+	if sold := kinds(drain(owner), "sdb_sold"); len(sold) != 1 {
+		t.Fatalf("owner: %v", sold)
+	}
+}
