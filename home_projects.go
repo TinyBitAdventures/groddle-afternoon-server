@@ -85,6 +85,8 @@ var towerJobRe = regexp.MustCompile(`^t([0-9a-z]{1,8})-([3-9])$`)
 
 type projRestoration struct {
 	Phases []projPhaseDef `json:"phases"`
+	// The items the proto comes back as (quest.js doJobEffects type 5 choose_one; the game's cultivationDef endItems).
+	Ends []string `json:"ends,omitempty"`
 }
 
 type homeRestoreClaims struct {
@@ -306,6 +308,8 @@ func (m *projects) towerBuilt(jobID string, job projJob) {
 	}
 	log.Printf("project %s done: floor %d of %d's Tower built", jobID, floor, job.Owner)
 	m.owe(job.Owner, homeRestoredPre+jobID, map[string]any{"t": "home_tower_floor", "id": homeRestoredPre + jobID, "job": jobID, "floor": floor})
+	// #883: the floor stands for everyone at once too (tower_end_expand built it in the location).
+	m.writeHome(&homeWrite{Owner: job.Owner, Job: jobID, Kind: "tower", Floor: floor})
 }
 
 // homeDrop is the owner giving a restoration up (Wine of the Dead, or the proto removed): what was put in is lost.
@@ -350,9 +354,25 @@ func (m *projects) homeReward(msg map[string]any, job projJob, player int64, sha
 }
 
 // homeRestored is doJobEffects type 5 for the owner: their item comes back, told until acked.
+// #883 (Austin 2026-12-01): the item comes back in the location for everyone at once (quest.js
+// doJobEffects 1871-1890), owner online or not: the site writes it to the owner's home and everyone
+// there reads the home again (home_restored_site.go); the owner's game still applies it on its own
+// save. The end item is chosen here once (choose_one), so the site, the visitors and the owner agree.
 func (m *projects) homeRestored(jobID string, job projJob) {
-	log.Printf("project %s done: %d's %s restored", jobID, job.Owner, job.Proto)
-	m.owe(job.Owner, homeRestoredPre+jobID, map[string]any{"t": "home_restored", "id": homeRestoredPre + jobID, "job": jobID, "proto": job.Proto, "yard": job.Yard})
+	end := m.restoredEnd(job.Proto)
+	log.Printf("project %s done: %d's %s restored as %s", jobID, job.Owner, job.Proto, end)
+	m.owe(job.Owner, homeRestoredPre+jobID, map[string]any{"t": "home_restored", "id": homeRestoredPre + jobID, "job": jobID, "proto": job.Proto, "yard": job.Yard, "end": end})
+	m.writeHome(&homeWrite{Owner: job.Owner, Job: jobID, Kind: "restore", Proto: job.Proto, Yard: job.Yard, End: end})
+}
+
+// restoredEnd picks the item a restored proto comes back as ("" when the table names none).
+func (m *projects) restoredEnd(proto string) string {
+	ends := m.t.Restorations[proto].Ends
+	if len(ends) == 0 {
+		return ""
+	}
+	i := int(m.rng() * float64(len(ends)))
+	return ends[min(max(i, 0), len(ends)-1)]
 }
 
 // forgetHomeJobs drops restorations finished more than homeJobForget ago, once the owner's game has

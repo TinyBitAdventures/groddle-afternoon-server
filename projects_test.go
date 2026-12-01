@@ -19,6 +19,18 @@ type fakeProjectLedger struct {
 	seen     map[string]string
 	calls    []string
 	silent   bool
+	homes    []homeWrite
+}
+
+// homeWritten is the site's homes/restored (home_restored_site.go): kept in order; silent answers nothing.
+func (f *fakeProjectLedger) homeWritten(w homeWrite) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.silent {
+		return false
+	}
+	f.homes = append(f.homes, w)
+	return true
 }
 
 func newFakeProjectLedger() *fakeProjectLedger {

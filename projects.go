@@ -344,13 +344,15 @@ type projState struct {
 	Owed    map[int64][]projOwed   `json:"owed"`
 	Halls   map[string]*hallAsk    `json:"halls,omitempty"` // group hall calls waiting for the site (group_halls.go)
 	Homes   map[string]*projJob    `json:"homes,omitempty"` // restorations on home streets, made from the site's word (home_projects.go)
-	Seq     int64                  `json:"seq"`
+	// #883: finished restorations and Tower floors waiting for the site to write them to the owner's home (home_restored_site.go).
+	HomeWrites map[string]*homeWrite `json:"homeWrites,omitempty"`
+	Seq        int64                 `json:"seq"`
 	// G656: the one featured street project, kept until it is built (projects_featured.go).
 	Featured *projFeatured `json:"featured,omitempty"`
 }
 
 func newProjState() *projState {
-	return &projState{Jobs: map[string]*projRow{}, Rest: map[string]int64{}, Gives: map[string]*projGive{}, Credits: map[string]*projCredit{}, Owed: map[int64][]projOwed{}, Halls: map[string]*hallAsk{}, Homes: map[string]*projJob{}}
+	return &projState{Jobs: map[string]*projRow{}, Rest: map[string]int64{}, Gives: map[string]*projGive{}, Credits: map[string]*projCredit{}, Owed: map[int64][]projOwed{}, Halls: map[string]*hallAsk{}, Homes: map[string]*projJob{}, HomeWrites: map[string]*homeWrite{}}
 }
 
 // projectLedger is the site's ledger for projects: take gave out, put got in, once per id.
@@ -571,6 +573,9 @@ func (m *projects) load() error {
 	}
 	if st.Halls == nil {
 		st.Halls = map[string]*hallAsk{}
+	}
+	if st.HomeWrites == nil {
+		st.HomeWrites = map[string]*homeWrite{}
 	}
 	for id, a := range st.Halls {
 		if a == nil || !projIDOK(a.ID) {
@@ -1654,4 +1659,5 @@ func (m *projects) connected(cl *Client) {
 			m.askCredit(c)
 		}
 	}
+	m.askHomeWrites()
 }

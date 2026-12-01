@@ -6,6 +6,7 @@ package main
 // empty restoration opened: anyone could restore it again for the rewards and the badge.
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 )
@@ -65,4 +66,107 @@ func TestHomeRestorationForgottenAfterOwnerAcks(t *testing.T) {
 	if r.m.st.Homes[homeJob] != nil || r.m.st.Jobs[homeJob] != nil {
 		t.Fatal("an acked, finished restoration should be forgotten after two hours")
 	}
+}
+
+// #883 (Austin 2026-12-01): a visitor's restore shows for everyone at once, like Glitch (quest.js
+// doJobEffects 1871-1890): the site writes it to the owner's home, everyone at the home reads it again,
+// and the owner is still owed home_restored, with the same end item the site wrote.
+func TestHomeRestorationShowsForEveryoneAtOnce(t *testing.T) {
+	led := newFakeProjectLedger()
+	led.items[9] = map[string]int64{"plain_crystal": 2, "krazy_salts": 3}
+	r := newHomeProjRig(t, "", led, time.Unix(1_700_000_000, 0))
+	bo := r.player(9, "Bo", "HOME_7")
+	cy := r.player(11, "Cy", "HOME_7")
+	away := r.player(12, "Di", "GLI57DI72HI153U")
+	drain(bo)
+	drain(cy)
+	drain(away)
+	r.do(bo, map[string]any{"t": "project_home", "token": restoreToken(9, 7, homeJob, "proto_metal_rock", "street", 1, r.now)})
+	r.do(bo, map[string]any{"t": "project_give", "job": homeJob, "req": "r1682", "n": 2})
+	r.settle()
+	r.now = r.now.Add(time.Second)
+	r.do(bo, map[string]any{"t": "project_give", "job": homeJob, "req": "r1684", "n": 3})
+	r.settle()
+	for i := 0; i < 20; i++ {
+		r.now = r.now.Add(1500 * time.Millisecond)
+		r.do(bo, map[string]any{"t": "project_work", "job": homeJob, "req": "r1683"})
+	}
+	r.settle()
+	if len(led.homes) != 1 {
+		t.Fatalf("the site was asked %d times to write the restoration, want 1: %+v", len(led.homes), led.homes)
+	}
+	w := led.homes[0]
+	ends := r.m.t.Restorations["proto_metal_rock"].Ends
+	if w.Owner != 7 || w.Job != homeJob || w.Kind != "restore" || w.Proto != "proto_metal_rock" || w.Yard != "street" || len(ends) == 0 || !contains(ends, w.End) {
+		t.Fatalf("site write %+v (ends %v)", w, ends)
+	}
+	if len(r.m.st.HomeWrites) != 0 {
+		t.Fatalf("a written restoration is still waiting: %v", r.m.st.HomeWrites)
+	}
+	for name, cl := range map[string]*Client{"bo": bo, "cy": cy} {
+		ref := kinds(drain(cl), "home_refresh")
+		if len(ref) != 1 || ref[0]["what"] != "home" || ref[0]["owner"].(float64) != 7 {
+			t.Fatalf("%s at the home was not told to read it again: %v", name, ref)
+		}
+	}
+	if ref := kinds(drain(away), "home_refresh"); len(ref) != 0 {
+		t.Fatalf("someone elsewhere was told: %v", ref)
+	}
+	owed := r.m.st.Owed[7]
+	var msg map[string]any
+	if len(owed) != 1 || json.Unmarshal(owed[0].Msg, &msg) != nil || msg["t"] != "home_restored" || msg["end"] != w.End {
+		t.Fatalf("the owner's home_restored: %s", owed)
+	}
+}
+
+// A write the site does not answer waits (kept across a restart) and goes again; the street hears once it is written.
+func TestHomeRestorationWriteWaitsForTheSite(t *testing.T) {
+	led := newFakeProjectLedger()
+	led.items[9] = map[string]int64{"plain_crystal": 2, "krazy_salts": 3}
+	r := newHomeProjRig(t, "", led, time.Unix(1_700_000_000, 0))
+	bo := r.player(9, "Bo", "HOME_7")
+	drain(bo)
+	r.do(bo, map[string]any{"t": "project_home", "token": restoreToken(9, 7, homeJob, "proto_metal_rock", "street", 1, r.now)})
+	r.do(bo, map[string]any{"t": "project_give", "job": homeJob, "req": "r1682", "n": 2})
+	r.settle()
+	r.now = r.now.Add(time.Second)
+	r.do(bo, map[string]any{"t": "project_give", "job": homeJob, "req": "r1684", "n": 3})
+	r.settle()
+	for i := 0; i < 19; i++ {
+		r.now = r.now.Add(1500 * time.Millisecond)
+		r.do(bo, map[string]any{"t": "project_work", "job": homeJob, "req": "r1683"})
+	}
+	r.settle()
+	led.mu.Lock()
+	led.silent = true
+	led.mu.Unlock()
+	r.now = r.now.Add(1500 * time.Millisecond)
+	r.do(bo, map[string]any{"t": "project_work", "job": homeJob, "req": "r1683"})
+	r.settle()
+	if r.m.st.HomeWrites[homeJob] == nil {
+		t.Fatalf("the unanswered write was not kept: %v", r.m.st.HomeWrites)
+	}
+	if ref := kinds(drain(bo), "home_refresh"); len(ref) != 0 {
+		t.Fatalf("told before the site wrote it: %v", ref)
+	}
+	led.mu.Lock()
+	led.silent = false
+	led.mu.Unlock()
+	r.m.askHomeWrites()
+	r.settle()
+	if len(r.m.st.HomeWrites) != 0 || len(led.homes) != 1 {
+		t.Fatalf("asked again: waiting %v, written %v", r.m.st.HomeWrites, led.homes)
+	}
+	if ref := kinds(drain(bo), "home_refresh"); len(ref) != 1 {
+		t.Fatalf("not told once written: %v", ref)
+	}
+}
+
+func contains(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
 }
