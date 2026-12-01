@@ -11,7 +11,7 @@ package main
 //
 // Client to server:
 //
-//	{"t":"greeter_mute","muted":false}             the badge's mute / unmute (a trainee's unmute is refused)
+//	{"t":"greeter_mute","muted":false}             the badge's mute / unmute (an unmute counts only for a greeter, full or trainee)
 //	{"t":"greeter_check"}                          the twig's check availability
 //	{"t":"greeter_summon"}                         the twig's Yes
 //	{"t":"greeter_answer","uid":"…","accept":true} a greeter's I am eager! (false: I am busy!, the timeout, or dead/held: their game says no unseen)
@@ -21,7 +21,7 @@ package main
 //
 //	{"t":"greeter_state","gr":"f|t|","muted":true,"greeting":false}   after a mute, a change of status, entering or leaving a greeting location
 //	                                               "muted" only once the player's game has said its saved mute on this socket
-//	{"t":"greeter_refused","text":"You can't do that yet."}
+//	{"t":"greeter_refused","text":"You can ask for backup only where you are greeting."}
 //	{"t":"greeter_available","free":2,"here":false}
 //	{"t":"greeter_summon_refused","why":"here|street|open","text":"…"}
 //	{"t":"greeter_asked","uid":"g-…","newbie":{"id":7,"name":"Ada"},"street":"GA5…","timeout":11}
@@ -47,14 +47,13 @@ package main
 //   - isFreeGreeter (player.js 2780-2801): a greeter, muted by default
 //     (greeting_muted undefined is true), not dead, not in a game, not a guide on
 //     duty, in the greeters' group chat, not in a greeting location, not in an
-//     instance, not a trainee. Here: gr f, unmuted, the greeters room open
+//     instance, not a trainee. Here: gr f or t (ours, below: trainees are paged
+//     too), unmuted, the greeters room open
 //     (channels.go), on a street that is no instance (a street id with "_",
 //     but a home street, house or Tower floor, which the source's pols were not:
 //     a race, a game, a quest instance, a Party Space) and is not a greeting
 //     location, with no other page open to them (ours). Dead is the greeter's
 //     game's to say: it answers a page no, unseen.
-//   - The badge's unmute is "You can't do that yet." for a trainee
-//     (items/bag_greeter_badge.js 248-254).
 //   - The twig's check availability is disabled with "There is already a
 //     Greeter here." when one stands on the street (greeter_twig.js 137,
 //     location.js countGreeters 3911-3914).
@@ -77,7 +76,7 @@ package main
 //     on this greet with you?" Great! / Meh. (586-611, prompts_add_delayed 5),
 //     whichever of the two arrived last. The answer goes to the site (the token
 //     below), which counts the trainee's Great!s (greeter_training_callback,
-//     player.js 2817-2834: 3 graduate).
+//     player.js 2817-2834: 3 graduate), the new player's too (ours, below).
 //   - request backup (bag_greeter_badge.js 318-372): only in a greeting
 //     location; every free greeter gets "<name> needs greeter backup in
 //     <street>. Can you help?", 30 s; each who accepts goes beside the new
@@ -87,6 +86,17 @@ package main
 //     greeters.freeSummon.
 //
 // Ours:
+//   - Trainees are paged too (Austin 2026-12-01, report #868: "New players' Great
+//     ratings count, trainees get called too"). Glitch never paged a trainee
+//     (isFreeGreeter above; bag_greeter_badge.js 248-254 refused a trainee's
+//     unmute with "You can't do that yet."), so a trainee graduated only beside a
+//     full greeter, and the remake's only full greeters were Austin's two seeds.
+//     Here a trainee may unmute and is free like a full greeter. Each round asks
+//     full greeters first (shuffled) and fills the rest of its three places with
+//     trainees (shuffled), so a new player gets a graduate whenever one is free
+//     and nobody waits an extra round for a trainee; the first I am eager! still
+//     wins. The new player's "Did <name> help?" token names the trainee who came,
+//     and the site counts its Great! toward graduation (once a new player).
 //   - Greeting locations: Glitch's were the newbie island class and fixed
 //     instance streets (location.js 3837-3846, config greeting_locations). The
 //     remake has neither for players online: a greeting location is the new
@@ -138,7 +148,6 @@ const (
 	greeterBurst      = 6
 	greeterEvery      = 5 * time.Second
 
-	greeterTextTrainee  = "You can't do that yet."                                                                   // bag_greeter_badge.js:250
 	greeterTextHere     = "There is already a Greeter here."                                                         // greeter_twig.js:137
 	greeterTextStreet   = "You can't call a Greeter from here."                                                      // ours
 	greeterTextNone     = "Oops! Really sorry about this but it looks like all the greeters are occupied right now." // location.js:3989
@@ -330,7 +339,7 @@ func (m *greeters) isFree(cl *Client) bool {
 		return false
 	}
 	id := cl.ID()
-	return m.gr(id) == "f" && m.unmuted[id] && m.inRoom(id) && !greeterInstance(cl.Street()) && !m.greetingStreet(cl.Street()) && m.paged[id] == ""
+	return m.gr(id) != "" && m.unmuted[id] && m.inRoom(id) && !greeterInstance(cl.Street()) && !m.greetingStreet(cl.Street()) && m.paged[id] == ""
 }
 
 // greeterHere: a greeter other than skip stands on street (countGreeters).
@@ -414,10 +423,10 @@ func (m *greeters) refreshPlace(street string) {
 	}
 }
 
-// statusChanged re-reads id's status: a trainee or nobody is muted, and they and the roster hear of it.
+// statusChanged re-reads id's status: someone who is no greeter is muted, and they and the roster hear of it.
 func (m *greeters) statusChanged(id int64) {
 	gr := m.gr(id)
-	if gr != "f" {
+	if gr == "" {
 		delete(m.unmuted, id)
 	}
 	if cl := m.h.ClientLocked(id); cl != nil && m.sentGr[id] != gr {
@@ -470,13 +479,11 @@ func (m *greeters) mute(cl *Client, frame json.RawMessage) {
 		delete(m.unmuted, id)
 	} else {
 		switch m.gr(id) {
-		case "f":
+		case "f", "t":
 			m.unmuted[id] = true
-		case "t":
-			m.h.SendLocked(cl, map[string]any{"t": "greeter_refused", "text": greeterTextTrainee})
 		case "":
 			// A game says its saved unmute as the socket opens, often before the groups list: kept
-			// until the list comes (statusChanged drops it for anyone the list makes no full greeter).
+			// until the list comes (statusChanged drops it for anyone the list makes no greeter).
 			if !m.known(id) {
 				m.unmuted[id] = true
 			}
@@ -534,13 +541,21 @@ func (m *greeters) runRound(s *greeterSummons) {
 		m.endSummons(s, greeterTextBeat)
 		return
 	}
-	var fresh []int64
+	// Ours (#868): full greeters first, then trainees fill the round's places.
+	var full, trainees []int64
 	for _, g := range m.free(s.newbie) {
-		if _, was := s.asked[g]; !was {
-			fresh = append(fresh, g)
+		if _, was := s.asked[g]; was {
+			continue
+		}
+		if m.gr(g) == "f" {
+			full = append(full, g)
+		} else {
+			trainees = append(trainees, g)
 		}
 	}
-	m.shuffle(fresh)
+	m.shuffle(full)
+	m.shuffle(trainees)
+	fresh := append(full, trainees...)
 	asked := 0
 	for _, g := range fresh {
 		if asked >= greeterPerRound {

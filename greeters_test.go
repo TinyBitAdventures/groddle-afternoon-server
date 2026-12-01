@@ -135,8 +135,9 @@ func TestGreetersFreeRules(t *testing.T) {
 	trainee := r.player(3, "Tam", "t")
 	r.do(trainee, map[string]any{"t": "channel_join", "channel": "greeters"})
 	r.do(trainee, map[string]any{"t": "greeter_mute", "muted": false})
-	if ref := greeterOne(t, drain(trainee), "greeter_refused"); ref["text"] != "You can't do that yet." {
-		t.Fatalf("trainee unmute: %v", ref)
+	// #868: a trainee may unmute (Glitch said "You can't do that yet.", bag_greeter_badge.js 250).
+	if len(kinds(drain(trainee), "greeter_refused")) != 0 {
+		t.Fatal("trainee unmute refused")
 	}
 	r.at(trainee, "GA", 0, 0)
 	muted := r.player(4, "Mo", "f")
@@ -153,11 +154,11 @@ func TestGreetersFreeRules(t *testing.T) {
 
 	r.do(newbie, map[string]any{"t": "greeter_check"})
 	av := greeterOne(t, drain(newbie), "greeter_available")
-	// Fay and Hal (a home street is no instance); not the trainee, the muted one, the one out of the chat, the racer.
-	if av["free"] != float64(2) || av["here"] != false {
+	// Fay, Hal (a home street is no instance) and the trainee (#868); not the muted one, the one out of the chat, the racer.
+	if av["free"] != float64(3) || av["here"] != false {
 		t.Fatalf("available %v", av)
 	}
-	if !r.g.isFree(free) || r.g.isFree(trainee) || r.g.isFree(muted) || r.g.isFree(outOfRoom) || r.g.isFree(inRace) {
+	if !r.g.isFree(free) || !r.g.isFree(trainee) || r.g.isFree(muted) || r.g.isFree(outOfRoom) || r.g.isFree(inRace) {
 		t.Fatal("isFree")
 	}
 	// A greeting location: Fay walks onto the street of a new player being greeted, and is no longer free.
@@ -181,9 +182,8 @@ func TestGreetersRoundsOfThreeEveryEightSeconds(t *testing.T) {
 	for i := int64(2); i <= 6; i++ {
 		gs = append(gs, r.ready(i, fmt.Sprintf("G%d", i), "GA"))
 	}
-	trainee := r.player(9, "Tam", "t")
-	r.do(trainee, map[string]any{"t": "channel_join", "channel": "greeters"})
-	r.at(trainee, "GA", 0, 0)
+	// #868: an unmuted trainee is paged too, after the full greeters.
+	trainee := r.trainee(9, "Tam", "GA")
 	drain(trainee)
 	drain(newbie)
 
@@ -207,11 +207,11 @@ func TestGreetersRoundsOfThreeEveryEightSeconds(t *testing.T) {
 			t.Fatalf("round two, greeter %d: %v", i, got)
 		}
 	}
-	if len(kinds(drain(trainee), "greeter_asked")) != 0 {
-		t.Fatal("a trainee was paged")
+	if len(kinds(drain(trainee), "greeter_asked")) != 1 {
+		t.Fatal("the trainee was not asked in round two")
 	}
 	// They say no; the next round has nobody left: the apology.
-	for _, g := range gs[3:] {
+	for _, g := range append(gs[3:], trainee) {
 		r.do(g, map[string]any{"t": "greeter_answer", "uid": r.g.paged[g.ID()], "accept": false})
 	}
 	r.fire(greeterRound)
@@ -526,12 +526,13 @@ func TestGreetersUnmuteSurvivesReconnect(t *testing.T) {
 		t.Fatalf("state %v", s)
 	}
 
-	// An early unmute from someone the list makes no full greeter is dropped.
+	// An early unmute from a trainee is kept as a graduate's is (#868: trainees are paged too); one
+	// from someone the list makes no greeter is dropped.
 	tam := r.hub.Connect(Claims{Sub: 3, Name: "Tam"})
 	r.do(tam, map[string]any{"t": "greeter_mute", "muted": false})
 	r.do(tam, map[string]any{"t": "groups_watch", "token": chanSign(chanTestSecret, map[string]any{"k": "groups", "sub": 3, "g": "", "c": "global,help,greeters", "gr": "t", "s": "", "iat": r.now.Unix(), "exp": r.now.Add(time.Hour).Unix()})})
-	if r.g.unmuted[3] {
-		t.Fatal("a trainee kept an early unmute")
+	if !r.g.unmuted[3] {
+		t.Fatal("a trainee lost an early unmute")
 	}
 	nia := r.hub.Connect(Claims{Sub: 1, Name: "Nia"})
 	r.do(nia, map[string]any{"t": "groups_watch", "token": chanSign(chanTestSecret, map[string]any{"k": "groups", "sub": 1, "g": "", "c": "global,help", "s": "", "iat": r.now.Unix(), "exp": r.now.Add(time.Hour).Unix()})})
