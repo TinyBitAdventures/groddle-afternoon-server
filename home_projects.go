@@ -355,13 +355,26 @@ func (m *projects) homeRestored(jobID string, job projJob) {
 	m.owe(job.Owner, homeRestoredPre+jobID, map[string]any{"t": "home_restored", "id": homeRestoredPre + jobID, "job": jobID, "proto": job.Proto, "yard": job.Yard})
 }
 
-// forgetHomeJobs drops restorations finished more than homeJobForget ago.
+// forgetHomeJobs drops restorations finished more than homeJobForget ago, once the owner's game has
+// applied the result (acked home_restored or home_tower_floor; the game acks after its save is stored).
+// Until then the site still reads the item as worn out and signs the same job's token, so forgetting
+// the job would open a fresh, empty one that anyone could finish again for the rewards (report #883).
 func (m *projects) forgetHomeJobs() {
 	cut := m.ms() - homeJobForget.Milliseconds()
-	for id := range m.st.Homes {
-		if r := m.st.Jobs[id]; r != nil && r.Done > 0 && r.Done < cut {
+	for id, j := range m.st.Homes {
+		if r := m.st.Jobs[id]; r != nil && r.Done > 0 && r.Done < cut && !m.owedTo(j.Owner, homeRestoredPre+id) {
 			delete(m.st.Homes, id)
 			delete(m.st.Jobs, id)
 		}
 	}
+}
+
+// owedTo: a message with this id is still kept for the player (not acked yet).
+func (m *projects) owedTo(player int64, id string) bool {
+	for _, o := range m.st.Owed[player] {
+		if o.ID == id {
+			return true
+		}
+	}
+	return false
 }

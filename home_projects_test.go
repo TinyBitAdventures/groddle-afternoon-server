@@ -115,7 +115,8 @@ func TestRestorationIsSharedOnTheHomeStreet(t *testing.T) {
 	if e := kinds(drain(bo), "error"); len(e) != 1 || e[0]["message"] != projectTextDone {
 		t.Fatalf("after done: %v", e)
 	}
-	// Two hours on, it is forgotten.
+	// Two hours on, and the owner's game having applied home_restored (#883), it is forgotten.
+	r.do(owner, map[string]any{"t": "project_ack", "id": restored[0]["id"]})
 	r.now = r.now.Add(3 * time.Hour)
 	r.do(bo, map[string]any{"t": "project_home", "token": restoreToken(9, 7, "h7-d-1", "proto_peat", "street", 1, r.now)})
 	if r.m.st.Homes[homeJob] != nil || r.m.st.Jobs[homeJob] != nil || r.m.st.Homes["h7-d-1"] == nil {
