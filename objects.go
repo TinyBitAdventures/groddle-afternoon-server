@@ -725,12 +725,24 @@ func (o *objects) Register(r *Registry) {
 	r.OnLeave(o.leftStreet)
 	r.OnJoin(o.arriveAlone) // a Dust Trap sprung empty for a player alone (objects_dust_trap.go)
 	r.Provide("objects.treeClass", o.treeClass)
+	r.Provide("objects.treeSpot", o.treeSpot) // patches.go: a dead tree's tree:<i> plot stands where its tree does
 	r.Provide("objects.rookTree", o.rookTree)
 	r.Provide("objects.rookCreature", o.rookCreature)
 	r.Provide("objects.pigFood", o.pigFood)
 	r.Provide("objects.withTool", o.withGardenTool)
 	r.Provide("objects.dropStreet", o.dropStreet) // party_spaces.go: a Party Space's objects end with it
 	r.Provide("objects.self", o)                  // the site's street counts (streetcounts.go)
+}
+
+// treeSpot is where the tree an id names stands on a street now (its layout's, or its built upgrade's),
+// living or dead: the spot its tree:<i> Patch takes (patches.go followTree). False when the id names
+// no tree there.
+func (o *objects) treeSpot(street, id string) (x, y float64, ok bool) {
+	spot := o.spotOf(street, id)
+	if spot == nil || (spot.kind != "tree" && spot.kind != "wood") {
+		return 0, 0, false
+	}
+	return spot.x, spot.y, true
 }
 
 // treeClass is the class of the tree an id names on a street ("" when it names no tree there, or a

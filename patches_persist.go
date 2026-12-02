@@ -13,7 +13,8 @@ package main
 //
 // A plot whose street or key the layout (data/patches.json) no longer has is not dropped: it is
 // parked, logged, and written back as it was, so a grown tree is never lost to a placement change and
-// a later build can move it by key. A tree:<i> plot carries its own spot and needs no layout row. A
+// a later build can move it by key. A tree:<i> plot carries its own spot and needs no layout row; a
+// spot its tree no longer stands at is brought under the tree (patches.go followTree). A
 // file that does not parse is moved aside (persist.go).
 
 import (
@@ -181,7 +182,7 @@ func (g *patches) load() error {
 	if err != nil || !ok {
 		return err
 	}
-	n, parked, bad := 0, 0, 0
+	n, parked, bad, moved := 0, 0, 0, 0
 	park := func(street, key string, r *patchRec) {
 		if g.parked[street] == nil {
 			g.parked[street] = map[string]*patchRec{}
@@ -202,6 +203,13 @@ func (g *patches) load() error {
 					continue
 				}
 				spot = &patchSpot{key: key, class: r.Class, x: r.X, y: r.Y}
+				// Where its tree stands in this build's layout (followTree): a file written before a
+				// tree moved is brought up to date here, and written back at the next save.
+				if x, y, ok := g.baseTreeAt(street, key); ok && (x != r.X || y-4 != r.Y) {
+					log.Printf("patches %s: %s %s follows its tree from %.1f,%.1f to %.1f,%.1f", g.path, street, key, r.X, r.Y, x, y-4)
+					spot.x, spot.y = x, y-4
+					moved++
+				}
 			} else if st := g.w.streets[street]; st != nil && st.spots[key] != nil && st.spots[key].class == r.Class {
 				spot = st.spots[key]
 			} else {
@@ -239,7 +247,7 @@ func (g *patches) load() error {
 		}
 	}
 	g.seq, g.savedAt, g.resumed = f.Seq, f.Saved, false
-	log.Printf("patches %s: %d plots on %d streets, %d parked, %d dropped, %d grants not yet saved", g.path, n, len(g.plots), parked, bad, len(g.grants))
+	log.Printf("patches %s: %d plots on %d streets, %d parked, %d dropped, %d moved with their trees, %d grants not yet saved", g.path, n, len(g.plots), parked, bad, moved, len(g.grants))
 	return nil
 }
 

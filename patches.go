@@ -601,7 +601,8 @@ func (g *patches) allow(cl *Client) bool {
 	return true
 }
 
-// spotOf is the place a key names on a street: the layout's, or a tree:<i> plot's own.
+// spotOf is the place a key names on a street: the layout's, or a tree:<i> plot's own (where its tree
+// stands now: followTree).
 func (g *patches) spotOf(street, key string) *patchSpot {
 	if st := g.w.streets[street]; st != nil {
 		if s := st.spots[key]; s != nil {
@@ -609,9 +610,52 @@ func (g *patches) spotOf(street, key string) *patchSpot {
 		}
 	}
 	if p := g.plots[street][key]; p != nil && p.adopted {
+		g.followTree(street, p)
 		return p.spot
 	}
 	return nil
+}
+
+// treeAt is where street tree key (tree:<i>) stands on a street now: the objects module's layout (a
+// built street upgrade's too), else the street's own row of data/objects.json (baseTreeAt).
+func (g *patches) treeAt(street, key string) (x, y float64, ok bool) {
+	if g.h != nil {
+		if fn, has := g.h.ProvidedLocked("objects.treeSpot").(func(string, string) (float64, float64, bool)); has {
+			return fn(street, key)
+		}
+	}
+	return g.baseTreeAt(street, key)
+}
+
+// baseTreeAt is street tree key's spot in the street's own row of data/objects.json (load: before any
+// module answers; a built upgrade's spot follows at the first look, followTree).
+func (g *patches) baseTreeAt(street, key string) (x, y float64, ok bool) {
+	if g.ow != nil {
+		if s := g.ow.streets[street][key]; s != nil && (s.kind == "tree" || s.kind == "wood") {
+			return s.x, s.y, true
+		}
+	}
+	return 0, 0, false
+}
+
+// followTree keeps a dead street tree's plot under its tree (Austin 2026-12-02): when the layout moves
+// a tree (trees1202 moved 94 planned trees off ledges in their crowns), the tree:<i> plot it left, and
+// whatever grows in it, moves with it to the tree's x, its feet less 4 (adopt), instead of staying
+// under the ledge. Its state is the key's, so nothing is lost or doubled. True when it moved.
+func (g *patches) followTree(street string, p *pPlot) bool {
+	if p == nil || !p.adopted || !strings.HasPrefix(p.spot.key, "tree:") {
+		return false
+	}
+	x, y, ok := g.treeAt(street, p.spot.key)
+	if !ok || (p.spot.x == x && p.spot.y == y-4) {
+		return false
+	}
+	log.Printf("patches: %s %s follows its tree from %.1f,%.1f to %.1f,%.1f", street, p.spot.key, p.spot.x, p.spot.y, x, y-4)
+	spot := *p.spot
+	spot.x, spot.y = x, y-4
+	p.spot = &spot
+	g.saveSoon()
+	return true
 }
 
 // plot is the live plot a key names (a fresh one, kept, if nobody touched it), brought to now.
@@ -952,6 +996,7 @@ func (g *patches) views(street string, keys []string, now int64) map[string]any 
 	out := make(map[string]any, len(keys))
 	for _, key := range keys {
 		if p := g.plots[street][key]; p != nil {
+			g.followTree(street, p)
 			out[key] = g.view(p, now)
 		} else if spot := g.spotOf(street, key); spot != nil {
 			out[key] = g.view(freshPatchPlot(spot), now)
