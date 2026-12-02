@@ -64,7 +64,7 @@ import (
 const (
 	ledgerRouteHallCabinet = "/groddle/v1/ledger/hall-cabinet"
 	ledgerRouteHallSDB     = "/groddle/v1/ledger/hall-sdb"
-	hallRoomPrefix         = "HALLCLUB_"
+	hallClubPrefix         = "HALLCLUB_"
 	hallBoxesMax           = 4                                                      // the site's HallSocial::BOXES
 	hallAnnounceEvery      = time.Hour                                              // ours: at most one Global line per hall an hour (the site's is longer)
 	hallOpenMax            = 2 * time.Hour                                          // ours: an opening the site says lasts longer is cut to this
@@ -86,7 +86,7 @@ var (
 func hallOpenText(name string) string { return "The " + name + " hall is open: come visit!" }
 
 // hallRoomStreet is a hall's Hall Room.
-func hallRoomStreet(job string) string { return hallRoomPrefix + job }
+func hallRoomStreet(job string) string { return hallClubPrefix + job }
 
 // hallStoreAnswer is the site's word on a cabinet move or a purchase. Status "" means no answer came.
 type hallStoreAnswer struct {
@@ -270,11 +270,11 @@ func (m *hallSocial) allow(kind string, cl *Client, burst float64, every time.Du
 
 // roomGate is pols_canEnter for a Hall Room: a member of the hall's group, or anyone while it is open.
 func (m *hallSocial) roomGate(cl *Client, street string) (bool, string, string) {
-	if !strings.HasPrefix(street, hallRoomPrefix) {
+	if !strings.HasPrefix(street, hallClubPrefix) {
 		return true, "", ""
 	}
 	p := m.proj()
-	job := strings.TrimPrefix(street, hallRoomPrefix)
+	job := strings.TrimPrefix(street, hallClubPrefix)
 	if p == nil {
 		return false, "hall_members", hallTextNotBuilt
 	}
@@ -438,7 +438,7 @@ func (m *hallSocial) sendStreets(msg any, streets ...string) {
 	told := map[int64]bool{}
 	for _, s := range streets {
 		names := []string{s}
-		if len(s) > 1 && (s[0] == 'G' || s[0] == 'L') && !strings.HasPrefix(s, hallRoomPrefix) {
+		if len(s) > 1 && (s[0] == 'G' || s[0] == 'L') && !strings.HasPrefix(s, hallClubPrefix) {
 			names = []string{"G" + s[1:], "L" + s[1:]}
 		}
 		for _, name := range names {
