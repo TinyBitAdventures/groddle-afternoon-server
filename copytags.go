@@ -28,6 +28,12 @@ package main
 //   - plop: a Piggy Plop's seeds {"seed","n"} (plop.js instanceProps seed_class, seed_count; npc_animal
 //     doPlop 1315-1350): seed one of the crop seed classes (seeds), n a whole number from 1 to max
 //     (doPlop's randInt(2, 7)). G605: its seeds ride with a shared Plop (objects_pigs_plops.go).
+//   - note: a Note's words as its giver sends them (R63) {"title","body","author"}: title and body as
+//     cleanNoteText cleans them (gifts.go: at most title and body characters, a line break only in the
+//     body) and the word filter, as they go to another player; author the writer the giver's game names,
+//     a whole number (0: the giver). A blank note is no words. Who wrote it is not taken from the
+//     giver: trade.go names the giver (noteFromGiver), the site its own finding (LedgerMail,
+//     LedgerAuction). On the shared ground a note keeps its own path (drops_notes.go).
 //
 // Words a class does not keep, words on a stack of more than one, or words that come out empty are
 // dropped: the copy goes without them, as before. Only the side giving a copy sends its words; a
@@ -35,6 +41,7 @@ package main
 
 import (
 	"encoding/json"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -43,6 +50,10 @@ import (
 
 // copyTagMax is the most bytes one copy's words may take once checked.
 const copyTagMax = 2048
+
+// noteTagMax is the most a note's words may take (150 and 1000 characters, escaped; drops_notes.go keeps
+// the same room on the ground).
+const noteTagMax = copyTagMax * 4
 
 type copyTagRules struct {
 	Name struct {
@@ -70,6 +81,11 @@ type copyTagRules struct {
 		Seeds []string `json:"seeds"`
 		Max   int64    `json:"max"`
 	} `json:"plop"`
+	Note struct {
+		Title int `json:"title"`
+		Body  int `json:"body"`
+		Name  int `json:"name"`
+	} `json:"note"`
 }
 
 type plopTag struct {
@@ -217,6 +233,29 @@ func (r *copyTagRules) clean(kind string, raw json.RawMessage, now time.Time) js
 			HubName: scriptText(m["hubName"], r.Script.Len),
 			Imbued:  imbued,
 		}
+	case "note":
+		var m map[string]json.RawMessage
+		if json.Unmarshal(raw, &m) != nil || m == nil {
+			return nil
+		}
+		var title, body string
+		_ = json.Unmarshal(m["title"], &title)
+		_ = json.Unmarshal(m["body"], &body)
+		title = filterWords(cleanNoteText(title, r.Note.Title, false))
+		body = filterWords(cleanNoteText(body, r.Note.Body, true))
+		if title == "" && body == "" {
+			return nil
+		}
+		v := noteClaim{Title: title, Body: body}
+		var a float64
+		if json.Unmarshal(m["author"], &a) == nil && a > 0 && a < 1e15 && a == math.Trunc(a) {
+			v.Author = int64(a)
+		}
+		b, err := json.Marshal(v)
+		if err != nil || len(b) > noteTagMax {
+			return nil
+		}
+		return b
 	}
 	if out == nil {
 		return nil

@@ -1,5 +1,5 @@
 {
- "_doc": "A copy's words as they may travel (js/copy-tags.js, the server's copytags.go, the site's CopyTags.php): each in, of kind, checked at now (ms), is out (null: none). Written by hand from js/copy-tags.js; the three must agree.",
+ "_doc": "A copy's words as they may travel (js/copy-tags.js, the server's copytags.go, the site's CopyTags.php): each in, of kind, checked at now (ms), is out (null: none). A note's are the giver's words (R63). Written by hand from js/copy-tags.js; the three must agree.",
  "now": 1762000000000,
  "vectors": [
   {
@@ -694,6 +694,140 @@
    "in": {
     "n": 3
    },
+   "out": null
+  },
+  {
+   "kind": "note",
+   "in": {
+    "title": "Hello",
+    "body": "Meet me by the Bean Tree",
+    "author": 0
+   },
+   "out": {
+    "title": "Hello",
+    "body": "Meet me by the Bean Tree",
+    "author": 0
+   }
+  },
+  {
+   "kind": "note",
+   "in": {
+    "title": " shit list ",
+    "body": "line one\nline two",
+    "author": 9
+   },
+   "out": {
+    "title": "#!@$ list",
+    "body": "line one\nline two",
+    "author": 9
+   }
+  },
+  {
+   "kind": "note",
+   "in": {
+    "title": "<b>Bold</b>\ntitle",
+    "body": "a<i>b</i>",
+    "author": 0
+   },
+   "out": {
+    "title": "bBold/b title",
+    "body": "aib/i",
+    "author": 0
+   }
+  },
+  {
+   "kind": "note",
+   "in": {
+    "title": "a\tb",
+    "body": "c\td",
+    "author": 0
+   },
+   "out": {
+    "title": "a b",
+    "body": "c d",
+    "author": 0
+   }
+  },
+  {
+   "kind": "note",
+   "in": {
+    "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "body": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+    "author": 0
+   },
+   "out": {
+    "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    "body": "yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy",
+    "author": 0
+   }
+  },
+  {
+   "kind": "note",
+   "in": {
+    "title": "T",
+    "body": "B",
+    "author": "7"
+   },
+   "out": {
+    "title": "T",
+    "body": "B",
+    "author": 0
+   }
+  },
+  {
+   "kind": "note",
+   "in": {
+    "title": "T",
+    "body": "B",
+    "author": -3
+   },
+   "out": {
+    "title": "T",
+    "body": "B",
+    "author": 0
+   }
+  },
+  {
+   "kind": "note",
+   "in": {
+    "title": "T",
+    "body": "B",
+    "author": 1.5
+   },
+   "out": {
+    "title": "T",
+    "body": "B",
+    "author": 0
+   }
+  },
+  {
+   "kind": "note",
+   "in": {
+    "title": "",
+    "body": "Only words"
+   },
+   "out": {
+    "title": "",
+    "body": "Only words",
+    "author": 0
+   }
+  },
+  {
+   "kind": "note",
+   "in": {
+    "title": "  ",
+    "body": "\n"
+   },
+   "out": null
+  },
+  {
+   "kind": "note",
+   "in": "just text",
+   "out": null
+  },
+  {
+   "kind": "note",
+   "in": [],
    "out": null
   }
  ]

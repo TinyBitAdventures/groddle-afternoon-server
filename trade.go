@@ -668,6 +668,7 @@ func (m *trades) offer(cl *Client, frame json.RawMessage) {
 		m.stateTo(t, cl.ID(), msg.V)
 		return
 	}
+	m.notesFromGiver(&goods, cl)
 	changed := !goods.same(me.goods)
 	me.v = msg.V
 	me.goods = goods
@@ -676,6 +677,26 @@ func (m *trades) offer(cl *Client, frame json.RawMessage) {
 		them.accepted = false
 	}
 	m.pushState(t)
+}
+
+// notesFromGiver (R63): a note offered keeps its words (checked and filtered by copytags.go), and the
+// other side sees who wrote it, as Glitch moved the note itself with its last_editor (note.js 228-260).
+// The writer is the giver, as a gift's note names its giver (gifts.go): the giver's game may name an
+// earlier writer, which only the site can check (GroundNotes), so here it is the giver, as on the ground
+// when the site names none (drops_notes.go noteDropTag); nobody on the remake's own words (boards.go).
+func (m *trades) notesFromGiver(g *tradeGoods, cl *Client) {
+	remake, _ := m.h.ProvidedLocked("boards.remake").(func(string) bool)
+	name := cl.Name()
+	if name == "" {
+		name = unnamedPlayer
+	}
+	for i := range g.Items {
+		it := &g.Items[i]
+		if it.C != noteClass || it.N != 1 || len(it.T) == 0 {
+			continue
+		}
+		it.T = noteDropTag(cleanNoteClaim(it.T, cl.ID(), remake), cl.ID(), name)
+	}
 }
 
 func (m *trades) accept(cl *Client, frame json.RawMessage) {
