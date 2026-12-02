@@ -493,7 +493,8 @@ func TestTheShippedQuoinData(t *testing.T) {
 			}
 		}
 	}
-	if mysteries < 1000 {
+	// 769 since a street whose 2012 file names no quoin has none (Austin 2026-12-01, the game's #885).
+	if mysteries < 700 {
 		t.Fatalf("only %d mystery spots", mysteries)
 	}
 }
