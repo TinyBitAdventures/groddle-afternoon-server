@@ -9,9 +9,8 @@ package main
 // pick it up had it, words and all (takeable_pickup 53-102), except off a greeting location's street
 // (canPickup 200-207: Gentle Island and the Start streets).
 //
-// Here a note's words ride with its stack as "t", as a Cubimal's name does (copytags.go), but only on
-// the ground: a note traded, given, mailed or auctioned still arrives as it always did (the trade
-// table names no tag kind for it). On the wire:
+// Here a note's words ride with its stack as "t", as a Cubimal's name does (copytags.go); a note traded,
+// given, mailed or auctioned carries them too (R63), its writer named by the site (notes2). On the wire:
 //
 //	ground_drop item "t":  {"title":"…","body":"…","author":7}         who the game says wrote it (0: the dropper)
 //	a stack's "t":          {"title":"…","body":"…","author":{"id":7,"name":"Ada"}|null,"remake"?:true}

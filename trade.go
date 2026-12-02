@@ -400,6 +400,30 @@ func sideJSON(s *tradeSide) map[string]any {
 	return map[string]any{"v": s.v, "items": items, "currants": s.goods.Currants, "accepted": s.accepted}
 }
 
+// theirsJSON is the other side's offer as one player sees it: a note's words without the writer its
+// giver's game names, which nobody has checked yet (notes2: the site names the writer once it settles).
+func theirsJSON(s *tradeSide) map[string]any {
+	out := sideJSON(s)
+	items := make([]tradeItem, len(s.goods.Items))
+	copy(items, s.goods.Items)
+	for i := range items {
+		if items[i].C == noteClass && len(items[i].T) > 0 {
+			var c noteClaim
+			_ = json.Unmarshal(items[i].T, &c)
+			items[i].T, _ = json.Marshal(noteWordsOnly{Title: c.Title, Body: c.Body, Remake: c.Remake})
+		}
+	}
+	out["items"] = items
+	return out
+}
+
+// noteWordsOnly is a note's words with no writer named (an offer not yet settled).
+type noteWordsOnly struct {
+	Title  string `json:"title"`
+	Body   string `json:"body"`
+	Remake bool   `json:"remake,omitempty"`
+}
+
 // waiting: a trade replayed from the journal this character is in, still waiting for the ledger.
 func (m *trades) waiting(id int64) *settleWait {
 	for _, st := range m.settling {
@@ -428,7 +452,7 @@ func (m *trades) pushState(t *openTrade) {
 // stateTo sends one side the trade; rejected names an offer version of theirs that was refused.
 func (m *trades) stateTo(t *openTrade, id int64, rejected int64) {
 	me, them := t.side(id)
-	msg := map[string]any{"t": "trade_state", "trade": t.id, "mine": sideJSON(me), "theirs": sideJSON(them)}
+	msg := map[string]any{"t": "trade_state", "trade": t.id, "mine": sideJSON(me), "theirs": theirsJSON(them)}
 	if t.settling {
 		msg["settling"] = true
 	}
@@ -679,23 +703,66 @@ func (m *trades) offer(cl *Client, frame json.RawMessage) {
 	m.pushState(t)
 }
 
-// notesFromGiver (R63): a note offered keeps its words (checked and filtered by copytags.go), and the
-// other side sees who wrote it, as Glitch moved the note itself with its last_editor (note.js 228-260).
-// The writer is the giver, as a gift's note names its giver (gifts.go): the giver's game may name an
-// earlier writer, which only the site can check (GroundNotes), so here it is the giver, as on the ground
-// when the site names none (drops_notes.go noteDropTag); nobody on the remake's own words (boards.go).
+// notesFromGiver (R63, notes2): a note offered keeps its words (checked and filtered by copytags.go) and
+// the writer the giver's game names, as a claim {title, body, author, remake?} (drops_notes.go noteClaim:
+// author 0 for the giver; remake set here, boards.go). Glitch moved the note itself with its last_editor
+// (note.js 228-260), so a note Ada wrote reads "Ada" in Cy's hands after Bo trades it: who wrote it is the
+// site's to say from its own records once the trade settles (the site's NoteTrail, as for a note on the
+// ground), never the giver's word (notesSettled). Until then the other side sees the words alone (theirsJSON).
 func (m *trades) notesFromGiver(g *tradeGoods, cl *Client) {
 	remake, _ := m.h.ProvidedLocked("boards.remake").(func(string) bool)
-	name := cl.Name()
-	if name == "" {
-		name = unnamedPlayer
-	}
 	for i := range g.Items {
 		it := &g.Items[i]
 		if it.C != noteClass || it.N != 1 || len(it.T) == 0 {
 			continue
 		}
-		it.T = noteDropTag(cleanNoteClaim(it.T, cl.ID(), remake), cl.ID(), name)
+		c := cleanNoteClaim(it.T, cl.ID(), remake)
+		if c.Title == "" && c.Body == "" {
+			it.T = nil
+			continue
+		}
+		it.T, _ = json.Marshal(c)
+	}
+}
+
+// notesSettled (notes2): every note in a settled trade takes the words and writer the site found
+// (a.Gave, the site's NoteTrail: its giver, unless the named writer's very words reached them). A site
+// that names none (one from before, or a ledger off) leaves the giver as the writer, as on the ground
+// (drops_notes.go noteDropTag). Words already settled (a journalled done) stay as they are.
+func notesSettled(r *tradeRecord, a *ledgerAnswer) {
+	for i := range r.Gave {
+		items := make([]tradeItem, len(r.Gave[i].Items))
+		copy(items, r.Gave[i].Items)
+		for j := range items {
+			it := &items[j]
+			if it.C != noteClass || len(it.T) == 0 {
+				continue
+			}
+			var site json.RawMessage
+			if a != nil && len(a.Gave) == len(r.Gave) && j < len(a.Gave[i].Items) && a.Gave[i].Items[j].C == noteClass {
+				site = cleanNoteTag(a.Gave[i].Items[j].T)
+			}
+			if site != nil {
+				it.T = site
+				continue
+			}
+			var probe struct {
+				Author json.RawMessage `json:"author"`
+			}
+			_ = json.Unmarshal(it.T, &probe)
+			if (len(probe.Author) > 0 && probe.Author[0] == '{') || string(probe.Author) == "null" {
+				it.T = cleanNoteTag(it.T) // settled already (a done from the journal)
+				continue
+			}
+			var c noteClaim
+			_ = json.Unmarshal(it.T, &c)
+			name := r.Names[i]
+			if name == "" {
+				name = unnamedPlayer
+			}
+			it.T = noteDropTag(c, r.IDs[i], name)
+		}
+		r.Gave[i].Items = items
 	}
 }
 
@@ -873,6 +940,7 @@ func (m *trades) complete(t *openTrade) {
 		m.startSettle(t, r)
 		return
 	}
+	notesSettled(r, nil)
 	if m.journal != nil {
 		if err := m.journal.write(tradeEntry{Done: r}); err != nil {
 			log.Printf("trade journal: %v (trade %s cancelled)", err, t.id)
@@ -943,7 +1011,7 @@ func (m *trades) answered(st *settleWait, a ledgerAnswer, void bool) {
 	}
 	switch a.Status {
 	case "settled":
-		m.settled(st)
+		m.settled(st, &a)
 	case "refused":
 		m.unsettle(st, &a)
 	case "void":
@@ -966,8 +1034,10 @@ func (m *trades) answered(st *settleWait, a ledgerAnswer, void bool) {
 }
 
 // settled: the site moved both ledgers. From here it is today's done: journalled, sent until acked.
-func (m *trades) settled(st *settleWait) {
+// Each note takes the writer the site found (notesSettled).
+func (m *trades) settled(st *settleWait, a *ledgerAnswer) {
 	r := st.rec
+	notesSettled(r, a)
 	delete(m.settling, r.Trade)
 	if m.journal != nil {
 		if err := m.journal.write(tradeEntry{Done: r}); err != nil {

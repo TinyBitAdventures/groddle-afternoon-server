@@ -32,8 +32,9 @@ package main
 //     cleanNoteText cleans them (gifts.go: at most title and body characters, a line break only in the
 //     body) and the word filter, as they go to another player; author the writer the giver's game names,
 //     a whole number (0: the giver). A blank note is no words. Who wrote it is not taken from the
-//     giver: trade.go names the giver (noteFromGiver), the site its own finding (LedgerMail,
-//     LedgerAuction). On the shared ground a note keeps its own path (drops_notes.go).
+//     giver: the site names it from its own records (notes2: NoteTrail for a trade, trade.go
+//     notesSettled; LedgerGift, LedgerMail, LedgerAuction, ButlerParcels). On the shared ground a
+//     note keeps its own path (drops_notes.go).
 //
 // Words a class does not keep, words on a stack of more than one, or words that come out empty are
 // dropped: the copy goes without them, as before. Only the side giving a copy sends its words; a

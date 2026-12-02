@@ -32,13 +32,19 @@ package main
 // Client to server:
 //
 //	{"t":"gift_give","to":7,"ref":"…","item":{"c":"apple","n":3,"r":40}}                     a stack (r: a tool's points left)
-//	{"t":"gift_give","to":7,"ref":"…","item":{"c":"note","n":1},"note":{"title":"…","body":"…"}}  a written note
+//	{"t":"gift_give","to":7,"ref":"…","item":{"c":"note","n":1},"note":{"title":"…","body":"…","author":9}}  a written note (author: the writer its game names, 0 for the giver)
 //	{"t":"gift_give","to":7,"ref":"<box id>","box":[{"c":"apple","n":3},…]}                  a wrapped Gift Box
 //
 // Server to client:
 //
 //	{"t":"gift_given","op":"gift-…","ref":"…","to":{"id":7,"name":"Ada"},"status":"settled"|"refused","why":"…","text":"…","item":{…}|null,"box":[…]|null,"note":bool,"level":4}
-//	{"t":"gift_got","op":"gift-…","from":{"id":9,"name":"Bo"},"item":{…}|null,"box":[…]|null,"note":{"title":"…","body":"…"}|null}
+//	{"t":"gift_got","op":"gift-…","from":{"id":9,"name":"Bo"},"item":{…}|null,"box":[…]|null,"note":{"title":"…","body":"…","author":{"id":7,"name":"Ada"}|null,"remake"?:true}|null}
+//
+// A note's writer (notes2, Austin 2026-12-02): Glitch's note kept its last_editor wherever it went
+// (note.js 228-260), so a note Ada wrote reads "Ada" when Bo gives it on. The giver's game names a
+// writer; the site takes it only when that writer's very words reached the giver (its NoteTrail) and
+// answers the note with the writer it found, which is what the receiver hears. A site from before
+// names none: the giver is the writer, as before.
 //
 // level is the receiver's level as the site has it saved (for the giver's
 // quests, takeable.js 283-289: give_player_level1); 0 when it is not known.
@@ -98,10 +104,11 @@ func init() { modules = append(modules, newGifts) }
 
 // giftAnswer is the site's word on a give. Status "" means no answer came.
 type giftAnswer struct {
-	Status string `json:"status"` // settled | refused
-	Why    string `json:"why,omitempty"`
-	Text   string `json:"text,omitempty"`
-	Level  int    `json:"level,omitempty"`
+	Status string          `json:"status"` // settled | refused
+	Why    string          `json:"why,omitempty"`
+	Text   string          `json:"text,omitempty"`
+	Level  int             `json:"level,omitempty"`
+	Note   json.RawMessage `json:"note,omitempty"` // notes2: the note's words with the writer the site found
 }
 
 // giftCall is one give as the site is asked it.
@@ -116,8 +123,10 @@ type giftCall struct {
 }
 
 type giftNote struct {
-	Title string `json:"title"`
-	Body  string `json:"body"`
+	Title  string `json:"title"`
+	Body   string `json:"body"`
+	Author int64  `json:"author,omitempty"` // the writer the giver's game names (a claim the site checks)
+	Remake bool   `json:"remake,omitempty"` // the remake's own words (boards.go), as on the ground
 }
 
 // giftSite is the site's ledger (httpLedger). Calls block; the module makes them off the hub lock.
@@ -198,6 +207,18 @@ func (m *gifts) Register(r *Registry) {
 	r.OnDisconnect(func(cl *Client) { delete(m.busy, cl.ID()); delete(m.rates, cl.ID()) })
 }
 
+// giftNoteOut is a given note as the receiver hears it: the site's words and writer (notes2), or, from a
+// site that names none, the giver's words with the giver as the writer (nobody on the remake's words).
+func giftNoteOut(n *giftNote, site json.RawMessage, from int64, fromName string) json.RawMessage {
+	if t := cleanNoteTag(site); t != nil {
+		return t
+	}
+	if fromName == "" {
+		fromName = unnamedPlayer
+	}
+	return noteDropTag(noteClaim{Title: n.Title, Body: n.Body, Remake: n.Remake}, from, fromName)
+}
+
 // cleanNoteText is a note's title or body: valid text with no control characters but
 // line breaks (a body keeps them; a title is one line), no tags, at most n characters.
 func cleanNoteText(s string, n int, lines bool) string {
@@ -262,11 +283,11 @@ func (m *gifts) give(cl *Client, frame json.RawMessage) {
 		return
 	}
 	var msg struct {
-		To   int64       `json:"to"`
-		Ref  string      `json:"ref"`
-		Item *tradeItem  `json:"item"`
-		Box  []tradeItem `json:"box"`
-		Note *giftNote   `json:"note"`
+		To   int64           `json:"to"`
+		Ref  string          `json:"ref"`
+		Item *tradeItem      `json:"item"`
+		Box  []tradeItem     `json:"box"`
+		Note json.RawMessage `json:"note"`
 	}
 	if json.Unmarshal(frame, &msg) != nil {
 		m.refuse(cl, "", 0, "", "bad", giftTextBad)
@@ -316,20 +337,22 @@ func (m *gifts) give(cl *Client, frame json.RawMessage) {
 			return
 		}
 		if it.C == "note" {
-			if msg.Note != nil {
-				n := giftNote{Title: filterWords(cleanNoteText(msg.Note.Title, giftNoteTitle, false)), Body: filterWords(cleanNoteText(msg.Note.Body, giftNoteBody, true))} // wordfilter.go
-				if n.Title != "" || n.Body != "" {
-					call.Note = &n
+			if len(msg.Note) > 0 && string(msg.Note) != "null" {
+				// wordfilter.go, and the writer the giver's game names (drops_notes.go cleanNoteClaim).
+				remake, _ := m.h.ProvidedLocked("boards.remake").(func(string) bool)
+				c := cleanNoteClaim(msg.Note, from, remake)
+				if c.Title != "" || c.Body != "" {
+					call.Note = &giftNote{Title: c.Title, Body: c.Body, Author: c.Author, Remake: c.Remake}
 				}
 			}
 			it.N, it.R, it.T = 1, nil, nil
-		} else if msg.Note != nil {
+		} else if len(msg.Note) > 0 && string(msg.Note) != "null" {
 			m.refuse(cl, ref, to, toName, "bad", giftTextBad)
 			return
 		}
 		call.Gave = tradeGoods{Items: []tradeItem{it}}
 		itemOut = it
-	case msg.Box != nil && msg.Item == nil && msg.Note == nil:
+	case msg.Box != nil && msg.Item == nil && (len(msg.Note) == 0 || string(msg.Note) == "null"):
 		if len(msg.Box) < 1 || len(msg.Box) > giftBoxSlots {
 			m.refuse(cl, ref, to, toName, "box", giftTextBoxBad)
 			return
@@ -391,7 +414,7 @@ func (m *gifts) give(cl *Client, frame json.RawMessage) {
 			if o := m.h.ClientLocked(to); o != nil {
 				var note any
 				if call.Note != nil {
-					note = call.Note
+					note = giftNoteOut(call.Note, a.Note, from, fromName)
 				}
 				m.h.SendLocked(o, map[string]any{"t": "gift_got", "op": call.Op, "from": map[string]any{"id": from, "name": fromName}, "item": itemOut, "box": boxOut, "note": note})
 			}
