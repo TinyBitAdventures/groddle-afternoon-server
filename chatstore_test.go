@@ -320,6 +320,48 @@ func TestWebSayIsARealChannelLineMarkedWeb(t *testing.T) {
 	}
 }
 
+// Idea I338 (Austin 2026-12-02): a group's chat from the website, open to its members only.
+func TestWebSayInAGroupReachesItsMembersOnly(t *testing.T) {
+	sink := &fakeChatSink{}
+	r := newStoreRig(t, "", sink)
+	bo, cy := r.online(9, "Bo"), r.online(11, "Cy")
+	join := func(cl *Client, g string) {
+		r.do(cl, map[string]any{"t": "groups_watch", "token": chanSign(chanTestSecret, map[string]any{"k": "groups", "sub": cl.ID(), "g": g, "c": "global", "s": "", "iat": r.now.Unix(), "exp": r.now.Add(time.Hour).Unix()})})
+		r.do(cl, map[string]any{"t": "channel_join", "channel": "global"})
+		if g != "" {
+			r.do(cl, map[string]any{"t": "channel_join", "channel": "group:4"})
+		}
+		drain(cl)
+	}
+	join(bo, "4")
+	join(cy, "")
+	// The cone of silence is the channels' only (main.js:5808-5843): a group's chat has none.
+	code, out := webSay(t, r, map[string]any{"player": 7, "name": "Ada", "channel": "group:4", "groups": []int64{2, 4}, "rooms": "global,newbie", "silence": "chat,help", "text": "hi group fuck"})
+	if code != http.StatusOK || out["status"] != "sent" {
+		t.Fatalf("%d %v", code, out)
+	}
+	said := one(t, drain(bo), "channel_said")
+	if said["channel"] != "group:4" || said["web"] != true || said["text"] != "hi group #!@$" || said["id"].(float64) != 7 {
+		t.Fatalf("said %v", said)
+	}
+	for _, m := range drain(cy) {
+		if m["t"] == "channel_said" {
+			t.Fatalf("a player outside the group heard it: %v", m)
+		}
+	}
+	r.cs.flush(0)
+	if got := sink.all(); len(got) != 1 || got[0].Room != "group:4" || !got[0].Web {
+		t.Fatalf("stored %+v", got)
+	}
+	// Not a member: the site's list does not name the group.
+	if code, out := webSay(t, r, map[string]any{"player": 11, "name": "Cy", "channel": "group:4", "groups": []int64{5}, "rooms": "global,newbie", "text": "let me in"}); code != http.StatusForbidden || out["status"] != "closed" {
+		t.Fatalf("non-member: %d %v", code, out)
+	}
+	if n := len(drain(bo)); n != 0 {
+		t.Fatalf("the refused line reached the group: %d frames", n)
+	}
+}
+
 func TestWebSayRefusesWhatTheGameWould(t *testing.T) {
 	r := newStoreRig(t, "", &fakeChatSink{})
 	base := map[string]any{"player": 7, "name": "Ada", "channel": "global", "rooms": "global,help", "text": "hi"}
@@ -334,8 +376,11 @@ func TestWebSayRefusesWhatTheGameWould(t *testing.T) {
 	if code, out := webSay(t, r, with("channel", "trade")); code != http.StatusForbidden || out["status"] != "closed" {
 		t.Fatalf("trade without the upgrade: %d %v", code, out)
 	}
-	if code, _ := webSay(t, r, with("channel", "group:4")); code != http.StatusBadRequest {
-		t.Fatal("no group chat from the web")
+	if code, out := webSay(t, r, with("channel", "group:4")); code != http.StatusForbidden || out["status"] != "closed" {
+		t.Fatalf("a group the player is not in: %d %v", code, out)
+	}
+	if code, _ := webSay(t, r, with("channel", "group:04")); code != http.StatusBadRequest {
+		t.Fatal("not a group's name")
 	}
 	if code, out := webSay(t, r, with("silence", "chat")); code != http.StatusForbidden || out["status"] != "silenced" || out["message"] != chanSuspended {
 		t.Fatalf("cone of silence: %d %v", code, out)

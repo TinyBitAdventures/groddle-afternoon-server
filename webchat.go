@@ -12,12 +12,17 @@ package main
 //	        429 {"status":"slow_down"}   400 {"status":"bad"}
 //	web_say {…,"parent":1730000000123,"kept":true}   a reply in that line's thread (threads.go), the same rules;
 //	        the parent is a line the server has for the channel, or one the site keeps ("kept"); 404 {"status":"no_line"}
+//	web_say {"player":7,"name":"Ada","channel":"group:12","groups":[12,30],"rooms":"global,newbie","silence":"","text":"hi"}
+//	        a line in a group's chat (Austin 2026-12-02, idea I338: group chats on /chat/ too)
 //
 // channel: global, help or trade (the game's words; help is the newbie room
-// under level 11). Group chats are not offered on the web. rooms and silence
-// are what the site's groups watch token carries (channels.go): the channel
-// rooms the save allows and the cones of silence; the call is signed, so they
-// are the site's word, as a token's are.
+// under level 11), or group:<id>. rooms, silence and groups are what the
+// site's groups watch token carries (channels.go): the channel rooms the save
+// allows, the cones of silence and the groups the player is a member of; the
+// call is signed, so they are the site's word, as a token's are. A group's
+// chat is open to its members only, as channel_join has it (roomFor: the id in
+// the signed list; inc_groups.js:325, "Group not found" otherwise, here
+// "closed"); it has no cone of silence, as in the game.
 //
 // The same rules as a line typed in the game: one trimmed line of at most
 // maxChat characters (cleanChat), the word filter for what is heard and kept
@@ -40,19 +45,24 @@ import (
 func init() { serviceHandlers["web_say"] = webSayService }
 
 type webSayCall struct {
-	Player  int64  `json:"player"`
-	Name    string `json:"name"`
-	Channel string `json:"channel"`
-	Rooms   string `json:"rooms"`
-	Silence string `json:"silence"`
-	Text    string `json:"text"`
-	Parent  int64  `json:"parent"`
-	Kept    bool   `json:"kept"` // the site has the parent in its history
+	Player  int64   `json:"player"`
+	Name    string  `json:"name"`
+	Channel string  `json:"channel"`
+	Rooms   string  `json:"rooms"`
+	Silence string  `json:"silence"`
+	Text    string  `json:"text"`
+	Groups  []int64 `json:"groups"` // the groups the player is a member of (the site's word)
+	Parent  int64   `json:"parent"`
+	Kept    bool    `json:"kept"` // the site has the parent in its history
 }
 
 func webSayService(h *Hub, body []byte) (int, any) {
 	var c webSayCall
-	if json.Unmarshal(body, &c) != nil || c.Player <= 0 || c.Parent < 0 || (c.Channel != "global" && c.Channel != "help" && c.Channel != "trade") {
+	if json.Unmarshal(body, &c) != nil {
+		return http.StatusBadRequest, map[string]string{"status": "bad"}
+	}
+	_, group := groupChannel(c.Channel)
+	if c.Player <= 0 || c.Parent < 0 || len(c.Groups) > chanMaxGroups || (c.Channel != "global" && c.Channel != "help" && c.Channel != "trade" && !group) {
 		return http.StatusBadRequest, map[string]string{"status": "bad"}
 	}
 	text := cleanChat(c.Text)
@@ -73,7 +83,13 @@ func webSayService(h *Hub, body []byte) (int, any) {
 	if a := h.adminOf(); a != nil && a.bans[c.Player] {
 		return http.StatusForbidden, map[string]string{"status": "banned"}
 	}
-	room, _ := m.roomFor(&chanWatch{rooms: rooms}, c.Channel)
+	groups := map[int64]bool{}
+	for _, g := range c.Groups {
+		if g > 0 {
+			groups[g] = true
+		}
+	}
+	room, _ := m.roomFor(&chanWatch{rooms: rooms, groups: groups}, c.Channel)
 	if room == "" {
 		return http.StatusForbidden, map[string]string{"status": "closed"}
 	}
