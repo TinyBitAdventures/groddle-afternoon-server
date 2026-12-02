@@ -1,5 +1,11 @@
 package main
 
+import (
+	"encoding/json"
+	"net/http"
+	"sort"
+)
+
 // Group Hall upgrades (ours, Austin 2026-12-02: "Let's build it"; the game's
 // public/js/group-hall-upgrades.js). quest.js 1866-1870 names a job of type 4
 // "Group Hall expansion!" and leaves its effect empty; Tiny Speck's 2011-06-01
@@ -45,4 +51,62 @@ func (m *projects) hallUpgradeLevel(id string) int {
 		id = job.After
 	}
 	return level
+}
+
+// The charter wall's upgrades (lane land1203b: groddle-afternoon-site src/HallLibrary.php charterOf
+// lists a hall's finished upgrades with their dates). A signed site call as in admin.go, never a
+// socket message:
+//
+//	hall_upgrades {"job":"692"}   200 {"status":"ok","upgrades":[{"id":"garden","job":"hall692-garden","at":ms}, ...]}
+//
+// Each finished upgrade of hall job `job`, in the order they were finished. Nothing about players.
+func init() { serviceHandlers["hall_upgrades"] = hallUpgradesService }
+
+// hallUpgradeDone is one finished upgrade of a hall.
+type hallUpgradeDone struct {
+	ID  string `json:"id"`  // the upgrade's option ("garden", "mining")
+	Job string `json:"job"` // its project ("hall692-garden")
+	At  int64  `json:"at"`  // ms it was finished
+}
+
+func hallUpgradesService(h *Hub, body []byte) (int, any) {
+	var c struct {
+		Job string `json:"job"`
+	}
+	if json.Unmarshal(body, &c) != nil || c.Job == "" || len(c.Job) > 16 {
+		return http.StatusBadRequest, adminBad
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	m, _ := h.provided["projects.self"].(*projects)
+	if m == nil {
+		return http.StatusOK, map[string]any{"status": "none", "upgrades": []hallUpgradeDone{}}
+	}
+	return http.StatusOK, map[string]any{"status": "ok", "upgrades": m.hallUpgradesDone(c.Job)}
+}
+
+// hallUpgradesDone is hall `hall`'s finished upgrades, oldest first (the hub lock held).
+func (m *projects) hallUpgradesDone(hall string) []hallUpgradeDone {
+	out := []hallUpgradeDone{}
+	for id, job := range m.t.Jobs {
+		if job.Kind != "hallup" || job.Hall != hall {
+			continue
+		}
+		r := m.st.Jobs[id]
+		if r == nil || r.Done <= 0 {
+			continue
+		}
+		opt := ""
+		if len(job.Options) > 0 {
+			opt = job.Options[0]
+		}
+		out = append(out, hallUpgradeDone{ID: opt, Job: id, At: r.Done})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].At != out[j].At {
+			return out[i].At < out[j].At
+		}
+		return out[i].Job < out[j].Job
+	})
+	return out
 }

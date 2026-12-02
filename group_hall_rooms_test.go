@@ -340,3 +340,36 @@ func TestHallGardenOpensOnceItsUpgradeIsBuilt(t *testing.T) {
 		t.Fatalf("after the mining area: %v", got)
 	}
 }
+
+// The charter wall's upgrades (hall_upgrades, the site's signed call): a hall's finished upgrades
+// with when each was finished, oldest first; none before any is built.
+func TestHallUpgradesServiceListsFinishedUpgrades(t *testing.T) {
+	r := newHallRoomRig(t)
+	call := func(body string) (int, map[string]any) {
+		code, out := serviceHandlers["hall_upgrades"](r.hub, []byte(body))
+		b, _ := json.Marshal(out)
+		var m map[string]any
+		_ = json.Unmarshal(b, &m)
+		return code, m
+	}
+	if code, _ := call(`{"job":""}`); code != 400 {
+		t.Fatalf("no job: %d", code)
+	}
+	if code, out := call(`{"job":"692"}`); code != 200 || len(out["upgrades"].([]any)) != 0 {
+		t.Fatalf("nothing built: %d %v", code, out)
+	}
+	r.hub.mu.Lock()
+	r.m.row("hall692-mining").Done = 2000
+	r.m.row("hall692-garden").Done = 1000
+	r.m.row("hall697-garden").Done = 1500
+	r.hub.mu.Unlock()
+	_, out := call(`{"job":"692"}`)
+	ups := out["upgrades"].([]any)
+	if len(ups) != 2 {
+		t.Fatalf("692's two upgrades: %v", ups)
+	}
+	first, second := ups[0].(map[string]any), ups[1].(map[string]any)
+	if first["id"] != "garden" || first["job"] != "hall692-garden" || first["at"] != float64(1000) || second["id"] != "mining" || second["at"] != float64(2000) {
+		t.Fatalf("oldest first, with ids and dates: %v", ups)
+	}
+}
