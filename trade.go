@@ -176,6 +176,7 @@ type tradeClass struct {
 	Tag    string `json:"tag,omitempty"`   // the kind of words a copy carries as t (copytags.go): name, phrases, giant, still, script, plop
 	Seed   string `json:"seed,omitempty"`  // a crop's seed class (crop_base produced_by_class): fed to a street Piggy it counts toward a Plop (objects_pigs_plops.go)
 	Float  bool   `json:"float,omitempty"` // #764: itemDef obey_physics false, it stays where it is dropped, mid-air included (drops.go dropFloatAt)
+	Rare   bool   `json:"rare,omitempty"`  // R64: a rare_item (antique_spigot.js 326-334 canPickup): off the shared ground only its dropper takes it (drops.go)
 }
 
 type tradeTable struct {

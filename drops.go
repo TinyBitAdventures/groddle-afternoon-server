@@ -19,6 +19,13 @@ package main
 //     location stack needs the player within config.verb_radius, 800 px
 //     (config_prod.js:37), or "Oops. The <name> got too far away for you to
 //     pick up. Get closer and then try again." (main.js 2970-2979).
+//   - A rare item (the trade table's rare: the rare_item classes, the Stoot Barfield
+//     Pullstring Doll, the Antique Spigot ...) comes up only for its owner (rare_item canPickup,
+//     antique_spigot.js 326-334: "This does not belong to you!"); the owner is whoever last
+//     carried it (onContainerChanged 345-357), so on the ground its dropper (R64, Austin
+//     2026-12-01: "Owner only, like Glitch"). Anyone else is refused here, and the site's
+//     take refuses them too. A rare stack already on the ground keeps its dropper, so it is
+//     theirs alone from now on, and goes back to them after dropKeep as any stack does.
 //   - A street Piggy eats dropped food (GameServerJS items/npc_piggy.js onContainerItemAdded
 //     1393-1411, onTwiceDaily 1879-1990, onFoodPathing 1482-1500: apiConsume(1) of an is_food
 //     stack, include/food.js:1): objects_pigs.go decides which Piggy and when; here one of the
@@ -218,6 +225,7 @@ const (
 	pickTextBusy      = "Someone is already picking that up."                                              // ours
 	pickTextOff       = "You can't pick that up right now."                                                // ours
 	pickTextStale     = "That stack changed. Have another look."                                           // ours: a count no longer there
+	pickTextRare      = "This does not belong to you!"                                                     // rare_item canPickup (antique_spigot.js:332)
 	moveTextPlace     = "Only the owner can move things here."                                             // main.js:4853 "You are not at home"
 )
 
@@ -1180,6 +1188,12 @@ func (m *drops) pickupFrame(cl *Client, frame json.RawMessage) {
 		m.refusePick(cl, msg.ID, "gone", pickTextGone)
 		return
 	}
+	// R64: a rare item comes up only for its owner, the player who last carried it: here its dropper
+	// (rare_item canPickup, antique_spigot.js 326-334; onContainerChanged 345-357 sets owner_id).
+	if m.rareOf(s) && s.By != cl.ID() {
+		m.refusePick(cl, s.ID, "rare", pickTextRare)
+		return
+	}
 	if m.site == nil {
 		m.refusePick(cl, s.ID, "off", pickTextOff)
 		return
@@ -1226,6 +1240,12 @@ func (m *drops) pickupFrame(cl *Client, frame json.RawMessage) {
 		return
 	}
 	m.take(s, cl.ID(), cl.Name(), "pickup")
+}
+
+// rareOf: the stack's class is a rare_item (the trade table's rare).
+func (m *drops) rareOf(s *groundStack) bool {
+	c, ok := m.table.Items[s.C]
+	return ok && c.Rare
 }
 
 // takePart asks the site for n of a stack (fewer than it holds); the rest stays for everyone.
