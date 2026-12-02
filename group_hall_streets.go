@@ -1,5 +1,10 @@
 package main
 
+import (
+	"strconv"
+	"strings"
+)
+
 // Group hall streets (G1312, Austin 2026-11-25): a finished hall's own street,
 // open to the owning group's members only. GameServerJS:
 //
@@ -13,7 +18,10 @@ package main
 //     (players/inc_houses.js houses_familiar_private_group 497-503) and kept out.
 //
 // Each hall job's street (projJob.Street, the job's target_street) is the
-// hall's street; the game draws it (public/js/group-hall-street.js). Who is a
+// hall's street; the game draws it (public/js/group-hall-street.js). Its
+// Community Machine Room, "GHALLROOM00692" (public/js/group-hall-room.js,
+// ours), keeps the same gate: a non-member never joins it, so never reads or
+// pins its Notice Board (boards.go sends a board only to who stands there). Who is a
 // member is the site's word: the groups list it signs (channels.go's watch,
 // groddle/v1/groups), so the gate never takes a client's word for it. Which
 // group owns the hall is this server's (group_halls.go, r.Hall.Owned).
@@ -33,10 +41,28 @@ const (
 	hallTextNotBuilt   = "This group hall isn't built yet." // ours: the source had no street before the job was done
 )
 
-// hallStreetJob is the hall job whose street this is ("" for any other street). A street id's
-// first letter (G or L) is the same street.
+// hallRoomPrefix names a hall's Community Machine Room: "GHALLROOM" and the job id in five
+// digits, "GHALLROOM00692" (the game's
+// js/group-hall-room.js hallRoomTsid; ours, Austin 2026-12-02). Tiny Speck's 2011-06-01 post
+// promised private Machine Rooms in Group Halls, and the hall's hut stood locked; the room is the
+// group's, behind the hut's door, so it keeps the hall's gate.
+const hallRoomPrefix = "HALLROOM"
+
+// hallStreetJob is the hall job whose street, or whose machine room, this is ("" for any other
+// street). A street id's first letter (G or L) is the same street.
 func (m *projects) hallStreetJob(street string) string {
 	if len(street) < 2 {
+		return ""
+	}
+	if digits, ok := strings.CutPrefix(street[1:], hallRoomPrefix); ok {
+		n, err := strconv.Atoi(digits)
+		if err != nil || len(digits) != 5 || n <= 0 {
+			return ""
+		}
+		id := strconv.Itoa(n)
+		if job, found := m.t.Jobs[id]; found && job.Kind == "hall" && len(job.Street) > 1 {
+			return id
+		}
 		return ""
 	}
 	for id, job := range m.t.Jobs {

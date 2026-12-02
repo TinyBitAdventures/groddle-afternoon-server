@@ -229,8 +229,13 @@ func TestTheBoardsDataNamesEveryBoardAndItsOpeningNotices(t *testing.T) {
 	if d.Capacity != 10 || d.Title != 150 || d.Body != 1000 {
 		t.Fatalf("bag_notice_board.js onCreate 155, note.js 246-247: %+v", d)
 	}
-	if len(d.Boards) != 8 {
-		t.Fatalf("7 archived boards and the Forest machine room: %d", len(d.Boards))
+	if len(d.Boards) != 10 {
+		t.Fatalf("7 archived boards, the Forest machine room and the two built Group Halls' rooms: %d", len(d.Boards))
+	}
+	for _, room := range []string{"GHALLROOM00692", "GHALLROOM00697"} {
+		if b, ok := d.Boards[room]; !ok || len(b.Seeds) != 0 {
+			t.Fatalf("%s: a board that opens empty (ours): %+v", room, b)
+		}
 	}
 	if n := len(d.Boards[boardStreet].Seeds); n != 3 {
 		t.Fatalf("Gregarious Towers opens with three notices: %d", n)

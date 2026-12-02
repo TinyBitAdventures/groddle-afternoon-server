@@ -1,0 +1,237 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"testing"
+	"time"
+)
+
+// A Group Hall's Community Machine Room (ours, Austin 2026-12-02; the game's
+// public/js/group-hall-room.js): "GHALLROOM00692", behind the hall's hut door,
+// keeps the hall's gate (inc_pols.js pols_canEnter 286-349), so only the
+// group's members stand in it, see each other there and read or pin its
+// Notice Board (data/boards.json lists each built hall's room).
+
+const (
+	hallRoom694 = "GHALLROOM00694"
+	hallJob692  = "692"
+	hallLot692  = "GLI32N0F1UD114O" // Archimedes Acres
+	hallRoom692 = "GHALLROOM00692"
+)
+
+func TestHallRoomIsItsHallsPlace(t *testing.T) {
+	r, _ := newHallRig(t, "", time.Unix(1_700_000_000, 0))
+	for street, want := range map[string]string{
+		hallRoom694:           hallJob,
+		"L" + hallRoom694[1:]: hallJob,
+		"GHALLROOM00692":      "692",
+		"GHALLROOM00697":      "697",
+		"GHALLROOM00062":      "", // a street project, no hall
+		"GHALLROOM09999":      "",
+		"GHALLROOM":           "",
+		hallBoard:             "",
+	} {
+		if got := r.m.hallStreetJob(street); got != want {
+			t.Errorf("%s: %q, want %q", street, got, want)
+		}
+	}
+}
+
+func TestHallRoomLetsInMembersOnly(t *testing.T) {
+	r, _ := newHallRig(t, "", time.Unix(1_700_000_000, 0))
+	lists := map[int64]map[int64]bool{1: {hallGroup1: true}}
+	hallMembers(r, lists)
+	a := r.player(1, "Ada", hallBoard)
+	drain(a)
+	// Not built: its room stays shut, as its street does.
+	r.do(a, map[string]any{"t": "join", "street": hallRoom694})
+	if got := hallErrors(drain(a), "hall_members"); len(got) != 1 || got[0] != hallTextNotBuilt || a.Street() != hallBoard {
+		t.Fatalf("unbuilt hall's room: %v on %s", got, a.Street())
+	}
+	r.ownHall(a)
+	drain(a)
+	b := r.player(2, "Bo", hallBoard)
+	c := r.player(3, "Cy", hallBoard)
+	drain(b)
+	drain(c)
+	lists[3] = map[int64]bool{hallGroup1: true}
+	// Two members go in, and each sees the other there.
+	r.do(a, map[string]any{"t": "join", "street": hallStreet694})
+	r.do(a, map[string]any{"t": "join", "street": hallRoom694})
+	drain(a)
+	r.do(c, map[string]any{"t": "join", "street": hallRoom694})
+	if got := hallErrors(drain(c), "hall_members"); len(got) != 0 || c.Street() != hallRoom694 || a.Street() != hallRoom694 {
+		t.Fatalf("members: %v; Ada on %s, Cy on %s", got, a.Street(), c.Street())
+	}
+	joined := kinds(drain(a), "joined")
+	if len(joined) != 1 || fmt.Sprint(joined[0]["player"].(map[string]any)["id"]) != "3" {
+		t.Fatalf("Ada sees Cy come in: %v", joined)
+	}
+	// Anyone else hears Glitch's words and stays where they were; nobody in the room sees them.
+	r.do(b, map[string]any{"t": "join", "street": hallRoom694})
+	want := "The location is the property of Ada Pals, and you are not a member."
+	if got := hallErrors(drain(b), "hall_members"); len(got) != 1 || got[0] != want || b.Street() != hallBoard {
+		t.Fatalf("non-member: %v on %s", got, b.Street())
+	}
+	if got := kinds(drain(a), "joined"); len(got) != 0 {
+		t.Fatalf("a refused join reached the room: %v", got)
+	}
+	// Leaving the group walks Cy out of the room too.
+	lists[3] = map[int64]bool{}
+	r.hub.mu.Lock()
+	r.m.hallRecheck(c)
+	r.hub.mu.Unlock()
+	out := kinds(drain(c), "hall_out")
+	if len(out) != 1 || out[0]["job"] != hallJob || out[0]["text"] != want || c.Street() != "" {
+		t.Fatalf("left the group: %v on %q", out, c.Street())
+	}
+}
+
+// The room's Notice Board, with the projects and boards modules on one hub.
+type hallRoomRig struct {
+	*projRig
+	b    *boards
+	site *fakeBoardSite
+	hall *fakeHallSite
+	wait []func()
+}
+
+func newHallRoomRig(t *testing.T) *hallRoomRig {
+	led := newFakeProjectLedger()
+	r := &hallRoomRig{projRig: &projRig{t: t, led: led, now: time.Unix(1_700_000_000, 0)}, site: newFakeBoardSite()}
+	r.hall = newFakeHallSite(led)
+	r.hall.members[hallGroup1] = map[int64]bool{1: true}
+	r.hall.names[hallGroup1] = "Ada Pals"
+	saved := modules
+	modules = []moduleFactory{
+		func(h *Hub) Module {
+			var table projTable
+			if err := json.Unmarshal(projectsJSON, &table); err != nil {
+				t.Fatal(err)
+			}
+			r.m = newProjectsWith(h, table, "")
+			r.m.ledger = led
+			r.m.halls = r.hall
+			r.m.spawn = func(fn func()) { fn() }
+			r.m.rng = func() float64 { return 0.01 }
+			return r.m
+		},
+		func(h *Hub) Module { r.b = newBoards(h).(*boards); return r.b },
+	}
+	r.hub = NewHub(func() time.Time { return r.now })
+	modules = saved
+	r.hub.afterFunc = func(d time.Duration, fn func()) func() bool {
+		tm := &rigTimer{d: d, fn: fn}
+		r.timers = append(r.timers, tm)
+		return func() bool { was := !tm.stopped; tm.stopped = true; return was }
+	}
+	r.b.site = r.site
+	r.b.spawn = func(fn func()) { r.wait = append(r.wait, fn) }
+	n := 0
+	r.b.newID = func() string { n++; return fmt.Sprintf("%016x", n) }
+	r.b.load()
+	r.boards()
+	return r
+}
+
+// boards runs the boards module's site calls waiting, and the hub's answers to them.
+func (r *hallRoomRig) boards() {
+	for i := 0; i < 20 && (len(r.wait) > 0 || r.hasDue()); i++ {
+		w := r.wait
+		r.wait = nil
+		for _, fn := range w {
+			fn()
+		}
+		r.settle()
+	}
+}
+
+func (r *hallRoomRig) hasDue() bool {
+	for _, tm := range r.timers {
+		if tm.d == 0 && !tm.stopped {
+			return true
+		}
+	}
+	return false
+}
+
+// ownHall692 claims and builds Archimedes Acres's hall (job 692) for hallGroup1 by player a.
+func (r *hallRoomRig) ownHall692(a *Client) {
+	r.t.Helper()
+	r.led.currants[a.ID()] += 1000
+	r.do(a, map[string]any{"t": "project_claim", "job": hallJob692, "group": hallGroup1})
+	r.settle()
+	for i := 0; i < 6; i++ {
+		row := r.m.st.Jobs[hallJob692]
+		if row != nil && row.Hall != nil && row.Hall.Owned {
+			return
+		}
+		r.fill(a, hallJob692)
+		r.now = r.now.Add(301 * time.Second)
+		r.settle()
+	}
+	r.t.Fatalf("hall 692 not owned: %+v", r.m.st.Jobs[hallJob692])
+}
+
+func boardStates(msgs []map[string]any, street string) []map[string]any {
+	var out []map[string]any
+	for _, m := range kinds(msgs, "board_state") {
+		if m["street"] == street {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+func TestHallRoomBoardIsForMembersOnly(t *testing.T) {
+	r := newHallRoomRig(t)
+	if !r.b.hasBoard(hallRoom692) || !r.b.hasBoard("GHALLROOM00697") {
+		t.Fatal("data/boards.json hangs a Notice Board in each built hall's room")
+	}
+	lists := map[int64]map[int64]bool{7: {hallGroup1: true}, 9: {hallGroup1: true}}
+	hallMembers(r.projRig, lists)
+	r.hall.members[hallGroup1] = map[int64]bool{7: true, 9: true}
+	ada := r.player(7, "Ada", hallLot692)
+	r.ownHall692(ada)
+	bo := r.player(9, "Bo", hallLot692)
+	cy := r.player(11, "Cy", hallLot692)
+	drain(ada)
+	drain(bo)
+	drain(cy)
+	r.do(ada, map[string]any{"t": "join", "street": hallRoom692, "x": 100, "y": -100})
+	r.do(bo, map[string]any{"t": "join", "street": hallRoom692, "x": 300, "y": -100})
+	if got := boardStates(drain(ada), hallRoom692); len(got) != 1 || ada.Street() != hallRoom692 {
+		t.Fatalf("a member in the room reads its board: %v on %s", got, ada.Street())
+	}
+	if got := boardStates(drain(bo), hallRoom692); len(got) != 1 {
+		t.Fatalf("the other member reads it too: %v", got)
+	}
+	// A member pins a note; the other member in the room sees it go up.
+	r.do(ada, map[string]any{"t": "board_pin", "ref": "r1", "board": 0, "note": map[string]any{"title": "Fuel", "body": "Fuelmaker is full."}})
+	r.boards()
+	if got := kinds(drain(bo), "board_added"); len(got) != 1 || got[0]["street"] != hallRoom692 {
+		t.Fatalf("Bo sees Ada's note: %v", got)
+	}
+	if n := r.site.count(hallRoom692); n != 1 {
+		t.Fatalf("the site keeps the room's note: %d", n)
+	}
+	drain(ada)
+	// Someone not in the group never gets in, so never reads the board, and cannot pin from outside.
+	r.do(cy, map[string]any{"t": "join", "street": hallRoom692, "x": 100, "y": -100})
+	msgs := drain(cy)
+	if got := hallErrors(msgs, "hall_members"); len(got) != 1 || cy.Street() != hallLot692 {
+		t.Fatalf("non-member: %v on %s", got, cy.Street())
+	}
+	if got := boardStates(msgs, hallRoom692); len(got) != 0 {
+		t.Fatalf("a non-member read the room's board: %v", got)
+	}
+	r.do(cy, map[string]any{"t": "board_pin", "ref": "r2", "board": 0, "note": map[string]any{"title": "Hi", "body": "Let me in."}})
+	r.boards()
+	if n := r.site.count(hallRoom692); n != 1 {
+		t.Fatalf("a non-member's pin reached the room's board: %d", n)
+	}
+	if got := kinds(drain(ada), "board_added"); len(got) != 0 {
+		t.Fatalf("the room saw a non-member's note: %v", got)
+	}
+}
