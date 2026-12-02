@@ -34,6 +34,9 @@ type fakeDropSite struct {
 	lost   int         // G1327: this many shift answers settle at the site but never come back
 	// G1327: the shift op that last moved each row
 	shiftedBy map[string]string
+	// #891: each Write on asked, and the answer to give (none: settled with the words)
+	writes      []dropWriteCall
+	writeAnswer dropAnswer
 }
 
 // dropShift is LedgerDrop::shiftStacks on the rows in ground: every one on those streets at x >= from moves
@@ -199,6 +202,19 @@ func (f *fakeDropSite) dropPlace(c dropCall) dropAnswer {
 		return dropAnswer{}
 	}
 	return dropAnswer{Status: "settled"}
+}
+
+// dropWrite is LedgerDrop::write (#891): the note's words as the site keeps them, unless the site refuses.
+func (f *fakeDropSite) dropWrite(c dropWriteCall) dropAnswer {
+	f.writes = append(f.writes, c)
+	if f.silent {
+		return dropAnswer{}
+	}
+	if f.writeAnswer.Status != "" {
+		return f.writeAnswer
+	}
+	t, _ := json.Marshal(map[string]any{"title": c.Title, "body": c.Body, "author": map[string]any{"id": c.ID, "name": "Writer"}})
+	return dropAnswer{Status: "settled", T: t}
 }
 
 func (f *fakeDropSite) dropEat(op string, from int) dropAnswer {

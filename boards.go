@@ -282,6 +282,8 @@ func (m *boards) Register(r *Registry) {
 	r.OnDisconnect(func(cl *Client) { delete(m.rates, cl.ID()) })
 	r.Provide("boards.self", m)            // the console's board_remove
 	r.Provide("boards.renamed", m.renamed) // rename.go
+	// #891: whether a note's body is one of the remake's notices (drops_notes.go: such a note on the ground has no writer).
+	r.Provide("boards.remake", func(body string) bool { return body != "" && m.remake[body] })
 	// How many notes a street's board holds (for other modules and tests).
 	r.Provide("boards.count", func(street string) int { return len(m.byBoard[boardKey(street, 0)]) })
 }

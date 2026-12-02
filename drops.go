@@ -76,7 +76,7 @@ package main
 // floor any number, as Glitch: G1224); a
 // stack nobody picks up for dropKeep goes back to the dropper's ledger and
 // pack (the source kept it forever, but nothing here should grow without
-// end); one drop and one pickup at a time per player; the picker's pack is
+// end), but a note left at someone's home stays (#891, drops_notes.go); one drop and one pickup at a time per player; the picker's pack is
 // not asked whether it has room: the client asks only for what fits
 // (takeable.js 84-93 addItemStack's remainder stays on the ground).
 //
@@ -219,6 +219,7 @@ const (
 	dropTextBusy      = "Wait a moment, you are still dropping something."                                 // ours
 	dropTextOff       = "You can't drop things for others right now."                                      // ours: no ledger to move them
 	dropTextBad       = "Drop one stack."                                                                  // ours
+	dropTextOneNote   = "Drop one note at a time."                                                         // ours (#891, note.js stackmax 1)
 	pickTextLocked    = "You are not allowed to pick this up."                                             // takeable.js:39
 	pickTextGone      = "That stack has already been picked up."                                           // the game's own (game.js pickupDroppedWorldItem)
 	pickTextFar       = "Oops. The %s got too far away for you to pick up. Get closer and then try again." // main.js:2978
@@ -385,6 +386,8 @@ type dropAnswer struct {
 	Y      *int       `json:"y,omitempty"`
 	// A shift (drops_shift.go): every stack it moved and where it lies now.
 	Moved []shiftedRow `json:"moved,omitempty"`
+	// #891: a note's words as the site keeps them (a drop or a Write on; drops_notes.go).
+	T json.RawMessage `json:"t,omitempty"`
 }
 
 // dropSite is the site's ledger (httpLedger). Calls block; the module makes them off the hub lock.
@@ -394,9 +397,10 @@ type dropSite interface {
 	dropsOnGround() ([]dropRow, error)
 	dropsOnStreet(street string) ([]dropRow, error) // G1224: one place's stacks (the site's name for it)
 	dropEat(op string, from int) dropAnswer
-	dropPlace(c dropCall) dropAnswer  // G605: a stack the street makes (a Plop, a Piglet), under the player whose act made it
-	dropMove(c moveCall) dropAnswer   // the owner's floor-to-floor move in their house or Tower
-	dropShift(c shiftCall) dropAnswer // G1327: the owner's un-expand moves the stacks in the last stretch (drops_shift.go)
+	dropPlace(c dropCall) dropAnswer      // G605: a stack the street makes (a Plop, a Piglet), under the player whose act made it
+	dropMove(c moveCall) dropAnswer       // the owner's floor-to-floor move in their house or Tower
+	dropShift(c shiftCall) dropAnswer     // G1327: the owner's un-expand moves the stacks in the last stretch (drops_shift.go)
+	dropWrite(c dropWriteCall) dropAnswer // #891: Write on, on a note lying on the ground (drops_notes.go)
 }
 
 func (l *httpLedger) dropPost(route string, body []byte, out any) error {
@@ -538,6 +542,7 @@ func (m *drops) Register(r *Registry) {
 	r.Handle("ground_pickup", m.pickupFrame)
 	r.Handle("ground_move", m.moveFrame)
 	r.Handle("ground_shift", m.shiftFrame)
+	r.Handle("ground_write", m.writeFrame) // #891 (drops_notes.go)
 	r.OnJoin(m.sendState)
 	r.OnDisconnect(func(cl *Client) { delete(m.rates, cl.ID()) })
 	// How many shared stacks lie on a street (for other modules and tests).
@@ -547,6 +552,7 @@ func (m *drops) Register(r *Registry) {
 	r.Provide("drops.eat", m.eat)
 	// G605: a stack the street makes (objects_pigs_gone.go: a Plop, a Piglet).
 	r.Provide("drops.place", m.place)
+	r.Provide("drops.self", m) // the console's drop_remove (drops_notes.go)
 }
 
 // place puts a stack the street made on the ground for everyone (see the header, "Placed by the
@@ -690,7 +696,7 @@ func (m *drops) addRow(row dropRow) *groundStack {
 	if len(row.T) > 0 {
 		// The site's stored words, checked again as any are (a stack that lay through a rules change).
 		it := tradeItem{C: row.C, N: row.N, T: row.T}
-		m.table.cleanTag(&it, m.h.Now())
+		m.cleanWords(&it)
 		s.T = it.T
 	}
 	if s.ByName == "" {
@@ -728,7 +734,8 @@ func (m *drops) stateMsg(street string) map[string]any {
 			list = append(list, s.view())
 		}
 	}
-	return map[string]any{"t": "ground_state", "street": street, "stacks": list}
+	// #891: notes lie here with their words (drops_notes.go); a game that does not see this keeps its own.
+	return map[string]any{"t": "ground_state", "street": street, "stacks": list, "notes": true}
 }
 
 func (m *drops) sendState(cl *Client) {
@@ -841,6 +848,10 @@ func (m *drops) dropFrame(cl *Client, frame json.RawMessage) {
 	case it.N < 1 || it.N > dropMaxN(street, cls) || it.N > tradeSlotMax:
 		m.refuseDrop(cl, ref, "count", dropTextShort)
 		return
+	case it.C == noteClass && it.N != 1:
+		// #891: each note keeps its own words (note.js stackmax 1), so each goes down on its own.
+		m.refuseDrop(cl, ref, "count", dropTextOneNote)
+		return
 	}
 	if it.R != nil {
 		if *it.R < 0 || *it.R > tradeMaxPoints {
@@ -852,7 +863,16 @@ func (m *drops) dropFrame(cl *Client, frame json.RawMessage) {
 			it.R = &r
 		}
 	}
-	m.table.cleanTag(&it, m.h.Now()) // the dropper's own copy: its words, checked (copytags.go)
+	// #891: a note's words, cleaned and filtered as it goes public, with the writer the game names
+	// (drops_notes.go); any other copy's words, checked (copytags.go).
+	var note *noteClaim
+	if it.C == noteClass && it.N == 1 {
+		c := cleanNoteClaim(it.T, cl.ID(), m.remakeNote)
+		note = &c
+		it.T, _ = json.Marshal(c)
+	} else {
+		m.table.cleanTag(&it, m.h.Now()) // the dropper's own copy: its words, checked (copytags.go)
+	}
 	if m.site == nil || !m.loaded {
 		m.refuseDrop(cl, ref, "off", dropTextOff)
 		if m.site != nil {
@@ -915,7 +935,14 @@ func (m *drops) dropFrame(cl *Client, frame json.RawMessage) {
 			out := map[string]any{"t": "ground_dropped", "op": call.Op, "ref": ref, "status": a.Status, "why": a.Why, "text": a.Text, "stack": nil}
 			var s *groundStack
 			if a.Status == "settled" {
-				s = m.addRow(dropRow{ID: call.Op, By: from, Name: name, Street: street, X: float64(call.X), Y: float64(call.Y), C: it.C, N: it.N, R: it.R, T: it.T, At: m.h.Now().Unix()})
+				t := it.T
+				if note != nil {
+					// The words as the site keeps them, with the writer it found; else the dropper's.
+					if t = a.T; len(t) == 0 {
+						t = noteDropTag(*note, from, name)
+					}
+				}
+				s = m.addRow(dropRow{ID: call.Op, By: from, Name: name, Street: street, X: float64(call.X), Y: float64(call.Y), C: it.C, N: it.N, R: it.R, T: t, At: m.h.Now().Unix()})
 				if s != nil {
 					out["stack"] = s.view()
 				}
@@ -1194,6 +1221,11 @@ func (m *drops) pickupFrame(cl *Client, frame json.RawMessage) {
 		m.refusePick(cl, s.ID, "rare", pickTextRare)
 		return
 	}
+	// #891: note.js canPickup 200-207: a note stays on a greeting location's street for new players.
+	if m.greetingNote(s) {
+		m.refusePick(cl, s.ID, "greeting", pickTextGreeting)
+		return
+	}
 	if m.site == nil {
 		m.refusePick(cl, s.ID, "off", pickTextOff)
 		return
@@ -1383,7 +1415,7 @@ func (m *drops) takenItem(s *groundStack, site *tradeItem) tradeItem {
 			it.T = s.T
 		}
 	}
-	m.table.cleanTag(&it, m.h.Now())
+	m.cleanWords(&it)
 	return it
 }
 
@@ -1402,7 +1434,12 @@ func (m *drops) sweep() {
 	now := m.h.Now()
 	old := []*groundStack{}
 	for _, s := range m.stacks {
-		// An owner's own stack at their own home stays (the header, "A home street" and "The house").
+		// An owner's own stack at their own home stays (the header, "A home street" and "The house"), and
+		// #891 (Austin 2026-12-02): a note left at someone's home stays there for visitors until someone,
+		// the owner most likely, picks it up (Glitch never cleared a location: the header).
+		if s.C == noteClass && dropHomeOwner(s.Street) > 0 {
+			continue
+		}
 		if s.picking == 0 && now.Sub(s.At) >= dropKeep && dropHomeOwner(s.Street) != s.By {
 			old = append(old, s)
 		}

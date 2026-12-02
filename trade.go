@@ -184,6 +184,12 @@ type tradeTable struct {
 	Tags        copyTagRules          `json:"tags"`
 	Items       map[string]tradeClass `json:"items"`
 	Untradeable map[string]string     `json:"untradeable"`
+	// #891: note.js canPickup 200-207: these classes never come up off these streets (the greeting
+	// locations: Gentle Island and the Start streets; the game's js/ground-rules.js), drops.go.
+	Greeting struct {
+		Classes []string `json:"classes"`
+		Streets []string `json:"streets"`
+	} `json:"greeting"`
 }
 
 type tradeItem struct {
