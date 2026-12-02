@@ -235,3 +235,108 @@ func TestHallRoomBoardIsForMembersOnly(t *testing.T) {
 		t.Fatalf("the room saw a non-member's note: %v", got)
 	}
 }
+
+// —— Hall upgrades (group_hall_upgrades.go; the game's js/group-hall-upgrades.js) ——
+
+const hallStreet692 = "GA51318ODPB2UF7"
+
+func TestHallUpgradesWaitForTheHallAndEachOther(t *testing.T) {
+	r := newHallRoomRig(t)
+	garden, mining := r.m.t.Jobs["hall692-garden"], r.m.t.Jobs["hall692-mining"]
+	if garden.Kind != "hallup" || garden.Hall != hallJob692 || garden.After != "" || len(garden.Offer) != 1 || garden.Offer[0] != hallStreet692 {
+		t.Fatalf("data/projects.json garden: %+v", garden)
+	}
+	if mining.Kind != "hallup" || mining.After != "hall692-garden" {
+		t.Fatalf("data/projects.json mining: %+v", mining)
+	}
+	// Not owned: nothing goes in.
+	if why := r.m.hallUpgradeGate(garden); why != hallUpTextNoHall {
+		t.Fatalf("unowned: %q", why)
+	}
+	hallMembers(r.projRig, map[int64]map[int64]bool{7: {hallGroup1: true}})
+	r.hall.members[hallGroup1] = map[int64]bool{7: true}
+	ada := r.player(7, "Ada", hallLot692)
+	r.ownHall692(ada)
+	r.do(ada, map[string]any{"t": "join", "street": hallStreet692, "x": 100, "y": -100})
+	if ada.Street() != hallStreet692 {
+		t.Fatalf("member on the hall street: %s", ada.Street())
+	}
+	drain(ada)
+	// The Mining Area waits for the garden.
+	if _, why := r.m.gate(ada, "hall692-mining"); why != hallUpTextAfter {
+		t.Fatalf("mining first: %q", why)
+	}
+	if _, why := r.m.gate(ada, "hall692-garden"); why != "" {
+		t.Fatalf("garden: %q", why)
+	}
+	if got := r.m.upgradeOn(hallStreet692); got != "" {
+		t.Fatalf("nothing built yet: %q", got)
+	}
+	r.hub.mu.Lock()
+	r.m.row("hall692-garden")
+	r.hub.mu.Unlock()
+	r.fill(ada, "hall692-garden")
+	if row := r.m.st.Jobs["hall692-garden"]; row == nil || row.Done <= 0 {
+		t.Fatalf("garden not built: %+v", row)
+	}
+	if got := r.m.upgradeOn(hallStreet692); got != "garden" {
+		t.Fatalf("the street's layout after the garden: %q", got)
+	}
+	if _, why := r.m.gate(ada, "hall692-mining"); why != "" {
+		t.Fatalf("mining after the garden: %q", why)
+	}
+	r.hub.mu.Lock()
+	r.m.row("hall692-mining")
+	r.hub.mu.Unlock()
+	built := r.fill(ada, "hall692-mining")
+	if got := r.m.upgradeOn(hallStreet692); got != "mining" {
+		t.Fatalf("the street's layout after the mining area: %q", got)
+	}
+	// Everyone is told (project_built), as for a street project.
+	if got := kinds(built, "project_built"); len(got) == 0 {
+		t.Fatal("no project_built")
+	}
+	// Doon Way's hall is untouched.
+	if got := r.m.upgradeOn("GA947SLPDPB22IF"); got != "" {
+		t.Fatalf("697: %q", got)
+	}
+}
+
+func TestHallGardenOpensOnceItsUpgradeIsBuilt(t *testing.T) {
+	r := newGardenRig(t, false)
+	if !gardenWorldData.upgraded[hallStreet692] || gardenWorldData.streets[hallStreet692]["default"] == nil {
+		t.Fatal("data/gardens.json: the hall's garden bed, shut until built")
+	}
+	built := ""
+	r.hub.mu.Lock()
+	r.hub.provided["projects.upgrade"] = func(street string) string {
+		if street == hallStreet692 {
+			return built
+		}
+		return ""
+	}
+	r.hub.mu.Unlock()
+	b := gardenWorldData.streets[hallStreet692]["default"]
+	a := r.player(7, "Ada", hallStreet692, b.x, b.y)
+	drain(a)
+	r.send(a, map[string]any{"t": "garden_sync"})
+	if got := kinds(drain(a), "gardens"); len(got) != 1 || got[0]["none"] != true {
+		t.Fatalf("before the garden is built: %v", got)
+	}
+	r.send(a, map[string]any{"t": "garden_act", "req": 1, "id": "default:0-0", "verb": "hoe"})
+	if got := kinds(drain(a), "garden_done"); len(got) == 1 && got[0]["status"] != "refused" {
+		t.Fatalf("an act on a garden not built: %v", got)
+	}
+	built = "garden"
+	r.send(a, map[string]any{"t": "garden_sync"})
+	got := kinds(drain(a), "gardens")
+	if len(got) != 1 || got[0]["none"] == true || got[0]["beds"] == nil {
+		t.Fatalf("once built: %v", got)
+	}
+	// It stays open with the Mining Area built on it.
+	built = "mining"
+	r.send(a, map[string]any{"t": "garden_sync"})
+	if got := kinds(drain(a), "gardens"); len(got) != 1 || got[0]["none"] == true {
+		t.Fatalf("after the mining area: %v", got)
+	}
+}

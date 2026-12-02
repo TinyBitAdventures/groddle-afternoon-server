@@ -219,6 +219,8 @@ type projJob struct {
 	Label      string         `json:"label,omitempty"`   // the street's public name (the featured project's notices, projects_featured.go)
 	Hub        string         `json:"hub,omitempty"`     // and its region
 	Exempt     bool           `json:"exempt,omitempty"`  // every player counts it built (js/street-jobs.js isJobBuilt: a subway street, a road from the start)
+	Hall       string         `json:"hall,omitempty"`    // a hall upgrade's hall job (kind "hallup", group_hall_upgrades.go)
+	After      string         `json:"after,omitempty"`   // and the upgrade it needs built first
 }
 
 type projDropRow struct {
@@ -444,7 +446,7 @@ func newProjectsWith(h *Hub, t projTable, path string) *projects {
 		for _, s := range t.Jobs[id].Offer {
 			m.offer[s] = append(m.offer[s], id)
 		}
-		if job := t.Jobs[id]; job.Kind == "upgrade" && job.Street != "" {
+		if job := t.Jobs[id]; (job.Kind == "upgrade" || job.Kind == "hallup") && job.Street != "" {
 			m.upJobs[gStreet(job.Street)] = append(m.upJobs[gStreet(job.Street)], id)
 		}
 	}
@@ -684,6 +686,12 @@ func (m *projects) gate(cl *Client, jobID string) (projJob, string) {
 	if job.Kind == "hall" && (r == nil || r.Hall == nil) {
 		return job, projectTextClaimFirst
 	}
+	// A hall's upgrade (group_hall_upgrades.go): the hall owned, the upgrade before it built.
+	if job.Kind == "hallup" {
+		if why := m.hallUpgradeGate(job); why != "" {
+			return job, why
+		}
+	}
 	if r != nil && r.Ready > now {
 		return job, projectTextDelayed
 	}
@@ -770,16 +778,26 @@ func uniqueBuckets(rs []reqView) []string {
 // js/street-jobs.js appliedUpgrade (its first upgrade job with doneAt, upgradeOption falling back to
 // the first option), whose upgradeEcologyEntry moves the street's planned objects (objects_upgrades.go).
 func (m *projects) upgradeOn(street string) string {
+	// A hall's upgrades are built one on another: the last one built names the street's layout.
+	best, level := "", 0
 	for _, id := range m.upJobs[gStreet(street)] {
-		if r := m.st.Jobs[id]; r != nil && r.Done > 0 {
-			return m.option(m.t.Jobs[id], r.Option)
+		r := m.st.Jobs[id]
+		if r == nil || r.Done <= 0 {
+			continue
+		}
+		job := m.t.Jobs[id]
+		if job.Kind != "hallup" {
+			return m.option(job, r.Option)
+		}
+		if l := m.hallUpgradeLevel(id); l > level {
+			best, level = m.option(job, r.Option), l
 		}
 	}
-	return ""
+	return best
 }
 
 func (m *projects) option(job projJob, want string) string {
-	if job.Kind != "upgrade" || len(job.Options) == 0 {
+	if (job.Kind != "upgrade" && job.Kind != "hallup") || len(job.Options) == 0 {
 		return ""
 	}
 	for _, o := range job.Options {

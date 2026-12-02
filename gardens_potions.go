@@ -164,7 +164,7 @@ func (g *gardens) handlePotion(cl *Client, frame json.RawMessage) {
 		return
 	}
 	street := cl.Street()
-	bed := g.w.streets[street][m.Bed]
+	bed := g.bedsOn(street)[m.Bed]
 	if street == "" || bed == nil || !known || m.N < 1 || m.N > bed.cols*bed.rows {
 		rp.no("unknown", "That is not something here.")
 		return

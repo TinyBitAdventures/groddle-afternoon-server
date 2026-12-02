@@ -171,6 +171,7 @@ type gardenWorld struct {
 	seeds           map[string]gardenSeed
 	streets         map[string]map[string]*gardenBed
 	potions         map[string]gardenPotion // gardens_potions.go
+	upgraded        map[string]bool         // beds that open once the street's upgrade is built (a Group Hall's garden)
 }
 
 func loadGardenWorld(raw []byte) (*gardenWorld, error) {
@@ -187,12 +188,16 @@ func loadGardenWorld(raw []byte) (*gardenWorld, error) {
 			} `json:"legacy"`
 			Potions map[string][]string `json:"potions"`
 		} `json:"rules"`
-		Streets map[string][][]any `json:"streets"`
+		Streets  map[string][][]any `json:"streets"`
+		Upgraded []string           `json:"upgraded"`
 	}
 	if err := json.Unmarshal(raw, &file); err != nil {
 		return nil, err
 	}
-	w := &gardenWorld{pace: file.Rules.Pace, waterMs: file.Rules.WaterMs, legacyWaterMs: file.Rules.Legacy.WaterMs, lockMs: file.Rules.LockMs, fertilize: file.Rules.Fertilize, seeds: map[string]gardenSeed{}, streets: map[string]map[string]*gardenBed{}, potions: map[string]gardenPotion{}}
+	w := &gardenWorld{pace: file.Rules.Pace, waterMs: file.Rules.WaterMs, legacyWaterMs: file.Rules.Legacy.WaterMs, lockMs: file.Rules.LockMs, fertilize: file.Rules.Fertilize, seeds: map[string]gardenSeed{}, streets: map[string]map[string]*gardenBed{}, potions: map[string]gardenPotion{}, upgraded: map[string]bool{}}
+	for _, tsid := range file.Upgraded {
+		w.upgraded[tsid] = true
+	}
 	for id, r := range file.Rules.Potions {
 		if len(r) != 2 || !potionActions[r[0]] || r[1] == "" {
 			return nil, fmt.Errorf("bad potion %s %v", id, r)
@@ -243,6 +248,19 @@ func loadGardenWorld(raw []byte) (*gardenWorld, error) {
 		w.streets[tsid] = row
 	}
 	return w, nil
+}
+
+// bedsOn is a street's shared beds, or nil: none there, or a Group Hall's Community Garden (ours, the
+// game's js/group-hall-upgrades.js) whose group has not built it yet (projects.go upgradeOn).
+func (g *gardens) bedsOn(street string) map[string]*gardenBed {
+	beds := g.w.streets[street]
+	if beds == nil || !g.w.upgraded[street] {
+		return beds
+	}
+	if fn, ok := g.h.ProvidedLocked("projects.upgrade").(func(string) string); ok && fn(street) != "" {
+		return beds
+	}
+	return nil
 }
 
 var gardenWorldData *gardenWorld
@@ -665,7 +683,7 @@ func (g *gardens) handleSync(cl *Client, frame json.RawMessage) {
 	if street == "" || !g.allow(cl) {
 		return
 	}
-	beds := g.w.streets[street]
+	beds := g.bedsOn(street)
 	if beds == nil {
 		g.h.SendLocked(cl, map[string]any{"t": "gardens", "street": street, "snap": true, "none": true, "plots": map[string]any{}})
 		return
@@ -764,7 +782,7 @@ func (g *gardens) handleAct(cl *Client, frame json.RawMessage) {
 		return
 	}
 	street := cl.Street()
-	if street == "" || g.w.streets[street] == nil || !gardenVerbs[m.Verb] {
+	if street == "" || g.bedsOn(street) == nil || !gardenVerbs[m.Verb] {
 		rp.no("unknown", "That is not something here.")
 		return
 	}
