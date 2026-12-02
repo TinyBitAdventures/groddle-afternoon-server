@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/json"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -137,7 +139,7 @@ func TestSDBPurchaseSettlesThroughTheSiteAndTellsTheHouse(t *testing.T) {
 		t.Fatalf("again: %v", got)
 	}
 	r.run()
-	if len(r.site.buys) != 1 || r.site.buys[0] != (sdbCall{Op: sdbOp, Buyer: 9, Owner: 7, UID: 4, Count: sdbBuyMax, Price: 12}) {
+	if len(r.site.buys) != 1 || !reflect.DeepEqual(r.site.buys[0], sdbCall{Op: sdbOp, Buyer: 9, Owner: 7, UID: 4, Count: sdbBuyMax, Price: 12}) {
 		t.Fatalf("site calls: %+v", r.site.buys)
 	}
 	got := kinds(drain(bo), "sdb_bought")
@@ -342,5 +344,50 @@ func TestCabinetMoveForKeyHoldersInTheApartment(t *testing.T) {
 	}
 	if ch := kinds(drain(inHouse), "cabinet_changed"); len(ch) != 0 {
 		t.Fatalf("the house hears nothing of the apartment's cabinet: %v", ch)
+	}
+}
+
+// #922: a box of tools: the buy names the tools the store showed, each one's points (null: a new
+// one), and the site's answer names the ones sold; both pass through to the buyer as they are.
+func TestSDBToolPointsPassThrough(t *testing.T) {
+	r := newHomeBoxesRig(t)
+	r.at(7, "Ada", "HOUSE_7")
+	bo := r.at(9, "Bo", "HOUSE_7")
+	p := func(n int64) *int64 { return &n }
+	r.site.answer = boxAnswer{Status: "settled", Class: "pick", UID: 4, N: 2, Price: 40, Total: 80, Stock: 1, Points: []*int64{p(37), nil}}
+	r.do(bo, map[string]any{"t": "sdb_buy", "owner": 7, "uid": 4, "op": sdbOp, "count": 2, "price": 40, "points": []any{37, nil}})
+	r.run()
+	if len(r.site.buys) != 1 || !reflect.DeepEqual(r.site.buys[0].Points, []*int64{p(37), nil}) {
+		t.Fatalf("site call: %+v", r.site.buys)
+	}
+	body, _ := json.Marshal(r.site.buys[0])
+	if want := `"points":[37,null]`; !json.Valid(body) || !strings.Contains(string(body), want) {
+		t.Fatalf("site body %s lacks %s", body, want)
+	}
+	got := kinds(drain(bo), "sdb_bought")
+	if len(got) != 1 || got[0]["status"] != "settled" || !reflect.DeepEqual(got[0]["points"], []any{float64(37), nil}) {
+		t.Fatalf("buyer: %v", got)
+	}
+	// A box of plain things: no points either way.
+	r.site.answer = boxAnswer{Status: "settled", Class: "apple", UID: 5, N: 1, Price: 3, Total: 3, Stock: 0}
+	r.now = r.now.Add(5 * time.Second)
+	r.do(bo, map[string]any{"t": "sdb_buy", "owner": 7, "uid": 5, "op": "sdb-00000000000000aa", "count": 1, "price": 3})
+	r.run()
+	if body, _ := json.Marshal(r.site.buys[1]); strings.Contains(string(body), "points") {
+		t.Fatalf("plain buy sent points: %s", body)
+	}
+	if got := kinds(drain(bo), "sdb_bought"); len(got) != 1 || got[0]["points"] != nil {
+		t.Fatalf("plain buyer: %v", got)
+	}
+	// Points out of range, or more than one purchase holds, are refused here.
+	for i, bad := range []any{[]any{-1}, []any{sdbPointMax + 1}, make([]any, sdbBuyMax+1)} {
+		r.now = r.now.Add(5 * time.Second)
+		r.do(bo, map[string]any{"t": "sdb_buy", "owner": 7, "uid": 4, "op": "sdb-00000000000000bb", "count": 1, "price": 40, "points": bad})
+		if got := kinds(drain(bo), "sdb_bought"); len(got) != 1 || got[0]["why"] != "bad" {
+			t.Fatalf("bad %d: %v", i, got)
+		}
+	}
+	if len(r.site.buys) != 2 {
+		t.Fatalf("the site was asked about bad points: %d calls", len(r.site.buys))
 	}
 }
