@@ -146,6 +146,7 @@ func (r *hallSocialRig) history(room string) []chanLine {
 }
 
 func TestHallOpenHouseLetsEveryoneInForAnHour(t *testing.T) {
+	hallFeaturesFor(t)
 	r := newHallSocialRig(t)
 	ada := r.at(hsMember, "Ada", hsLot)
 	bo := r.at(hsOther, "Bo", hsLot)
@@ -232,6 +233,7 @@ func TestHallOpenHouseLetsEveryoneInForAnHour(t *testing.T) {
 }
 
 func TestHallOpenHouseClosedEarlyAndBadCalls(t *testing.T) {
+	hallFeaturesFor(t)
 	r := newHallSocialRig(t)
 	bo := r.at(hsOther, "Bo", hsLot)
 	r.service(hallOpenService, map[string]any{"group": hsGroup, "job": hsJob, "name": "Ada Pals", "until": r.now.Add(time.Hour).UnixMilli(), "by": "Ada"})
@@ -262,6 +264,7 @@ func TestHallOpenHouseClosedEarlyAndBadCalls(t *testing.T) {
 }
 
 func TestHallCabinetIsTheMembersInTheRoom(t *testing.T) {
+	hallFeaturesFor(t)
 	r := newHallSocialRig(t)
 	ada := r.at(hsMember, "Ada", hsHall)
 	op := "hcab-0123456789abcdef"
@@ -332,6 +335,7 @@ func TestHallCabinetIsTheMembersInTheRoom(t *testing.T) {
 }
 
 func TestHallShopSellsAtTheHallsFront(t *testing.T) {
+	hallFeaturesFor(t)
 	r := newHallSocialRig(t)
 	bo := r.at(hsOther, "Bo", hsAway)
 	ada := r.at(hsMember, "Ada", hsHall)
@@ -380,6 +384,7 @@ func TestHallShopSellsAtTheHallsFront(t *testing.T) {
 }
 
 func TestHallNoteRoutesToTheRightStreets(t *testing.T) {
+	hallFeaturesFor(t)
 	r := newHallSocialRig(t)
 	ada := r.at(hsMember, "Ada", hsRoom)
 	bo := r.at(hsOther, "Bo", hsLot)

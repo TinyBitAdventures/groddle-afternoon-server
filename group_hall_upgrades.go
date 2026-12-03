@@ -28,6 +28,9 @@ const (
 
 // hallUpgradeGate is why a hall upgrade takes nothing yet ("" when it may).
 func (m *projects) hallUpgradeGate(job projJob) string {
+	if !hallFeatures { // hall_features.go: the hall work held back
+		return hallUpTextNoHall
+	}
 	if r := m.st.Jobs[job.Hall]; r == nil || r.Hall == nil || !r.Hall.Owned {
 		return hallUpTextNoHall
 	}
@@ -70,6 +73,9 @@ type hallUpgradeDone struct {
 }
 
 func hallUpgradesService(h *Hub, body []byte) (int, any) {
+	if !hallFeatures {
+		return hallFeaturesOff()
+	}
 	var c struct {
 		Job string `json:"job"`
 	}

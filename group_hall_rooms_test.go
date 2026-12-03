@@ -21,6 +21,7 @@ const (
 )
 
 func TestHallRoomIsItsHallsPlace(t *testing.T) {
+	hallFeaturesFor(t)
 	r, _ := newHallRig(t, "", time.Unix(1_700_000_000, 0))
 	for street, want := range map[string]string{
 		hallRoom694:           hallJob,
@@ -39,6 +40,7 @@ func TestHallRoomIsItsHallsPlace(t *testing.T) {
 }
 
 func TestHallRoomLetsInMembersOnly(t *testing.T) {
+	hallFeaturesFor(t)
 	r, _ := newHallRig(t, "", time.Unix(1_700_000_000, 0))
 	lists := map[int64]map[int64]bool{1: {hallGroup1: true}}
 	hallMembers(r, lists)
@@ -185,6 +187,7 @@ func boardStates(msgs []map[string]any, street string) []map[string]any {
 }
 
 func TestHallRoomBoardIsForMembersOnly(t *testing.T) {
+	hallFeaturesFor(t)
 	r := newHallRoomRig(t)
 	if !r.b.hasBoard(hallRoom692) || !r.b.hasBoard("GHALLROOM00697") {
 		t.Fatal("data/boards.json hangs a Notice Board in each built hall's room")
@@ -241,6 +244,7 @@ func TestHallRoomBoardIsForMembersOnly(t *testing.T) {
 const hallStreet692 = "GA51318ODPB2UF7"
 
 func TestHallUpgradesWaitForTheHallAndEachOther(t *testing.T) {
+	hallFeaturesFor(t)
 	r := newHallRoomRig(t)
 	garden, mining := r.m.t.Jobs["hall692-garden"], r.m.t.Jobs["hall692-mining"]
 	if garden.Kind != "hallup" || garden.Hall != hallJob692 || garden.After != "" || len(garden.Offer) != 1 || garden.Offer[0] != hallStreet692 {
@@ -303,6 +307,7 @@ func TestHallUpgradesWaitForTheHallAndEachOther(t *testing.T) {
 }
 
 func TestHallGardenOpensOnceItsUpgradeIsBuilt(t *testing.T) {
+	hallFeaturesFor(t)
 	r := newGardenRig(t, false)
 	if !gardenWorldData.upgraded[hallStreet692] || gardenWorldData.streets[hallStreet692]["default"] == nil {
 		t.Fatal("data/gardens.json: the hall's garden bed, shut until built")
@@ -344,6 +349,7 @@ func TestHallGardenOpensOnceItsUpgradeIsBuilt(t *testing.T) {
 // The charter wall's upgrades (hall_upgrades, the site's signed call): a hall's finished upgrades
 // with when each was finished, oldest first; none before any is built.
 func TestHallUpgradesServiceListsFinishedUpgrades(t *testing.T) {
+	hallFeaturesFor(t)
 	r := newHallRoomRig(t)
 	call := func(body string) (int, map[string]any) {
 		code, out := serviceHandlers["hall_upgrades"](r.hub, []byte(body))

@@ -100,6 +100,9 @@ func (m *projects) hallGate(cl *Client, street string) (bool, string, string) {
 	if jobID == "" {
 		return true, "", ""
 	}
+	if hallShut(street, jobID) { // hall_features.go: the hall work held back
+		return false, "hall_members", hallTextNotBuilt
+	}
 	if why := m.hallRefusal(cl, jobID); why != "" {
 		return false, "hall_members", why
 	}
@@ -113,6 +116,9 @@ func (m *projects) hallRecheck(cl *Client) {
 		return
 	}
 	why := m.hallRefusal(cl, jobID)
+	if hallShut(cl.Street(), jobID) {
+		why = hallTextNotBuilt
+	}
 	if why == "" {
 		return
 	}

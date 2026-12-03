@@ -197,8 +197,16 @@ func newHallSocial(h *Hub) Module {
 }
 
 func (m *hallSocial) Register(r *Registry) {
-	r.Handle("hall_cabinet_move", m.move)
-	r.Handle("hall_sdb_buy", m.buy)
+	r.Handle("hall_cabinet_move", func(cl *Client, raw json.RawMessage) {
+		if hallFeatures { // hall_features.go: ignored while the hall work is held back
+			m.move(cl, raw)
+		}
+	})
+	r.Handle("hall_sdb_buy", func(cl *Client, raw json.RawMessage) {
+		if hallFeatures {
+			m.buy(cl, raw)
+		}
+	})
 	r.GateJoin(m.roomGate)
 	r.OnConnect(m.connected)
 	r.OnDisconnect(m.disconnected)
@@ -224,6 +232,9 @@ func (m *hallSocial) isOpen(job string) bool {
 
 // hallOpenNow is the open-house check the hall street's gate asks (group_hall_streets.go hallRefusal).
 func (m *projects) hallOpenNow(job string) bool {
+	if !hallFeatures {
+		return false
+	}
 	fn, _ := m.h.ProvidedLocked("hallsocial.open").(func(string) bool)
 	return fn != nil && fn(job)
 }
@@ -273,6 +284,9 @@ func (m *hallSocial) roomGate(cl *Client, street string) (bool, string, string) 
 	if !strings.HasPrefix(street, hallClubPrefix) {
 		return true, "", ""
 	}
+	if !hallFeatures { // hall_features.go: the hall work held back
+		return false, "hall_members", hallTextNotBuilt
+	}
 	p := m.proj()
 	job := strings.TrimPrefix(street, hallClubPrefix)
 	if p == nil {
@@ -316,6 +330,9 @@ func (m *hallSocial) everyone(msg any) {
 
 // connected tells a new socket which halls are open now.
 func (m *hallSocial) connected(cl *Client) {
+	if !hallFeatures {
+		return
+	}
 	jobs := make([]string, 0, len(m.open))
 	for job := range m.open {
 		jobs = append(jobs, job)
@@ -476,6 +493,9 @@ type hallOpenCall struct {
 }
 
 func hallOpenService(h *Hub, body []byte) (int, any) {
+	if !hallFeatures {
+		return hallFeaturesOff()
+	}
 	var c hallOpenCall
 	if json.Unmarshal(body, &c) != nil || c.Group <= 0 || !hallJobRe.MatchString(c.Job) || c.Until < 0 {
 		return http.StatusBadRequest, map[string]string{"status": "bad"}
@@ -513,6 +533,9 @@ type hallNoteCall struct {
 }
 
 func hallNoteService(h *Hub, body []byte) (int, any) {
+	if !hallFeatures {
+		return hallFeaturesOff()
+	}
 	var c hallNoteCall
 	if json.Unmarshal(body, &c) != nil || c.Group <= 0 || !hallJobRe.MatchString(c.Job) || (c.Kind != "decor" && c.Kind != "shop" && c.Kind != "cabinet" && c.Kind != "") {
 		return http.StatusBadRequest, map[string]string{"status": "bad"}
