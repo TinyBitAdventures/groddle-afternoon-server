@@ -126,7 +126,7 @@ type webWatch struct {
 // inputKinds are the game's frames a player sends by doing something (presence.go idle): not ping,
 // not the lists and syncs a game sends by itself.
 var inputKinds = map[string]bool{
-	"join": true, "move": true, "chat": true, "typing": true, "emote": true, "active": true,
+	"join": true, "look": true, "move": true, "chat": true, "typing": true, "emote": true, "active": true,
 	"channel_say": true, "thread_say": true, "im_send": true, "react": true, "im_react": true,
 }
 

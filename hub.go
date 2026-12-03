@@ -24,6 +24,7 @@ import (
 //	{"t":"typing"}                                     started a Local chat line (no text)
 //	{"t":"emote","e":"wave"}
 //	{"t":"leave"}                                      off the street, still connected
+//	{"t":"look","look":{…}}                            a new outfit on the street joined, no leave or join (#935)
 //	{"t":"ping"}
 //
 // Server to client:
@@ -34,6 +35,7 @@ import (
 //	{"t":"street","street":"GA5…","players":[Player…]}  everyone else there, after a join
 //	{"t":"joined","player":Player}
 //	{"t":"left","id":7}
+//	{"t":"looked","id":7,"look":{…}}                   Ada changed her outfit (hello's "look": this server takes "look")
 //	{"t":"moved","id":7,"x":0,"y":0,"dir":1,"anim":"walk"}
 //	{"t":"said","id":7,"name":"Ada","text":"hi","at":1730000000000,"lid":1730000000123}  text through the word filter (wordfilter.go); lid the line's id for reactions (reactions.go)
 //	{"t":"typing","id":7}                              Ada is typing a Local chat line: "…" over her for typingShow
@@ -73,6 +75,12 @@ import (
 // or an old one, can't speak its way out. hello carries "cone", and
 // {"t":"cone","on":true} tells the game when a new list changes it.
 //
+// A new outfit is a "look" frame, Glitch's avatar_update (players/inc_avatar.js 704-714; glitch-client
+// NCMsgHandler.as do_AVATAR_UPDATE): the location hears the new look and nothing else (#935). Before it
+// the game joined the street again, so everyone saw "left" then "is here", and every module's leave hook
+// ran (a hall line place, a race or Crowns challenge, a Mayhem grace). hello carries "look": true so a
+// game knows this server takes it (an older server's game joins again).
+//
 // Shared systems (quoins, street objects, parties, …) are modules (modules.go),
 // each in a file of its own with its message kinds listed in its header.
 
@@ -93,6 +101,11 @@ const (
 	// asked for last. Every "left" broadcast follows a join, so this bounds those too.
 	joinBurst = 4
 	joinEvery = 500 * time.Millisecond
+
+	// Ours: "looked" broadcasts a socket may cause (each carries up to maxLook bytes to the street). A
+	// look past it is kept and sent once the next token comes, the newest look then.
+	lookBurst = 4
+	lookEvery = time.Second
 
 	// Bubble words (bubbleWordRe) a socket may send: four a second with a burst of eight (a verb
 	// started, cancelled and started again), apart from chat's allowance.
@@ -148,6 +161,8 @@ type Client struct {
 	bubbleRate bucket      // bubbleBurst, bubbleEvery
 	joinNext   *joinAsk    // a join waiting for joinRate
 	joinWait   func() bool // its timer
+	lookRate   bucket      // lookBurst, lookEvery
+	lookWait   func() bool // a "looked" waiting for lookRate
 	chatTokens float64
 	chatAt     time.Time
 	typingAt   time.Time
@@ -294,7 +309,7 @@ func (h *Hub) Connect(c Claims) *Client {
 	h.inputAt[c.Sub] = h.now()
 	h.setConeLocked(c.Sub, c.Cone, c.Iat)
 	h.applyModClaimLocked(c.Sub, c.Mod, c.Iat) // moderation.go
-	hello := map[string]any{"t": "hello", "you": map[string]any{"id": cl.id, "name": cl.name}, "off": c.Off, "wait": actAnswerWait().Milliseconds()}
+	hello := map[string]any{"t": "hello", "you": map[string]any{"id": cl.id, "name": cl.name}, "off": c.Off, "wait": actAnswerWait().Milliseconds(), "look": true}
 	if h.modConeLocked(c.Sub) {
 		hello["cone"] = true
 	}
@@ -433,6 +448,8 @@ func (h *Hub) Handle(cl *Client, frame []byte) {
 			return
 		}
 		h.broadcastLocked(cl, map[string]any{"t": "emoted", "id": cl.id, "e": e})
+	case "look":
+		h.lookLocked(cl, m.Look)
 	case "leave":
 		h.dropJoinLocked(cl)
 		h.leaveLocked(cl)
@@ -479,6 +496,37 @@ func (h *Hub) joinLocked(cl *Client, m *joinAsk) {
 	for _, fn := range h.onJoin {
 		fn(cl)
 	}
+}
+
+// lookLocked is a new outfit on the street (the "look" frame; avatar_update, inc_avatar.js 704-714):
+// the others hear "looked" and nothing leaves or arrives, so no leave or join hook runs (#935). The
+// look is kept for whoever arrives after, and goes with a join still waiting.
+func (h *Hub) lookLocked(cl *Client, look json.RawMessage) {
+	if len(look) == 0 || len(look) > maxLook || !json.Valid(look) {
+		return
+	}
+	if cl.joinNext != nil {
+		cl.joinNext.Look = look
+	}
+	if cl.street == "" {
+		return
+	}
+	cl.player.Look = look
+	if cl.lookWait != nil {
+		return // a "looked" is due: it takes the newest look
+	}
+	if cl.lookRate.take(h.now(), lookBurst, lookEvery) {
+		h.broadcastLocked(cl, map[string]any{"t": "looked", "id": cl.id, "look": cl.player.Look})
+		return
+	}
+	cl.lookWait = h.After(lookEvery, func() {
+		cl.lookWait = nil
+		if cl.closed || cl.street == "" {
+			return
+		}
+		cl.lookRate.take(h.now(), lookBurst, lookEvery)
+		h.broadcastLocked(cl, map[string]any{"t": "looked", "id": cl.id, "look": cl.player.Look})
+	})
 }
 
 // holdJoinLocked keeps a join past joinRate until the next token (a newer one replaces it).
