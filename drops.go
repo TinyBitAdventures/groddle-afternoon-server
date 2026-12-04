@@ -388,6 +388,8 @@ type dropAnswer struct {
 	Moved []shiftedRow `json:"moved,omitempty"`
 	// #891: a note's words as the site keeps them (a drop or a Write on; drops_notes.go).
 	T json.RawMessage `json:"t,omitempty"`
+	// #964: a tool's points as the site keeps them (a wear, or one refused as stale; drops_wear.go).
+	R *int `json:"r,omitempty"`
 }
 
 // dropSite is the site's ledger (httpLedger). Calls block; the module makes them off the hub lock.
@@ -401,6 +403,7 @@ type dropSite interface {
 	dropMove(c moveCall) dropAnswer       // the owner's floor-to-floor move in their house or Tower
 	dropShift(c shiftCall) dropAnswer     // G1327: the owner's un-expand moves the stacks in the last stretch (drops_shift.go)
 	dropWrite(c dropWriteCall) dropAnswer // #891: Write on, on a note lying on the ground (drops_notes.go)
+	dropWear(c dropWearCall) dropAnswer   // #964: the owner's Crafty Bot wore a tool on their floor (drops_wear.go)
 }
 
 func (l *httpLedger) dropPost(route string, body []byte, out any) error {
@@ -543,6 +546,7 @@ func (m *drops) Register(r *Registry) {
 	r.Handle("ground_move", m.moveFrame)
 	r.Handle("ground_shift", m.shiftFrame)
 	r.Handle("ground_write", m.writeFrame) // #891 (drops_notes.go)
+	r.Handle("ground_wear", m.wearFrame)   // #964 (drops_wear.go)
 	r.OnJoin(m.sendState)
 	r.OnDisconnect(func(cl *Client) { delete(m.rates, cl.ID()) })
 	// How many shared stacks lie on a street (for other modules and tests).

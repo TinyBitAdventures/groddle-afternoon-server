@@ -37,6 +37,22 @@ type fakeDropSite struct {
 	// #891: each Write on asked, and the answer to give (none: settled with the words)
 	writes      []dropWriteCall
 	writeAnswer dropAnswer
+	// #964: each wear asked, and the answer to give (none: settled at the asked points)
+	wears      []dropWearCall
+	wearAnswer dropAnswer
+}
+
+// dropWear is LedgerDrop::wear (#964): the points as asked, unless the site refuses.
+func (f *fakeDropSite) dropWear(c dropWearCall) dropAnswer {
+	f.wears = append(f.wears, c)
+	if f.silent {
+		return dropAnswer{}
+	}
+	if f.wearAnswer.Status != "" {
+		return f.wearAnswer
+	}
+	r := c.R
+	return dropAnswer{Status: "settled", R: &r}
 }
 
 // dropShift is LedgerDrop::shiftStacks on the rows in ground: every one on those streets at x >= from moves
