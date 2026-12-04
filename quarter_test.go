@@ -133,6 +133,7 @@ const (
 	quarterBlock2  = "GQRMM1200BLOCK1" // the second block (Austin 2026-11-27)
 	quarterOther   = "GLI32HBOUTD1GQV" // Marylpole Mount, the parent street
 	quarterBortola = "GQRME1100BLOCK1" // Mien Evoke Quarter, 1100 block, in Bortola (Austin 2026-11-28)
+	quarterAlakol  = "GQRII1100BLOCK1" // Isalan Interval Quarter, 1100 block, in Alakol (Austin 2026-12-04)
 )
 
 func newQuarterRig(t *testing.T, site *fakeQuarterSite) *quarterRig {
@@ -287,6 +288,56 @@ func TestASecondQuarterIsDataAndOneLotHoldsAcrossQuarters(t *testing.T) {
 	}
 	if owner(quarterBlock, 1105) != 0 || owner(quarterBortola, 1105) != 9 {
 		t.Fatalf("only Ada's lot went back on sale: %d %d", owner(quarterBlock, 1105), owner(quarterBortola, 1105))
+	}
+}
+
+// Isalan Interval Quarter (Alakol, Austin 2026-12-04) is data too: its seven lots, numbered by their
+// place along the block as the Alakol houses players kept (4422, 4479, 5208, 5491), take claims, a
+// number its block lacks is refused, and a lot held on another quarter refuses one here (has_other).
+func TestTheAlakolQuarterTakesClaimsOnItsSevenLots(t *testing.T) {
+	d := parseQuarterData(quartersJSON)
+	b, ok := d.Streets[quarterAlakol]
+	want := []int{1108, 1122, 1134, 1151, 1164, 1179, 1191}
+	if !ok || b.Label != "Isalan Interval Quarter, 1100 block" || len(b.Lots) != len(want) {
+		t.Fatalf("Isalan Interval Quarter's 1100 block, seven lots: %+v", b)
+	}
+	for i, lot := range want {
+		if b.Lots[i] != lot {
+			t.Fatalf("lot %d is %d, want %d", i, b.Lots[i], lot)
+		}
+	}
+	site := newFakeQuarterSite()
+	r := newQuarterRig(t, site)
+	ada, bo := r.connect(7, "Ada"), r.connect(9, "Bo")
+	r.at(ada, quarterAlakol)
+	drain(ada)
+	r.claim(ada, 1105)
+	if got := pick(t, drain(ada), "quarter_claimed"); got["why"] != "lot" {
+		t.Fatalf("no 1105 on Isalan Interval Quarter: %v", got)
+	}
+	r.claim(ada, 1151)
+	if got := pick(t, drain(ada), "quarter_claimed"); got["status"] != "settled" {
+		t.Fatalf("Ada has 1151 Isalan Interval Quarter: %v", got)
+	}
+	owner := r.hub.provided["quarter.owner"].(func(string, int) int64)
+	if owner(quarterAlakol, 1151) != 7 {
+		t.Fatalf("1151's owner: %d", owner(quarterAlakol, 1151))
+	}
+	r.at(bo, quarterBortola)
+	drain(bo)
+	r.claim(bo, 1105)
+	if got := pick(t, drain(bo), "quarter_claimed"); got["status"] != "settled" {
+		t.Fatalf("Bo has 1105 Mien Evoke Quarter: %v", got)
+	}
+	r.at(bo, quarterAlakol)
+	drain(bo)
+	asked := len(site.claims)
+	r.claim(bo, 1122)
+	if got := pick(t, drain(bo), "quarter_claimed"); got["why"] != "have" {
+		t.Fatalf("Bo's lot on Mien Evoke Quarter refuses one here: %v", got)
+	}
+	if len(site.claims) != asked {
+		t.Fatalf("refused here without asking the site")
 	}
 }
 
