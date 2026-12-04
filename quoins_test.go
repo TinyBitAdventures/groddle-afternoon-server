@@ -493,8 +493,9 @@ func TestTheShippedQuoinData(t *testing.T) {
 			}
 		}
 	}
-	// 769 since a street whose 2012 file names no quoin has none (Austin 2026-12-01, the game's #885).
-	if mysteries < 700 {
+	// 769 since a street whose 2012 file names no quoin has none (Austin 2026-12-01, the game's #885);
+	// 692 since Roobrik's and Balzare's planned spots are the quoin hubs' iMG or currants (2026-12-04).
+	if mysteries < 650 {
 		t.Fatalf("only %d mystery spots", mysteries)
 	}
 }
