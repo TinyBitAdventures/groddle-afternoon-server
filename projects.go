@@ -462,6 +462,10 @@ func newProjectsWith(h *Hub, t projTable, path string) *projects {
 		log.Printf("projects: built from the start %v", opened)
 		m.save()
 	}
+	if closed := m.closeExempt(); len(closed) > 0 {
+		log.Printf("projects: exempt closed %v", closed)
+		m.save()
+	}
 	m.ensureFeatured() // projects_featured.go: one featured project, picked now when none stands
 	m.featuredReopen() // and one waiting between phases is featured again once open (its timer)
 	return m
@@ -492,6 +496,28 @@ func (m *projects) buildFromStart() []string {
 		opened = append(opened, id)
 	}
 	return opened
+}
+
+// closeExempt marks done every street project every player counts as built (projJob.Exempt: a
+// subway street, a road from the starting street) that was started before it was exempt (#962:
+// the subway streets since 2026-11-02 left Somewhat Sump and Tallish Crest open for good, their
+// boards hidden by the game). Like buildFromStart it keeps the row, pays nothing out, starts no
+// street rest and features nothing (what was given went back to the players by mail); a row
+// never started stays absent. Runs on every start and changes nothing the second time. Returns
+// the jobs it closed.
+func (m *projects) closeExempt() []string {
+	ids := make([]string, 0)
+	for id, job := range m.t.Jobs {
+		if r := m.st.Jobs[id]; job.Exempt && job.Kind == "street" && r != nil && r.Done <= 0 {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	now := m.ms()
+	for _, id := range ids {
+		m.row(id).Done = now
+	}
+	return ids
 }
 
 func (m *projects) Register(r *Registry) {
@@ -675,6 +701,10 @@ func (m *projects) gate(cl *Client, jobID string) (projJob, string) {
 	}
 	if !at {
 		return job, projectTextNotHere
+	}
+	// #962: an exempt road counts as built for everyone, so its board takes nothing (the game hides it).
+	if job.Exempt && job.Kind == "street" {
+		return job, projectTextDone
 	}
 	m.expireHalls()
 	r := m.st.Jobs[jobID]
