@@ -94,6 +94,7 @@
 "bag_toolbox_chrome":{"max":1,"name":"Chrome Toolbox","plural":"Chrome Toolboxes"},
 "bag_toolbox_green":{"max":1,"name":"Green Toolbox","plural":"Green Toolboxes"},
 "bag_toolbox_red":{"max":1,"name":"Red Toolbox","plural":"Red Toolboxes"},
+"bag_trophycase_made":{"max":1,"name":"Trophy Case","plural":"Trophy Cases"},
 "banana":{"max":100,"name":"Banana","plural":"Bananas","food":true,"sates":true,"cost":10},
 "banana_no_names":{"max":20,"name":"Banana No-Names","plural":"Banana No-Names","food":true,"sates":true,"cost":40},
 "barnacle":{"max":20,"name":"Mortar Barnacle","plural":"Mortar Barnacles"},
