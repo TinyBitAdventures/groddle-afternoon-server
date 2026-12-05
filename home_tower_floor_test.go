@@ -135,7 +135,7 @@ func TestTowerFloorFromTheOwnersSeedAloneIsBuilt(t *testing.T) {
 	}
 }
 
-func TestTowerFloorOverHalfIsPhilanthropicAndNeverDropped(t *testing.T) {
+func TestTowerFloorOverHalfIsPhilanthropic(t *testing.T) {
 	led := newFakeProjectLedger()
 	led.items[9] = map[string]int64{"wall_segment": 8, "girder": 8}
 	r := newHomeProjRig(t, "", led, time.Unix(1_700_000_000, 0))
@@ -143,11 +143,6 @@ func TestTowerFloorOverHalfIsPhilanthropicAndNeverDropped(t *testing.T) {
 	bo := r.player(9, "Bo", "TOWER_7_2")
 	r.do(owner, map[string]any{"t": "project_home", "token": towerToken(7, 7, towerJob, 3, nil, r.now)})
 	drain(owner)
-	// A started floor is never given up (the owner's drop is ignored, as the source had no way to).
-	r.do(owner, map[string]any{"t": "project_home_drop", "job": towerJob})
-	if r.m.st.Homes[towerJob] == nil {
-		t.Fatal("a Tower floor was dropped")
-	}
 	// Bo: 8 wall segments (20,000) and 8 girders (12,000) of 49,099 base cost: over half.
 	r.do(bo, map[string]any{"t": "project_give", "job": towerJob, "req": "r1706", "n": 8})
 	r.settle()

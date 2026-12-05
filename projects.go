@@ -295,7 +295,10 @@ type projRow struct {
 	Done    int64            `json:"done,omitempty"`    // ms
 	Option  string           `json:"option,omitempty"`
 	Hall    *projHall        `json:"hall,omitempty"` // a group hall's claim (group_halls.go)
-	held    map[string]int64 // asked of the ledger, not answered (from gives)
+	// A Tower floor's (kind "tower"): what each player put in, by class ("$" currants), so a cancel
+	// gives it back to whoever gave it (home_projects.go towerCancel; Austin 2026-12-05).
+	Gave map[int64]map[string]int64 `json:"gave,omitempty"`
+	held map[string]int64           // asked of the ledger, not answered (from gives)
 }
 
 // projGive is an item or currant contribution the site has been asked to take out of a ledger.
@@ -314,6 +317,28 @@ type projGive struct {
 	Claim    string `json:"claim,omitempty"` // a group hall's claim it was given under: it counts only while that claim stands
 	busy     bool
 	tries    int
+}
+
+// goodsKey is the class a give put in, "$" for currants (projRow.Gave).
+func (g *projGive) goodsKey() string {
+	if g.Currants {
+		return "$"
+	}
+	return g.Item
+}
+
+// noteGave records n of a class (or "$") put in by a player (projRow.Gave).
+func (r *projRow) noteGave(player int64, key string, n int64) {
+	if n <= 0 || key == "" {
+		return
+	}
+	if r.Gave == nil {
+		r.Gave = map[int64]map[string]int64{}
+	}
+	if r.Gave[player] == nil {
+		r.Gave[player] = map[string]int64{}
+	}
+	r.Gave[player][key] += n
 }
 
 func (g *projGive) goods() tradeGoods {
@@ -348,13 +373,15 @@ type projState struct {
 	Homes   map[string]*projJob    `json:"homes,omitempty"` // restorations on home streets, made from the site's word (home_projects.go)
 	// #883: finished restorations and Tower floors waiting for the site to write them to the owner's home (home_restored_site.go).
 	HomeWrites map[string]*homeWrite `json:"homeWrites,omitempty"`
-	Seq        int64                 `json:"seq"`
+	// Tower floors their owner cancelled, kept until the owner's game acks the cancel (home_projects.go towerCancel): job -> the owed id.
+	TowerCancels map[string]string `json:"towerCancels,omitempty"`
+	Seq          int64             `json:"seq"`
 	// G656: the one featured street project, kept until it is built (projects_featured.go).
 	Featured *projFeatured `json:"featured,omitempty"`
 }
 
 func newProjState() *projState {
-	return &projState{Jobs: map[string]*projRow{}, Rest: map[string]int64{}, Gives: map[string]*projGive{}, Credits: map[string]*projCredit{}, Owed: map[int64][]projOwed{}, Halls: map[string]*hallAsk{}, Homes: map[string]*projJob{}, HomeWrites: map[string]*homeWrite{}}
+	return &projState{Jobs: map[string]*projRow{}, Rest: map[string]int64{}, Gives: map[string]*projGive{}, Credits: map[string]*projCredit{}, Owed: map[int64][]projOwed{}, Halls: map[string]*hallAsk{}, Homes: map[string]*projJob{}, HomeWrites: map[string]*homeWrite{}, TowerCancels: map[string]string{}}
 }
 
 // projectLedger is the site's ledger for projects: take gave out, put got in, once per id.
@@ -604,6 +631,9 @@ func (m *projects) load() error {
 	}
 	if st.HomeWrites == nil {
 		st.HomeWrites = map[string]*homeWrite{}
+	}
+	if st.TowerCancels == nil {
+		st.TowerCancels = map[string]string{}
 	}
 	for id, a := range st.Halls {
 		if a == nil || !projIDOK(a.ID) {
@@ -1025,6 +1055,9 @@ func (m *projects) counted(g *projGive) {
 	if r.Phase == g.Phase && r.Done == 0 && (g.Claim == "" || (r.Hall != nil && r.Hall.Claim == g.Claim)) {
 		r.Got[g.Req] += g.N
 		m.contribute(r, g.Player, g.Name, g.Cost, g.Option)
+		if job.Kind == "tower" {
+			r.noteGave(g.Player, g.goodsKey(), g.N)
+		}
 	}
 	cls := ""
 	if g.Phase < len(job.Phases) {
@@ -1519,6 +1552,9 @@ func (m *projects) credited(c *projCredit, a ledgerAnswer) {
 			}
 			if pf, ok := msg["performance"].(map[string]any); ok {
 				pf["currants"], pf["items"] = 0, []any{}
+			}
+			if msg["t"] == "project_refund" {
+				msg["items"], msg["currants"] = map[string]any{}, 0
 			}
 		}
 		delete(m.st.Credits, c.ID)

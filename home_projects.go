@@ -47,8 +47,18 @@ package main
 // rules otherwise are a restoration's (no winners, no rewards in the class,
 // the Philanthropic Member badge for a visitor over half: inc_jobs.js 420-470
 // covers every type 5 job). Finished, the owner is told home_tower_floor until
-// they ack it, and the game adds the floor (tower.js tower_end_expand). There
-// is no drop: a started floor in the source could not be given up.
+// they ack it, and the game adds the floor (tower.js tower_end_expand).
+//
+// Cancelling a floor (ours, Austin 2026-12-05: "for convenience sake I'd like to let folks
+// cancel"; Glitch had no way to give up a started floor): the owner's project_home_drop on a
+// Tower floor not yet built cancels it. Every item and currant put in goes back to whoever gave
+// it (projRow.Gave; the owner's seed is theirs), each as a credit through the site's ledger with
+// its own job-r- id (once per id, as a reward), told as project_refund until acked; work is not
+// given back. The owner is told home_tower_cancelled until acked (the game takes the floor
+// under construction away: js/home-tower.js cancelExpansion), and until then the job's id is
+// remembered (TowerCancels), so a token signed from the owner's save before it was stored
+// opens nothing. Refused while a give is still with the ledger, once the floor is built, and for
+// a floor whose items from before this record were given by others too.
 //
 // Client to server:
 //
@@ -60,9 +70,12 @@ package main
 //	{"t":"project_reward",…,"owner":7,"yard":"street","philanthropic":true}
 //	{"t":"home_restored","id":"job-h-h7-c-1","job":"h7-c-1","proto":"proto_metal_rock","yard":"street"}   to the owner (ack it)
 //	{"t":"home_tower_floor","id":"job-h-t7-3","job":"t7-3","floor":3}   to the owner (ack it): the floor is built
+//	{"t":"home_tower_cancelled","id":"job-h-c-…","job":"t7-3","floor":3}   to the owner (ack it): the floor is cancelled
+//	{"t":"project_refund","id":"job-r-x…","job":"t7-3","owner":7,"floor":3,"items":{"beam":4},"currants":0}   to each giver (ack it): in the ledger already
 
 import (
 	"encoding/json"
+	"fmt"
 	"log"
 	"regexp"
 	"sort"
@@ -76,6 +89,13 @@ const (
 	homeRestoredPre  = "job-h-"
 
 	projectTextNotYours = "Only the owner can give up this project." // ours
+
+	homeCancelPre = "job-h-c-" // a cancelled Tower floor's owed id (then the boot and a sequence)
+	refundPre     = "job-r-x"  // a cancel's refund credit (job-r-: the site's ledger takes it as a reward that pays)
+
+	projectTextTowerBuilt  = "This floor is already built."                                                         // ours
+	projectTextTowerBusy   = "Something put in is still being counted. Try again in a moment."                      // ours
+	projectTextTowerLegacy = "Friends put things into this floor before floors could be cancelled, so it can't be." // ours
 )
 
 var homeJobRe = regexp.MustCompile(`^([hy])([0-9a-z]{1,8})-[0-9a-z]{1,4}-[0-9a-z]{1,2}$`)
@@ -220,6 +240,14 @@ func (m *projects) homeJob(cl *Client, frame json.RawMessage) {
 	}
 	m.forgetHomeJobs()
 	id := c.Job
+	// A floor its owner cancelled, before the owner's game has stored the cancel: the token is from the old save.
+	if tell, ok := m.st.TowerCancels[id]; ok && c.K == "home_tower" {
+		if m.owedTo(c.O, tell) {
+			m.h.SendLocked(cl, map[string]any{"t": "project_state", "job": id, "now": m.ms(), "row": m.rowJSON(id, nil, 0), "gone": true})
+			return
+		}
+		delete(m.st.TowerCancels, id)
+	}
 	if have := m.st.Homes[id]; have != nil {
 		m.h.SendLocked(cl, map[string]any{"t": "project_state", "job": id, "now": m.ms(), "row": m.rowJSON(id, m.st.Jobs[id], cl.ID())})
 		return
@@ -280,13 +308,21 @@ func (m *projects) towerJob(cl *Client, id string, c homeRestoreClaims) {
 	}
 	cls, _ := m.t.class(j, 0)
 	got := map[string]int64{}
+	r := m.row(id)
+	r.Gave = nil
 	for _, q := range cls.Reqs {
 		if v := c.Got[q.ID]; v > 0 {
 			got[q.ID] = min(v, q.Need)
+			// What the owner put in alone is theirs if the floor is cancelled.
+			switch q.Type {
+			case "item":
+				r.noteGave(c.O, q.C, got[q.ID])
+			case "currants":
+				r.noteGave(c.O, "$", got[q.ID])
+			}
 		}
 	}
 	m.st.Homes[id] = &j
-	r := m.row(id)
 	r.Got = got
 	if !m.save() {
 		delete(m.st.Homes, id)
@@ -321,8 +357,12 @@ func (m *projects) homeDrop(cl *Client, frame json.RawMessage) {
 		return
 	}
 	j := m.st.Homes[msg.Job]
-	if j == nil || j.Kind == "tower" {
-		return // a started Tower floor could not be given up in the source
+	if j == nil {
+		return
+	}
+	if j.Kind == "tower" {
+		m.towerCancel(cl, msg.Job, j)
+		return
 	}
 	if j.Owner != cl.ID() {
 		m.refuse(cl, projectTextNotYours)
@@ -343,6 +383,155 @@ func (m *projects) homeDrop(cl *Client, frame json.RawMessage) {
 	for _, o := range m.h.StreetLocked(street) {
 		m.h.SendLocked(o, gone)
 	}
+}
+
+// towerCancel is the owner cancelling a Tower floor not yet built (ours, Austin 2026-12-05): what
+// was put in goes back to whoever gave it, through the ledger; work is not given back.
+func (m *projects) towerCancel(cl *Client, id string, j *projJob) {
+	if j.Owner != cl.ID() {
+		m.refuse(cl, projectTextNotYours)
+		return
+	}
+	r := m.st.Jobs[id]
+	if r != nil && r.Done > 0 {
+		m.refuse(cl, projectTextTowerBuilt)
+		return
+	}
+	for _, g := range m.st.Gives {
+		if g.Job == id {
+			m.refuse(cl, projectTextTowerBusy)
+			return
+		}
+	}
+	back, ok := m.towerRefunds(*j, r)
+	if !ok {
+		m.refuse(cl, projectTextTowerLegacy)
+		return
+	}
+	floor := 0
+	if sub := towerJobRe.FindStringSubmatch(id); sub != nil {
+		floor, _ = strconv.Atoi(sub[2])
+	}
+	street := j.Street
+	m.st.Seq++
+	tell := fmt.Sprintf("%s%s-%s", homeCancelPre, m.boot, strconv.FormatInt(m.st.Seq, 36))
+	delete(m.st.Homes, id)
+	delete(m.st.Jobs, id)
+	m.st.TowerCancels[id] = tell
+	players := make([]int64, 0, len(back))
+	for p := range back {
+		players = append(players, p)
+	}
+	sort.Slice(players, func(a, b int) bool { return players[a] < players[b] })
+	var asks []*projCredit
+	for _, p := range players {
+		goods := tradeGoods{Items: []tradeItem{}}
+		items := map[string]int64{}
+		keys := make([]string, 0, len(back[p]))
+		for k := range back[p] {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			n := back[p][k]
+			if k == "$" {
+				goods.Currants += n
+				continue
+			}
+			items[k] = n
+			goods.Items = append(goods.Items, tradeItem{C: k, N: int(n)})
+		}
+		m.st.Seq++
+		cid := fmt.Sprintf("%s%s-%s", refundPre, m.boot, strconv.FormatInt(m.st.Seq, 36))
+		msg := map[string]any{"t": "project_refund", "id": cid, "job": id, "owner": j.Owner, "floor": floor, "items": items, "currants": goods.Currants}
+		if m.ledger == nil {
+			m.owe(p, cid, msg)
+			continue
+		}
+		c := &projCredit{ID: cid, Player: p, Goods: goods}
+		c.Msg, _ = json.Marshal(msg)
+		m.st.Credits[cid] = c
+		asks = append(asks, c)
+	}
+	m.owe(j.Owner, tell, map[string]any{"t": "home_tower_cancelled", "id": tell, "job": id, "floor": floor})
+	m.save()
+	log.Printf("project %s: floor %d of %d's Tower cancelled by its owner, %d refunds", id, floor, j.Owner, len(players))
+	for _, c := range asks {
+		m.askCredit(c)
+	}
+	gone := map[string]any{"t": "project_state", "job": id, "now": m.ms(), "row": m.rowJSON(id, nil, 0), "gone": true}
+	for _, o := range m.h.StreetLocked(street) {
+		m.h.SendLocked(o, gone)
+	}
+}
+
+// towerRefunds is what goes back to each player when a Tower floor is cancelled: what each put in
+// by class ("$" currants), never more than the floor holds. A floor made before the record kept
+// (items in it nobody is recorded for) gives the rest to the owner, unless someone else put
+// anything in, when it cannot be told whose they were (false).
+func (m *projects) towerRefunds(j projJob, r *projRow) (map[int64]map[string]int64, bool) {
+	out := map[int64]map[string]int64{}
+	if r == nil {
+		return out, true
+	}
+	cls, _ := m.t.class(j, 0)
+	holds := map[string]int64{}
+	for _, q := range cls.Reqs {
+		switch q.Type {
+		case "item":
+			holds[q.C] += r.Got[q.ID]
+		case "currants":
+			holds["$"] += r.Got[q.ID]
+		}
+	}
+	players := make([]int64, 0, len(r.Gave))
+	for p := range r.Gave {
+		players = append(players, p)
+	}
+	sort.Slice(players, func(a, b int) bool { return players[a] < players[b] })
+	left := map[string]int64{}
+	for k, n := range holds {
+		left[k] = n
+	}
+	for _, p := range players {
+		for k, n := range r.Gave[p] {
+			n = min(n, left[k])
+			if n <= 0 {
+				continue
+			}
+			left[k] -= n
+			if out[p] == nil {
+				out[p] = map[string]int64{}
+			}
+			out[p][k] += n
+		}
+	}
+	rest := false
+	for _, n := range left {
+		if n > 0 {
+			rest = true
+		}
+	}
+	if !rest {
+		return out, true
+	}
+	for _, rec := range r.Per {
+		for _, c := range rec.Mine {
+			if c.ID != j.Owner && c.Cost > 0 {
+				return nil, false
+			}
+		}
+	}
+	for k, n := range left {
+		if n <= 0 {
+			continue
+		}
+		if out[j.Owner] == nil {
+			out[j.Owner] = map[string]int64{}
+		}
+		out[j.Owner][k] += n
+	}
+	return out, true
 }
 
 // homeReward adds to a restoration's project_reward who owns it and whether this share was philanthropic.
@@ -385,6 +574,16 @@ func (m *projects) forgetHomeJobs() {
 		if r := m.st.Jobs[id]; r != nil && r.Done > 0 && r.Done < cut && !m.owedTo(j.Owner, homeRestoredPre+id) {
 			delete(m.st.Homes, id)
 			delete(m.st.Jobs, id)
+		}
+	}
+	// A cancelled floor is forgotten once its owner's game has stored the cancel (acked it).
+	for id, tell := range m.st.TowerCancels {
+		var owner int64
+		if sub := towerJobRe.FindStringSubmatch(id); sub != nil {
+			owner, _ = strconv.ParseInt(sub[1], 36, 64)
+		}
+		if owner <= 0 || !m.owedTo(owner, tell) {
+			delete(m.st.TowerCancels, id)
 		}
 	}
 }
