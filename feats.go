@@ -457,6 +457,8 @@ func (m *feats) Register(r *Registry) {
 		delete(m.buckets, cl.ID())
 		m.pace.drop(cl)
 	})
+	// G1375: yesterday's players (UTC day), for a seasonal project's size at its spawn (glitchmas_tree.go); false when unknown.
+	r.Provide("feats.yesterday", func() (int64, bool) { return m.yesterday(m.h.Now().UnixMilli()) })
 	// A module that sees a contribution itself (a hi sign landing, a package left with a Butler) counts it here, at no pace.
 	r.Provide("feats.count", func(id int64, name, feat string, n int64) int64 {
 		run := m.current()
