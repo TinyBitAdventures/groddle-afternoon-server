@@ -107,7 +107,7 @@ func TestTreeSizeAndAmounts(t *testing.T) {
 		scale float64
 		fixed bool
 		want  int64
-	}{{60, 2, false, 120}, {60, 0.5, false, 30}, {44, 0.5, false, 22}, {33, 0.5, false, 22}, {33, 0.2, false, 7}, {4, 0.2, false, 1}, {44, 2, true, 44}, {1100, 1.5, false, 1650}} {
+	}{{60, 2, false, 120}, {60, 0.5, false, 30}, {44, 0.5, false, 22}, {33, 0.5, false, 22}, {33, 0.2, false, 7}, {4, 0.2, false, 1}, {66, 2, true, 66}, {66, 0.2, true, 66}, {1100, 1.5, false, 1650}} {
 		if got := scaledNeed(c.n, c.scale, c.fixed); got != c.want {
 			t.Errorf("scaledNeed(%d, %v, %v) = %d, want %d (the game's scaledNeed)", c.n, c.scale, c.fixed, got, c.want)
 		}
@@ -125,8 +125,8 @@ func TestTreeSizeAndAmounts(t *testing.T) {
 	for _, q := range cls.Reqs {
 		need[q.ID] = q.Need
 	}
-	if need["gx305"] != 44 || need["gx302"] != 44 {
-		t.Fatalf("Bulbs fixed at 44, copper doubled: %v", need)
+	if need["gx305"] != 66 || need["gx302"] != 44 {
+		t.Fatalf("Bulbs fixed at 66, copper doubled: %v", need)
 	}
 	if base, _ := table.class(table.Seasons[treeTemplate], 2); base.Reqs[1].Need != 22 {
 		t.Fatalf("the table itself is not changed by a scaled copy: %+v", base.Reqs)
@@ -135,7 +135,7 @@ func TestTreeSizeAndAmounts(t *testing.T) {
 
 func TestTreePhasesOneGroddleDayApartWithGlobalLinesAndBulbsOneByOne(t *testing.T) {
 	r := newTreeRig(t, pacific(2026, time.December, 15, 12, 0), 20)
-	r.led.items[1] = map[string]int64{"bulb": 60}
+	r.led.items[1] = map[string]int64{"bulb": 80}
 	a := r.player(1, "Ada", treeStreet)
 	const id = "xmas-tree-2026"
 	job := r.m.st.Seasons[id]
@@ -184,7 +184,7 @@ func TestTreePhasesOneGroddleDayApartWithGlobalLinesAndBulbsOneByOne(t *testing.
 	r.now = r.now.Add(14400 * time.Second)
 	drain(a)
 	// The Bulbs, one at a time: each one counted is one more bulb on the tree for everyone.
-	for n := int64(1); n <= 44; n++ {
+	for n := int64(1); n <= 66; n++ {
 		r.now = r.now.Add(time.Second)
 		r.do(a, map[string]any{"t": "project_give", "job": id, "req": "gx305", "n": 1})
 		r.settle()
@@ -197,10 +197,10 @@ func TestTreePhasesOneGroddleDayApartWithGlobalLinesAndBulbsOneByOne(t *testing.
 	r.do(a, map[string]any{"t": "project_give", "job": id, "req": "gx305", "n": 1})
 	r.settle()
 	if errs := errorsOf(drain(a)); len(errs) != 1 {
-		t.Fatalf("no 45th bulb: %v", errs)
+		t.Fatalf("no 67th bulb: %v", errs)
 	}
-	if r.led.items[1]["bulb"] != 60-44 {
-		t.Fatalf("the ledger took 44 Bulbs, left %d", r.led.items[1]["bulb"])
+	if r.led.items[1]["bulb"] != 80-66 {
+		t.Fatalf("the ledger took 66 Bulbs, left %d", r.led.items[1]["bulb"])
 	}
 	// The rest of the stringing, then the last unit: lit.
 	for _, v := range r.m.reqs(*job, row) {

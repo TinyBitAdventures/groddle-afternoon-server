@@ -16,7 +16,7 @@ package main
 //     connect, woken at least every seasonWakeMax, a held -season-date never ends.
 //   - It is sized once, at its spawn, to the players: yesterday's players over 20 (feats.go
 //     yesterday, the same count the Feats size their goals from), clamped 0.5x to 2x, kept in the
-//     job (Scale) so a restart keeps the size; every amount is scaled but a fixed one (the 44 Bulbs,
+//     job (Scale) so a restart keeps the size; every amount is scaled but a fixed one (the 66 Bulbs,
 //     one bulb on the tree each). The rows carry "scale" so the game sizes its board the same.
 //   - Its three phases are a Groddle day apart (the table's delays, 14,400 s).
 //   - Global hears it at the spawn, as each of the first two phases is done, and when it is lit,
