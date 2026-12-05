@@ -56,7 +56,7 @@ func TestTheServerRunsAPreservesFoxForEveryone(t *testing.T) {
 				if num(m["x0"]) != last {
 					t.Fatalf("a leg from %v after one that ended at %v", m["x0"], last)
 				}
-				if x := num(m["x1"]); x < 0 || x > lay.W+foxExitBeyond {
+				if x := num(m["x1"]); x < 0 || x > lay.W {
 					t.Fatalf("a leg off the street: %v", m)
 				}
 				last = num(m["x1"])
@@ -106,7 +106,9 @@ func TestABrushedFoxStandsAndALeavingOneRunsForTheExit(t *testing.T) {
 	if stands < 1 || !f.leaving {
 		t.Fatalf("brushed, it stands 600 ms; three brushers send it away: stands %d leaving %v", stands, f.leaving)
 	}
-	// It runs to the exit (500 px past the spawner) and is gone there, for everyone.
+	// It runs to the exit and is gone there, for everyone. Ours (live chat 2026-12-04, Kobah Habitat):
+	// the exit is the Ranger, not 500 px past the spawner (npc_fox.js 574-578), which was 240 px out of
+	// the preserve; the game's foxDestination keeps the same rule.
 	gone := false
 	for i := 0; i < 10 && !gone; i++ {
 		if !r.step() {
@@ -114,8 +116,8 @@ func TestABrushedFoxStandsAndALeavingOneRunsForTheExit(t *testing.T) {
 		}
 		for _, m := range drain(ps[3]) {
 			if m["t"] == "fox_walk" && m["pose"] == "run" {
-				if x := num(m["x1"]); math.Abs(math.Abs(x-lay.Spawner)-foxExitBeyond) > 0.5 {
-					t.Fatalf("leaving, it runs for %v, not the exit", x)
+				if x := num(m["x1"]); math.Abs(x-lay.Ranger) > 0.5 {
+					t.Fatalf("leaving, it runs for %v, not the Ranger at %v", x, lay.Ranger)
 				}
 			}
 			gone = gone || m["t"] == "fox_gone"

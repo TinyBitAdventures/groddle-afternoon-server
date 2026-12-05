@@ -10,7 +10,7 @@ package main
 // the Ranger and the spawner, written by the game's tools/build-realtime-foxes.mjs from
 // js/foxes.js preserveLayout): a fox runs at 500 px/s from one place to the next, eats a bait it
 // reaches (for everyone: fox_bait_gone), pauses at a marker, turns at the street's ends and at the
-// Ranger, and leaves through the spawner when no bait is left. Each leg goes to the street as
+// Ranger, and leaves at the Ranger when no bait is left. Each leg goes to the street as
 // fox_walk ({"fox","x0","x1","t0","ms","pose","now"}: from x0 to x1 over ms from t0, server ms; pose
 // "run", or "eat", "pause", "brushed" standing at x1), so every page draws the same fox in the same
 // place. A brush stops it 600 ms where it is (stepFox's brushed state). Ours: the server does not
@@ -34,7 +34,7 @@ const (
 	foxEatMs       = 500
 	foxEatResumeMs = 2500
 	foxBrushedMs   = 600
-	foxExitBeyond  = 500.0
+	foxExitBeyond  = 500.0 // only for a layout with no Ranger
 )
 
 // foxLayout is a preserve as every page lays it out (js/foxes.js preserveLayout).
@@ -76,6 +76,11 @@ func inFoxDirection(dir int, itemX, destX, ourX, gap float64) bool {
 // "marker", "ranger", "exit", "leave").
 func (m *foxes) foxDest(lay foxLayout, p *preserve, f *preserveFox) (float64, string) {
 	if f.leaving {
+		// Ours: a leaving fox ends its run at the Ranger (npc_fox.js 574-578 runs it to spawner.x -/+ 500,
+		// 240 px out of our preserves, whose spawner sits 260 px inside the Ranger).
+		if lay.Ranger > 0 {
+			return lay.Ranger, "exit"
+		}
 		if lay.Spawner < f.x {
 			return lay.Spawner - foxExitBeyond, "exit"
 		}
