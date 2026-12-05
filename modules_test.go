@@ -22,6 +22,28 @@ func (m *echoModule) Register(r *Registry) {
 	r.OnDisconnect(func(cl *Client) { m.events = append(m.events, "offline "+cl.Name()) })
 }
 
+// dayClock is the real clock moved to midday on Ur's clock, between two night skies (meteor.go
+// meteorSkyTo to meteorSkyFrom), and running on from there. A test that reads a socket's messages in
+// order needs it: on the real clock, from each night's meteor warning to its shower's end (about 14
+// real minutes in every 4 hours), meteor.go wake sends the shower's frame to every game socket as it
+// connects, and that frame came where the test's own answer was due.
+func dayClock() func() time.Time {
+	t0 := time.Now()
+	base := time.UnixMilli(gameEpochMs + meteorDay(t0)*gameDayMs + (meteorSkyTo+meteorSkyFrom)/2)
+	return func() time.Time { return base.Add(time.Since(t0)) }
+}
+
+func TestDayClockIsNeverInAMeteorWindow(t *testing.T) {
+	from := time.Now()
+	for i := int64(0); i < 6*24; i++ { // every 10 real minutes of a real day
+		t0 := from.Add(time.Duration(i) * 10 * time.Minute)
+		at := time.UnixMilli(gameEpochMs + meteorDay(t0)*gameDayMs + (meteorSkyTo+meteorSkyFrom)/2)
+		if meteorInNightSky(at) || (&meteors{}).nightlyNow(at) != nil {
+			t.Fatalf("the day clock for %s is in a night sky or a shower's window: %s", t0, at)
+		}
+	}
+}
+
 func TestModulesGetTheirKindsAndHooks(t *testing.T) {
 	var mod *echoModule
 	saved := modules
@@ -29,7 +51,7 @@ func TestModulesGetTheirKindsAndHooks(t *testing.T) {
 	defer func() { modules = saved }()
 
 	var fired []func()
-	hub := NewHub(nil)
+	hub := NewHub(dayClock())
 	hub.afterFunc = func(d time.Duration, fn func()) func() bool {
 		fired = append(fired, fn)
 		return func() bool { return true }

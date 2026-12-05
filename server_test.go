@@ -245,7 +245,7 @@ func TestChatIsRateLimitedAndCleaned(t *testing.T) {
 }
 
 func TestBadValuesAreTamed(t *testing.T) {
-	hub := NewHub(nil)
+	hub := NewHub(dayClock())
 	cl := hub.Connect(Claims{Sub: 1, Name: "Ada"})
 	<-cl.send
 	hub.Handle(cl, []byte(`{"t":"join","street":"../etc"}`))
