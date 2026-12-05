@@ -55,6 +55,7 @@ package main
 //	{"t":"ground_drop","ref":"…","item":{"c":"apple","n":3,"r":40},"x":1200,"y":-120}
 //	{"t":"ground_pickup","id":"drop-…","n":3}          n: how many (Pick up how many?); none or the whole count takes the stack
 //	on a home street both also carry "ox":640, the house's x as this game draws it (below, "A home street")
+//	{"t":"ground_bemoan","id":"drop-…"}                 a Sno Cone's Bemoan; its melt is the server's (#1023, drops_cones.go)
 //
 // Server to client:
 //
@@ -316,6 +317,7 @@ type groundStack struct {
 	unlocked bool  // the dropper walked away once (takeable.js 41-42)
 	picking  int64 // a pickup the site is weighing
 	eating   bool  // a Piggy's bite the site is weighing
+	melting  bool  // #1023: a Sno Cone's bemoan or melt the site is weighing (drops_cones.go)
 }
 
 func (s *groundStack) view() map[string]any {
@@ -545,8 +547,9 @@ func (m *drops) Register(r *Registry) {
 	r.Handle("ground_pickup", m.pickupFrame)
 	r.Handle("ground_move", m.moveFrame)
 	r.Handle("ground_shift", m.shiftFrame)
-	r.Handle("ground_write", m.writeFrame) // #891 (drops_notes.go)
-	r.Handle("ground_wear", m.wearFrame)   // #964 (drops_wear.go)
+	r.Handle("ground_write", m.writeFrame)   // #891 (drops_notes.go)
+	r.Handle("ground_wear", m.wearFrame)     // #964 (drops_wear.go)
+	r.Handle("ground_bemoan", m.bemoanFrame) // #1023 (drops_cones.go)
 	r.OnJoin(m.sendState)
 	r.OnDisconnect(func(cl *Client) { delete(m.rates, cl.ID()) })
 	// How many shared stacks lie on a street (for other modules and tests).
@@ -595,7 +598,7 @@ func (m *drops) place(street string, by int64, name string, x, y float64, it tra
 // taking, or with id "" the nearest such stack across; "" when there is none. It answers its x too.
 func (m *drops) food(street, id string, x, y, reachX, reachY float64) (string, float64) {
 	ok := func(s *groundStack) bool {
-		return s != nil && s.Street == street && s.picking == 0 && !s.eating && m.table.Items[s.C].Food &&
+		return s != nil && s.Street == street && s.picking == 0 && !s.eating && !s.melting && m.table.Items[s.C].Food &&
 			math.Abs(s.X-x) <= reachX && math.Abs(s.Y-y) <= reachY
 	}
 	if id != "" {
@@ -622,7 +625,7 @@ func (m *drops) food(street, id string, x, y, reachX, reachY float64) (string, f
 // eat is onFoodPathing's apiConsume(1) on a shared stack, for the Piggy pig: done(true) once one is gone.
 func (m *drops) eat(id, pig string, done func(bool)) {
 	s := m.stacks[id]
-	if s == nil || m.site == nil || s.picking != 0 || s.eating || !m.table.Items[s.C].Food {
+	if s == nil || m.site == nil || s.picking != 0 || s.eating || s.melting || !m.table.Items[s.C].Food {
 		done(false)
 		return
 	}
@@ -711,6 +714,7 @@ func (m *drops) addRow(row dropRow) *groundStack {
 		m.byStreet[s.Street] = map[string]*groundStack{}
 	}
 	m.byStreet[s.Street][s.ID] = s
+	m.meltLater(s) // #1023: a Sno Cone melts 30 minutes after its drop (drops_cones.go)
 	return s
 }
 
@@ -1022,7 +1026,7 @@ func (m *drops) mergeTarget(street string, by int64, it tradeItem, x, y float64,
 		return nil
 	}
 	like := func(s *groundStack) bool {
-		return s != nil && s.Street == street && s.C == it.C && s.R == nil && len(s.T) == 0 && s.picking == 0 && !s.eating &&
+		return s != nil && s.Street == street && s.C == it.C && s.R == nil && len(s.T) == 0 && s.picking == 0 && !s.eating && !s.melting &&
 			s.N < limit && s.By == by
 	}
 	if named != "" {
@@ -1117,7 +1121,7 @@ func (m *drops) moveFrame(cl *Client, frame json.RawMessage) {
 		m.refuseMove(cl, s.ID, "off", pickTextOff)
 		return
 	}
-	if s.picking != 0 || s.eating || m.shifting[street] != "" {
+	if s.picking != 0 || s.eating || s.melting || m.shifting[street] != "" {
 		m.refuseMove(cl, s.ID, "busy", pickTextBusy)
 		return
 	}
@@ -1240,7 +1244,7 @@ func (m *drops) pickupFrame(cl *Client, frame json.RawMessage) {
 		part = *msg.N
 	}
 	// A part names the count it is taken from, so it waits for a Piggy's bite to land too.
-	if s.picking != 0 || (part > 0 && s.eating) {
+	if s.picking != 0 || s.melting || (part > 0 && s.eating) {
 		m.refusePick(cl, s.ID, "busy", pickTextBusy)
 		return
 	}
@@ -1444,7 +1448,7 @@ func (m *drops) sweep() {
 		if s.C == noteClass && dropHomeOwner(s.Street) > 0 {
 			continue
 		}
-		if s.picking == 0 && now.Sub(s.At) >= dropKeep && dropHomeOwner(s.Street) != s.By {
+		if s.picking == 0 && !s.melting && now.Sub(s.At) >= dropKeep && dropHomeOwner(s.Street) != s.By {
 			old = append(old, s)
 		}
 	}

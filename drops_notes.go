@@ -250,7 +250,7 @@ func (m *drops) writeFrame(cl *Client, frame json.RawMessage) {
 		m.refuseWrite(cl, s.ID, "off", writeTextOff)
 		return
 	}
-	if s.picking != 0 || s.eating {
+	if s.picking != 0 || s.eating || s.melting {
 		m.refuseWrite(cl, s.ID, "busy", writeTextBusy)
 		return
 	}

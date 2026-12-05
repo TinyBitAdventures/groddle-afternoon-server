@@ -70,7 +70,7 @@ func (m *drops) wearFrame(cl *Client, frame json.RawMessage) {
 		m.refuseWear(cl, s.ID, "off")
 		return
 	}
-	if s.picking != 0 || s.eating {
+	if s.picking != 0 || s.eating || s.melting {
 		m.refuseWear(cl, s.ID, "busy")
 		return
 	}
