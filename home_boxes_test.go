@@ -347,6 +347,49 @@ func TestCabinetMoveForKeyHoldersInTheApartment(t *testing.T) {
 	}
 }
 
+// Treehouses (Austin 2026-12-06): a cabinet in the owner's treehouse is treehouseBoxUIDBase + its piece
+// id, reached only standing in TREE_<owner> (the site opens it to the house's key-holders).
+func TestCabinetMoveInTheTreehouse(t *testing.T) {
+	if cabinetStreet(7, treehouseBoxUIDBase+5) != "TREE_7" || cabinetStreet(7, apartmentBoxUIDBase+5) != "APT_7" || cabinetStreet(7, 5) != "HOUSE_7" {
+		t.Fatalf("cabinetStreet: %q %q %q", cabinetStreet(7, treehouseBoxUIDBase+5), cabinetStreet(7, apartmentBoxUIDBase+5), cabinetStreet(7, 5))
+	}
+	r := newHomeBoxesRig(t)
+	owner := r.at(7, "Ada", "TREE_7")
+	bo := r.at(9, "Bo", "TREE_7")
+	inHouse := r.at(10, "Cy", "HOUSE_7")
+	inApt := r.at(11, "Di", "APT_7")
+	uid := int64(treehouseBoxUIDBase + 5)
+	move := func(op string, uid int64) map[string]any {
+		return map[string]any{"t": "cabinet_move", "owner": 7, "uid": uid, "op": op, "kind": "take", "slot": 2, "class": "apple", "n": 1}
+	}
+	for _, cl := range []*Client{inHouse, inApt} {
+		r.do(cl, move(cabOp, uid))
+		if got := kinds(drain(cl), "cabinet_moved"); len(got) != 1 || got[0]["why"] != "away" || got[0]["text"] != cabTextAwayTree {
+			t.Fatalf("from %s: %v", cl.Street(), got)
+		}
+	}
+	r.do(bo, move(cabOp, apartmentBoxUIDBase+5))
+	if got := kinds(drain(bo), "cabinet_moved"); len(got) != 1 || got[0]["why"] != "away" || got[0]["text"] != cabTextAwayApt {
+		t.Fatalf("an apartment cabinet from the treehouse: %v", got)
+	}
+	slot := int64(2)
+	r.site.answer = boxAnswer{Status: "settled", Kind: "take", Class: "apple", UID: uid, N: 1, Slot: &slot}
+	r.do(bo, move(cabOp, uid))
+	r.run()
+	if len(r.site.moves) != 1 || r.site.moves[0].UID != uid || r.site.moves[0].Actor != 9 {
+		t.Fatalf("site: %+v", r.site.moves)
+	}
+	if got := kinds(drain(bo), "cabinet_moved"); len(got) != 1 || got[0]["status"] != "settled" {
+		t.Fatalf("actor: %v", got)
+	}
+	if ch := kinds(drain(owner), "cabinet_changed"); len(ch) != 1 {
+		t.Fatalf("the owner hears it: %v", ch)
+	}
+	if ch := kinds(drain(inHouse), "cabinet_changed"); len(ch) != 0 {
+		t.Fatalf("the house hears nothing of the treehouse's cabinet: %v", ch)
+	}
+}
+
 // #922: a box of tools: the buy names the tools the store showed, each one's points (null: a new
 // one), and the site's answer names the ones sold; both pass through to the buyer as they are.
 func TestSDBToolPointsPassThrough(t *testing.T) {

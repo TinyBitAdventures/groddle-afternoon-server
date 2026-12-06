@@ -16,7 +16,8 @@ package main
 // Here: the buyer or key-holder must stand in HOUSE_<owner> (homes.go lets in
 // only a key-holder, or someone the owner, online, let in), or for a cabinet in
 // the owner's apartment in APT_<owner> (its own keys, Austin 2026-11-30: Glitch's
-// bag_cabinet_crap_2_3.js isOwner 88-96, the owner or a key-holder), not be blocked
+// bag_cabinet_crap_2_3.js isOwner 88-96, the owner or a key-holder), or for one in the
+// owner's treehouse in TREE_<owner> (ours, Austin 2026-12-06: the house's keys), not be blocked
 // by the owner, and not be asking too fast. The owner, online, is told, and
 // so is everyone else in the house (the box's stock, a cabinet changed).
 //
@@ -73,6 +74,7 @@ const (
 	boxTextOff       = "Nobody can buy anything here right now."                  // ours: no ledger to carry it
 	cabTextAway      = "You need to be in their house to do that."                // ours
 	cabTextAwayApt   = "You need to be in their apartment to do that."            // ours
+	cabTextAwayTree  = "You need to be in their treehouse to do that."            // ours
 	cabTextOwn       = "Your own cabinet is yours to open."                       // ours: the owner's moves are their save's
 	cabTextBad       = "That did not work. Try again in a moment."                // ours
 )
@@ -246,9 +248,16 @@ func boxStreet(owner, uid int64) string {
 // Tower floor's numbers.
 const apartmentBoxUIDBase = 100000000
 
-// cabinetStreet is the street a key-holder must stand on to reach this cabinet: the apartment for one in
-// it, else the house (cabinets stay off the Tower).
+// treehouseBoxUIDBase: a cabinet in the owner's treehouse is keyed treehouseBoxUIDBase + its piece id (the
+// site's LedgerBoxes::place); past the apartment's numbers. The site opens it to the house's key-holders.
+const treehouseBoxUIDBase = 200000000
+
+// cabinetStreet is the street a key-holder must stand on to reach this cabinet: the treehouse or the
+// apartment for one in it, else the house (cabinets stay off the Tower).
 func cabinetStreet(owner, uid int64) string {
+	if uid >= treehouseBoxUIDBase {
+		return treehouseStreet(owner)
+	}
 	if uid >= apartmentBoxUIDBase {
 		return apartmentStreet(owner)
 	}
@@ -385,7 +394,9 @@ func (m *homeBoxes) move(cl *Client, frame json.RawMessage) {
 		return
 	}
 	if street := cabinetStreet(owner, msg.UID); street == "" || cl.Street() != street {
-		if msg.UID >= apartmentBoxUIDBase {
+		if msg.UID >= treehouseBoxUIDBase {
+			refuse("away", cabTextAwayTree)
+		} else if msg.UID >= apartmentBoxUIDBase {
 			refuse("away", cabTextAwayApt)
 		} else {
 			refuse("away", cabTextAway)
