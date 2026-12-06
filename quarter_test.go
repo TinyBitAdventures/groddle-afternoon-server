@@ -102,6 +102,9 @@ func (f *fakeQuarterSite) quarterRelease(c quarterCall) quarterAnswer {
 
 // fakeKind is a street's kind as the site reads it from the game's street JSON (quarter.style).
 func fakeKind(street string) string {
+	if k := treehouseFixture().Streets[street].Kind; k != "" {
+		return k
+	}
 	if parseQuarterData(quartersJSON).Streets[street].Kind == "apartment" {
 		return "apartment"
 	}
@@ -137,6 +140,11 @@ const (
 )
 
 func newQuarterRig(t *testing.T, site *fakeQuarterSite) *quarterRig {
+	return newQuarterRigWith(t, site, nil)
+}
+
+// newQuarterRigWith is newQuarterRig with setup run on the module before it loads (its data, its clock).
+func newQuarterRigWith(t *testing.T, site *fakeQuarterSite, setup func(r *quarterRig)) *quarterRig {
 	if site == nil {
 		site = newFakeQuarterSite()
 	}
@@ -154,6 +162,9 @@ func newQuarterRig(t *testing.T, site *fakeQuarterSite) *quarterRig {
 	r.m.spawn = func(fn func()) { r.pending = append(r.pending, fn) }
 	n := 0
 	r.m.newID = func() string { n++; return fmt.Sprintf("%016x", n) }
+	if setup != nil {
+		setup(r)
+	}
 	r.m.load()
 	r.settle()
 	return r

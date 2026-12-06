@@ -13,11 +13,17 @@ package main
 // the site's refusal ("currants", with its words) and the currants each op moved through to the
 // player. Giving it up puts it back on sale.
 //
-// One of each kind (Austin 2026-11-30): a player may hold one Quarter lot and one apartment at once
-// (Glitch: one location in all, has_other). A block's kind comes with its data (data/quarters.json
-// `kind`: "apartment" for a tower floor, else "lot"); has_other is judged per kind, and a give-up
-// names the kind it gives up (or the block the sender stands on names it; with one home held, that
-// one).
+// One of each kind (Austin 2026-11-30, treehouses 2026-12-06): a player may hold one Quarter lot, one
+// apartment and one treehouse at once (Glitch: one location in all, has_other). A block's kind comes
+// with its data (data/quarters.json `kind`: "apartment" for a tower floor, "treehouse" for a block of
+// Doon Way Treehouses, else "lot"); has_other is judged per kind, and a give-up names the kind it
+// gives up (or the block the sender stands on names it; with one home held, that one; with several
+// and none named, "which").
+//
+// Treehouses (ours, Austin 2026-12-06) sell from today's listing only (treehouse_listing.go): a
+// deterministic daily pick of a few treehouse lots. A claim of a treehouse lot is judged as any other,
+// then refused "unlisted" unless the lot is listed and unsold today. The site sends each row's claim
+// time (`at`, unix seconds), so a lot sold today keeps its slot in the listing as sold.
 //
 // The site keeps the claims (groddle-afternoon-site src/Quarter.php, table groddle_quarter_lots,
 // one row per lot, one lot per player by its keys); this module holds the same table for the
@@ -30,14 +36,17 @@ package main
 // Client to server:
 //
 //	{"t":"quarter_claim","lot":1105}   on the block, a lot it has
-//	{"t":"quarter_release","kind"?:"lot"|"apartment"}   the sender's home of that kind, wherever it is
+//	{"t":"quarter_release","kind"?:"lot"|"apartment"|"treehouse"}   the sender's home of that kind, wherever it is
 //	                                   (no kind: the kind of the block the sender stands on, else the only home held)
+//	{"t":"treehouse_listing"}          today's treehouse listing (treehouse_listing.go)
 //
 // Server to client:
 //
 //	{"t":"quarter_lots","street":"GQR…","lots":[{"lot":1105,"owner":{"id":7,"name":"Ada"}}]}   after each join of a block, and to the block after each change
-//	{"t":"quarter_claimed","op":"quarter-…","lot":1105,"status":"settled"|"refused","why":"lot|taken|have|currants|no_home|newxp|busy|off","text":"…","currants":4000}
+//	{"t":"quarter_claimed","op":"quarter-…","lot":1105,"status":"settled"|"refused","why":"lot|taken|have|unlisted|currants|no_home|newxp|busy|off","text":"…","currants":4000}
 //	{"t":"quarter_released","op":"quarter-…","lot":1105,"status":"settled"|"refused","why":"none|which|busy|off","text":"…","currants":3200}
+//	{"t":"treehouse_listing","day":D,"listed":[{"street":"GTRDW…","lot":1105}],"sold":[…],"endsIn":ms}   asked, on joining a
+//	                                   treehouse block, and to every treehouse block after a treehouse lot's owner changes
 //
 // `currants` (settled only, as the site said it): what the claim took out of the player's ledger or
 // the release put back, under `op`; the game applies it to its purse once by that op.
@@ -78,10 +87,13 @@ const (
 	quarterTextTaken         = "Someone else has just claimed that lot."                                                                           // ours
 	quarterTextHave          = "This location is for sale. You already own a Quarter lot, which you'll need to sell before you can buy a new one." // inc_houses.js:344, the kind named (one of each)
 	quarterTextHaveApartment = "This location is for sale. You already own an apartment, which you'll need to sell before you can buy a new one."  // inc_houses.js:344, the kind named
-	quarterTextWhich         = "Say which home to give up: your Quarter lot or your apartment."                                                    // ours
+	quarterTextHaveTreehouse = "This location is for sale. You already own a treehouse, which you'll need to sell before you can buy a new one."   // inc_houses.js:344, the kind named
+	quarterTextWhich         = "Say which home to give up: your Quarter lot, your apartment or your treehouse."                                    // ours
+	quarterTextUnlisted      = "That treehouse isn't for sale today."                                                                              // ours (today's listing)
 	quarterTextCurrants      = "Not enough currants!"                                                                                              // inc_pols.js:83 (the site's refusal; the site sends its own words)
 	quarterTextLot           = "There is no lot like that here."                                                                                   // ours
 	quarterTextNone          = "You don't have a lot in the Quarter."                                                                              // ours
+	quarterTextNoneTreehouse = "You don't have a treehouse."                                                                                       // ours
 	quarterTextBusy          = "Wait a moment, the Quarter is still answering."                                                                    // ours
 	quarterTextOff           = "The Quarter can not be reached right now."                                                                         // ours
 	quarterTextHome          = "You need a home street first."                                                                                     // ours (Neighbours TEXT_NO_HOME)
@@ -92,11 +104,14 @@ func init() { modules = append(modules, newQuarter) }
 
 // quarterData is data/quarters.json (the game's tools/build-realtime-quarters.mjs).
 type quarterData struct {
-	Streets map[string]struct {
-		Label string `json:"label"`
-		Kind  string `json:"kind"` // lot | apartment (homes.go knows an apartment knock by it, quarter.heldOn)
-		Lots  []int  `json:"lots"`
-	} `json:"streets"`
+	Streets map[string]quarterBlockData `json:"streets"`
+}
+
+// quarterBlockData is one block street of data/quarters.json.
+type quarterBlockData struct {
+	Label string `json:"label"`
+	Kind  string `json:"kind"` // lot | apartment | treehouse (homes.go knows the door of a knock by it, quarter.heldOn)
+	Lots  []int  `json:"lots"`
 }
 
 func parseQuarterData(raw []byte) quarterData {
@@ -113,6 +128,7 @@ type quarterRow struct {
 	Lot    int    `json:"lot"`
 	Owner  int64  `json:"owner"`
 	Name   string `json:"name"`
+	At     int64  `json:"at"` // when it was claimed, unix seconds (0: not sent; the listing reads a lot sold today by it)
 }
 
 // quarterCall is a claim or a give-up as the site is asked it.
@@ -183,6 +199,7 @@ func (l *httpLedger) quarterLoad() ([]quarterRow, error) {
 type quarterHold struct {
 	owner int64
 	name  string
+	at    int64 // claimed at, unix seconds (quarterRow.At)
 }
 
 type quarter struct {
@@ -221,6 +238,7 @@ func newQuarter(h *Hub) Module {
 func (m *quarter) Register(r *Registry) {
 	r.Handle("quarter_claim", m.claimFrame)
 	r.Handle("quarter_release", m.releaseFrame)
+	r.Handle("treehouse_listing", m.listingFrame)
 	r.OnJoin(m.sendLots)
 	r.OnDisconnect(func(cl *Client) { delete(m.rates, cl.ID()) })
 	// Who holds a lot (for other modules and tests): 0 when nobody.
@@ -230,15 +248,16 @@ func (m *quarter) Register(r *Registry) {
 		}
 		return 0
 	})
-	// homes.go knockPlace: the door owner holds on this street (0: none here) and whether the street is an
-	// apartment floor, so a knock in an apartment hall is known to be on that owner's apartment door.
-	r.Provide("quarter.heldOn", func(street string, owner int64) (int, bool) {
+	// homes.go knockPlace: the door owner holds on this street (0, "": none here) and the street's kind
+	// (kindOf: lot | apartment | treehouse), so a knock in an apartment hall is known to be on that owner's
+	// apartment door, and one on a treehouse block on their treehouse's.
+	r.Provide("quarter.heldOn", func(street string, owner int64) (int, string) {
 		for lot, h := range m.lots[street] {
 			if h.owner == owner {
-				return lot, m.kindOf(street) == "apartment"
+				return lot, m.kindOf(street)
 			}
 		}
-		return 0, false
+		return 0, ""
 	})
 }
 
@@ -257,12 +276,37 @@ func (m *quarter) hasLot(street string, lot int) bool {
 	return false
 }
 
-// kindOf is a block's kind of home: "apartment" for a tower floor, else "lot".
+// The kinds of home (one of each per player).
+const (
+	quarterKindLot       = "lot"
+	quarterKindApartment = "apartment"
+	quarterKindTreehouse = "treehouse"
+)
+
+// quarterKinds is every kind, in the order a "which" names them.
+var quarterKinds = []string{quarterKindLot, quarterKindApartment, quarterKindTreehouse}
+
+// kindOf is a block's kind of home: "apartment" for a tower floor, "treehouse" for a treehouse block,
+// else "lot".
 func (m *quarter) kindOf(street string) string {
-	if m.data.Streets[street].Kind == "apartment" {
-		return "apartment"
+	switch m.data.Streets[street].Kind {
+	case quarterKindApartment:
+		return quarterKindApartment
+	case quarterKindTreehouse:
+		return quarterKindTreehouse
 	}
-	return "lot"
+	return quarterKindLot
+}
+
+// quarterHaveText is has_other (inc_houses.js:344) with the kind named.
+func quarterHaveText(kind string) string {
+	switch kind {
+	case quarterKindApartment:
+		return quarterTextHaveApartment
+	case quarterKindTreehouse:
+		return quarterTextHaveTreehouse
+	}
+	return quarterTextHave
 }
 
 // lotOf is the home of a kind a player holds: its street and number, or "", 0.
@@ -280,8 +324,10 @@ func (m *quarter) lotOf(id int64, kind string) (string, int) {
 	return "", 0
 }
 
-// setTable takes the site's whole table; it answers the blocks whose owners changed.
-func (m *quarter) setTable(rows []quarterRow) []string {
+// setTable takes the site's whole table; it answers the blocks whose owners changed. A row without its
+// claim time keeps the one held here for the same owner, else (live: a change seen as it happened, not
+// the load) is taken as claimed now, so a treehouse sold here keeps its slot in today's listing.
+func (m *quarter) setTable(rows []quarterRow, live bool) []string {
 	next := map[string]map[int]*quarterHold{}
 	seen := map[string]bool{} // "owner#kind": one of each kind
 	for _, r := range rows {
@@ -300,7 +346,13 @@ func (m *quarter) setTable(rows []quarterRow) []string {
 			name = unnamedPlayer
 		}
 		seen[k] = true
-		next[r.Street][r.Lot] = &quarterHold{owner: r.Owner, name: name}
+		at := r.At
+		if prev := m.lots[r.Street][r.Lot]; at <= 0 && prev != nil && prev.owner == r.Owner {
+			at = prev.at
+		} else if at <= 0 && live {
+			at = m.h.Now().Unix()
+		}
+		next[r.Street][r.Lot] = &quarterHold{owner: r.Owner, name: name, at: at}
 	}
 	changed := []string{}
 	for street := range m.data.Streets {
@@ -343,11 +395,12 @@ func (m *quarter) load() {
 				return
 			}
 			m.loaded = true
-			m.setTable(rows)
+			m.setTable(rows, false)
 			log.Printf("quarter: %d lots claimed", len(rows))
 			for street := range m.data.Streets {
 				m.h.BroadcastStreetLocked(street, m.lotsMsg(street), 0)
 			}
+			m.broadcastListing()
 		})
 	})
 }
@@ -371,6 +424,9 @@ func (m *quarter) sendLots(cl *Client) {
 		return
 	}
 	m.h.SendLocked(cl, m.lotsMsg(cl.Street()))
+	if m.kindOf(cl.Street()) == quarterKindTreehouse {
+		m.h.SendLocked(cl, m.listingMsg())
+	}
 }
 
 func (m *quarter) allow(cl *Client) bool {
@@ -392,6 +448,8 @@ func quarterText(why string) string {
 		return quarterTextTaken
 	case "have":
 		return quarterTextHave
+	case "unlisted":
+		return quarterTextUnlisted
 	case "currants":
 		return quarterTextCurrants
 	case "which":
@@ -461,10 +519,15 @@ func (m *quarter) claimFrame(cl *Client, frame json.RawMessage) {
 	}
 	if why := m.judgeClaim(id, street, msg.Lot); why != "" {
 		text := ""
-		if why == "have" && m.kindOf(street) == "apartment" {
-			text = quarterTextHaveApartment
+		if why == "have" {
+			text = quarterHaveText(m.kindOf(street))
 		}
 		m.answer(cl, "quarter_claimed", "", msg.Lot, "refused", why, text)
+		return
+	}
+	// A treehouse sells from today's listing only (ours): judged as any lot, then refused unless listed and unsold.
+	if m.kindOf(street) == quarterKindTreehouse && !m.forSaleToday(street, msg.Lot) {
+		m.answer(cl, "quarter_claimed", "", msg.Lot, "refused", "unlisted", quarterTextUnlisted)
 		return
 	}
 	call := quarterCall{Op: "quarter-" + m.newID(), ID: id, Street: street, Lot: msg.Lot}
@@ -506,7 +569,11 @@ func (m *quarter) releaseFrame(cl *Client, frame json.RawMessage) {
 	}
 	kind, why := m.releaseKind(id, cl.Street(), msg.Kind)
 	if why != "" {
-		m.answer(cl, "quarter_released", "", 0, "refused", why, "")
+		text := ""
+		if why == "none" && msg.Kind == quarterKindTreehouse {
+			text = quarterTextNoneTreehouse
+		}
+		m.answer(cl, "quarter_released", "", 0, "refused", why, text)
 		return
 	}
 	street, lot := m.lotOf(id, kind)
@@ -525,9 +592,13 @@ func (m *quarter) releaseFrame(cl *Client, frame json.RawMessage) {
 }
 
 // releaseKind is which home a give-up gives up: the kind named, else the kind of the block the
-// sender stands on when they hold one there, else the only home held; or why not ("none", "which").
+// sender stands on when they hold one there, else the only home held; or why not ("none", "which":
+// several held and none named).
 func (m *quarter) releaseKind(id int64, at, named string) (string, string) {
-	if named == "lot" || named == "apartment" {
+	for _, k := range quarterKinds {
+		if named != k {
+			continue
+		}
 		if _, l := m.lotOf(id, named); l != 0 {
 			return named, ""
 		}
@@ -538,17 +609,19 @@ func (m *quarter) releaseKind(id int64, at, named string) (string, string) {
 			return m.kindOf(at), ""
 		}
 	}
-	_, lot := m.lotOf(id, "lot")
-	_, apt := m.lotOf(id, "apartment")
-	switch {
-	case lot != 0 && apt != 0:
-		return "", "which"
-	case lot != 0:
-		return "lot", ""
-	case apt != 0:
-		return "apartment", ""
+	held := []string{}
+	for _, k := range quarterKinds {
+		if _, l := m.lotOf(id, k); l != 0 {
+			held = append(held, k)
+		}
 	}
-	return "", "none"
+	switch len(held) {
+	case 0:
+		return "", "none"
+	case 1:
+		return held[0], ""
+	}
+	return "", "which"
 }
 
 // settle tells the asker and, when the site sent the table, every block whose owners changed.
@@ -564,16 +637,29 @@ func (m *quarter) settle(id int64, kind string, call quarterCall, a quarterAnswe
 		m.answer(c, kind, call.Op, lot, a.Status, a.Why, a.Text, a.Currants)
 	}
 	// Giving the apartment up takes its keys back and walks everyone out of it (homes.go apartmentGone).
-	if kind == "quarter_released" && a.Status == "settled" && call.Kind == "apartment" {
+	if kind == "quarter_released" && a.Status == "settled" && call.Kind == quarterKindApartment {
 		if gone, ok := m.h.ProvidedLocked("homes.apartmentGone").(func(int64)); ok {
+			gone(id)
+		}
+	}
+	// Giving the treehouse up walks everyone but the house's key-holders out of it (homes.go treehouseGone);
+	// its keys are the house's and stay.
+	if kind == "quarter_released" && a.Status == "settled" && call.Kind == quarterKindTreehouse {
+		if gone, ok := m.h.ProvidedLocked("homes.treehouseGone").(func(int64)); ok {
 			gone(id)
 		}
 	}
 	if a.Lots == nil {
 		return
 	}
-	for _, street := range m.setTable(a.Lots) {
+	trees := false
+	for _, street := range m.setTable(a.Lots, true) {
 		log.Printf("quarter: %s %d on %s: %s", kind, id, street, a.Status)
 		m.h.BroadcastStreetLocked(street, m.lotsMsg(street), 0)
+		trees = trees || m.kindOf(street) == quarterKindTreehouse
+	}
+	// A treehouse's owner changed: every treehouse block hears today's listing again.
+	if trees {
+		m.broadcastListing()
 	}
 }

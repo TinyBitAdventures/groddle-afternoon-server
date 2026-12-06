@@ -472,8 +472,8 @@ func (m *homes) knockPlace(cl *Client, owner int64) string {
 	if apartmentOwner(street) == owner {
 		return placeApartment
 	}
-	if heldOn, ok := m.h.ProvidedLocked("quarter.heldOn").(func(string, int64) (int, bool)); ok {
-		if lot, apartment := heldOn(street, owner); lot > 0 && apartment {
+	if heldOn, ok := m.h.ProvidedLocked("quarter.heldOn").(func(string, int64) (int, string)); ok {
+		if lot, kind := heldOn(street, owner); lot > 0 && kind == "apartment" {
 			return placeApartment
 		}
 	}
