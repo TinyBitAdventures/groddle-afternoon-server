@@ -542,6 +542,9 @@ func adminGlitchmasTree(h *Hub, body []byte) (int, any) {
 				delete(m.st.SeasonTold, k)
 			}
 		}
+		if m.st.SeasonTold == nil { // a state saved before anything was told (omitempty)
+			m.st.SeasonTold = map[string]bool{}
+		}
 		m.st.SeasonTold[id+"/spawn"] = true // reset is not a new season: Global is not told again
 		log.Printf("glitchmas tree: %s reset by an admin", id)
 		m.save()

@@ -447,4 +447,9 @@ func TestTreeAdminStatusScaleSpawnReset(t *testing.T) {
 	if _, st := call(`{"op":"spawn"}`); st["job"] != id {
 		t.Fatalf("spawned: %v", st)
 	}
+	// A state saved before anything was told has no seasonTold map (omitempty): reset still works.
+	r.m.st.SeasonTold = nil
+	if code, st := call(`{"op":"reset"}`); code != 200 || r.m.st.Jobs[id] != nil || !r.m.st.SeasonTold[id+"/spawn"] {
+		t.Fatalf("reset with no told map: %d %v", code, st)
+	}
 }
