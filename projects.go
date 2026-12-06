@@ -166,6 +166,8 @@ type projReq struct {
 	C    string `json:"c,omitempty"`
 	Need int64  `json:"need"`
 	Cost int64  `json:"cost"`
+	// G1375: a seasonal project's amount kept at every size (the Glitchmas Tree's Bulbs; glitchmas_tree.go).
+	Fixed bool `json:"fixed,omitempty"`
 }
 
 type projFavor struct {
@@ -221,6 +223,7 @@ type projJob struct {
 	Exempt     bool           `json:"exempt,omitempty"`  // every player counts it built (js/street-jobs.js isJobBuilt: a subway street, a road from the start)
 	Hall       string         `json:"hall,omitempty"`    // a hall upgrade's hall job (kind "hallup", group_hall_upgrades.go)
 	After      string         `json:"after,omitempty"`   // and the upgrade it needs built first
+	Scale      float64        `json:"scale,omitempty"`   // a seasonal project's size, set once at its spawn (glitchmas_tree.go)
 }
 
 type projDropRow struct {
@@ -255,6 +258,8 @@ type projTable struct {
 	Drops      map[string][]projDrop `json:"drops"`
 	// Restorations: proto class -> its project's phases, classes at divisor 1 (home_projects.go).
 	Restorations map[string]projRestoration `json:"restorations"`
+	// G1375: the seasonal projects' templates (kind "season"; glitchmas_tree.go makes each year's).
+	Seasons map[string]projJob `json:"seasons,omitempty"`
 	// Street tsid -> public name, for the featured project's notices (projects_featured.go).
 	Names map[string]string `json:"names"`
 	// The open-road rule's world (openroads.go, the game's js/open-roads.js): the starter street,
@@ -269,6 +274,9 @@ func (t *projTable) class(job projJob, phase int) (projClass, bool) {
 		return projClass{}, false
 	}
 	c, ok := t.Classes[job.Phases[phase].C+"/"+strconv.Itoa(job.Divisor)]
+	if ok && job.Kind == "season" && job.Scale > 0 && job.Scale != 1 {
+		c = c.scaled(job.Scale) // glitchmas_tree.go
+	}
 	return c, ok
 }
 
@@ -298,7 +306,9 @@ type projRow struct {
 	// A Tower floor's (kind "tower"): what each player put in, by class ("$" currants), so a cancel
 	// gives it back to whoever gave it (home_projects.go towerCancel; Austin 2026-12-05).
 	Gave map[int64]map[string]int64 `json:"gave,omitempty"`
-	held map[string]int64           // asked of the ledger, not answered (from gives)
+	// G1375 slice 3: a seasonal tree's helpers' own ornaments, in the order they first helped (glitchmas_tree.go treeHang).
+	Hung []treeOrnament   `json:"hung,omitempty"`
+	held map[string]int64 // asked of the ledger, not answered (from gives)
 }
 
 // projGive is an item or currant contribution the site has been asked to take out of a ledger.
@@ -371,6 +381,10 @@ type projState struct {
 	Owed    map[int64][]projOwed   `json:"owed"`
 	Halls   map[string]*hallAsk    `json:"halls,omitempty"` // group hall calls waiting for the site (group_halls.go)
 	Homes   map[string]*projJob    `json:"homes,omitempty"` // restorations on home streets, made from the site's word (home_projects.go)
+	// G1375: this season's seasonal projects (the Glitchmas Tree), made at the season's opening, and
+	// the Global lines already said for them ("<job>/<moment>").
+	Seasons    map[string]*projJob `json:"seasons,omitempty"`
+	SeasonTold map[string]bool     `json:"seasonTold,omitempty"`
 	// #883: finished restorations and Tower floors waiting for the site to write them to the owner's home (home_restored_site.go).
 	HomeWrites map[string]*homeWrite `json:"homeWrites,omitempty"`
 	// Tower floors their owner cancelled, kept until the owner's game acks the cancel (home_projects.go towerCancel): job -> the owed id.
@@ -416,6 +430,8 @@ type projects struct {
 	feat featuredLive
 	// What is owed goes owedBatch at a time, the next as acks come (owed_pace.go).
 	pace *owedPacer
+	// The Glitchmas Tree's season timers (glitchmas_tree.go).
+	treeStarting, treeEnding func() bool
 }
 
 func newProjects(h *Hub) Module {
@@ -562,6 +578,7 @@ func (m *projects) Register(r *Registry) {
 	r.Provide("projects.hallRecheck", m.hallRecheck)
 	m.registerCrew(r)     // projects_crew.go: project_work_start, project_work_stop
 	m.registerFeatured(r) // projects_featured.go: the featured project on connect, project_featured_dev
+	m.registerTree(r)     // glitchmas_tree.go: the Glitchmas Tree's season (G1375)
 	r.OnConnect(m.connected)
 	r.OnConnect(m.hallsConnected)
 	m.armHalls() // after the ledger is set: a claim that ran out while the server was down is told to the site
@@ -891,6 +908,7 @@ func (m *projects) contribute(r *projRow, id int64, name string, cost int64, opt
 	if !found {
 		rec.Mine = append(rec.Mine, projContrib{ID: id, Name: name, Cost: cost})
 	}
+	m.treeHang(r, id, name) // G1375 slice 3: a tree's helper hangs an ornament (none on other rows)
 	if option != "" {
 		if rec.Votes == nil {
 			rec.Votes = map[string]int64{}
@@ -1479,6 +1497,12 @@ func (m *projects) settleIfComplete(jobID string, by ...int64) {
 	} else if final && job.Kind == "tower" {
 		r.Done = now
 		m.towerBuilt(jobID, job) // home_projects.go, G795
+	} else if final && job.Kind == "season" {
+		// G1375: the Glitchmas Tree is lit; no road, no street rest, not the featured slot (glitchmas_tree.go).
+		r.Done = now
+		m.toAll(map[string]any{"t": "project_built", "now": now, "job": jobID, "at": now, "option": "", "rest": map[string]int64{}})
+		log.Printf("project %s done: season %s", jobID, job.Street)
+		m.seasonPhaseDone(jobID, phase, true)
 	} else if final {
 		r.Done = now
 		r.Option = option
@@ -1503,6 +1527,9 @@ func (m *projects) settleIfComplete(jobID string, by ...int64) {
 			r.Hall.Until = 0 // quest.js onJobTimeout 1359: only the claimed phase has the clock
 		}
 		m.featuredPhaseWait(jobID) // projects_featured.go: a waiting featured project steps aside (G1140)
+		if job.Kind == "season" {
+			m.seasonPhaseDone(jobID, phase, false) // glitchmas_tree.go: Global's line
+		}
 	}
 	for _, msg := range completes {
 		player := msg["player"].(int64)
@@ -1587,6 +1614,10 @@ func (m *projects) rowJSON(jobID string, r *projRow, reader int64) map[string]an
 	out := map[string]any{"phase": 0, "got": map[string]int64{}, "held": map[string]int64{}, "mine": map[string]int64{}, "started": int64(0), "ready": int64(0), "done": int64(0), "option": "", "votes": map[string]int64{}, "top": []projContrib{}, "count": 0}
 	if job.Kind == "hall" {
 		out["hall"] = m.hallJSON(jobID, job, r)
+	}
+	if job.Kind == "season" {
+		out["scale"] = seasonScaleOf(job) // glitchmas_tree.go: the game sizes its board from it
+		treeRowJSON(out, r)               // and hangs the top helpers' ornaments
 	}
 	if r == nil {
 		return out
@@ -1689,6 +1720,9 @@ func (m *projects) sync(cl *Client, frame json.RawMessage) {
 			jobs[id] = m.rowJSON(id, m.st.Jobs[id], cl.ID())
 		}
 		for _, id := range m.homeOffer(cl.Street()) {
+			jobs[id] = m.rowJSON(id, m.st.Jobs[id], cl.ID())
+		}
+		for _, id := range m.seasonOffer(cl.Street()) { // glitchmas_tree.go
 			jobs[id] = m.rowJSON(id, m.st.Jobs[id], cl.ID())
 		}
 		m.h.SendLocked(cl, map[string]any{"t": "project_street", "street": cl.Street(), "now": m.ms(), "jobs": jobs})

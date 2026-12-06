@@ -134,6 +134,9 @@ func (m *projects) job(id string) (projJob, bool) {
 	if j := m.st.Homes[id]; j != nil {
 		return *j, true
 	}
+	if j := m.st.Seasons[id]; j != nil {
+		return *j, true // G1375: this season's Glitchmas Tree (glitchmas_tree.go)
+	}
 	return projJob{}, false
 }
 
