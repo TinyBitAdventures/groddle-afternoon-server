@@ -453,3 +453,57 @@ func TestTreeAdminStatusScaleSpawnReset(t *testing.T) {
 		t.Fatalf("reset with no told map: %d %v", code, st)
 	}
 }
+
+func TestTreeHungSeedMatchesTheGame(t *testing.T) {
+	// js/glitchmas-tree.js hungSeed / hungFor give the same (tests/glitchmas-tree-slice3.test.js).
+	for _, c := range []struct {
+		id      int64
+		seed    uint32
+		v, spot int
+	}{{0, 299366608, 0, 2}, {1, 316144227, 3, 3}, {7, 416809941, 1, 9}, {99999, 3597401599, 3, 11}} {
+		if s := treeHungSeed("xmas-tree-2026", c.id); s != c.seed {
+			t.Fatalf("seed %d: %d, want %d", c.id, s, c.seed)
+		}
+		if v, spot := treeHungFor("xmas-tree-2026", c.id, nil); v != c.v || spot != c.spot {
+			t.Fatalf("hung %d: %d %d", c.id, v, spot)
+		}
+	}
+}
+
+func TestTreeHelpersHangOneOrnamentEachKeptAndSent(t *testing.T) {
+	r := newTreeRig(t, pacific(2026, time.December, 16, 12, 0), 20)
+	r.m.feat.dev = true
+	const id = "xmas-tree-2026"
+	a := r.player(1, "Ada", treeStreet)
+	b := r.player(2, "Bo", treeStreet)
+	r.do(a, map[string]any{"t": "project_tree_dev", "op": "give", "req": "gx101", "n": 1})
+	r.do(a, map[string]any{"t": "project_tree_dev", "op": "give", "req": "gx101", "n": 1})
+	r.do(b, map[string]any{"t": "project_tree_dev", "op": "give", "req": "gx101", "n": 1})
+	hung := r.m.st.Jobs[id].Hung
+	if len(hung) != 2 || hung[0].ID != 1 || hung[1].ID != 2 || hung[0].Spot == hung[1].Spot || hung[0].Spot < 0 {
+		t.Fatalf("one each, in their own spots: %+v", hung)
+	}
+	if v, spot := treeHungFor(id, 1, nil); hung[0].V != v || hung[0].Spot != spot {
+		t.Fatalf("by the seed: %+v", hung[0])
+	}
+	drain(a)
+	row := lastRow(t, drain(b), id)
+	sent, _ := row["hung"].([]any)
+	if len(sent) != 2 || num(row["hungAll"]) != 2 || sent[1].(map[string]any)["name"] != "Bo" {
+		t.Fatalf("sent with the row: %v", row)
+	}
+	// Past the 22 spots: hung all the same, not drawn.
+	taken := map[int]bool{}
+	for i := 0; i < treeHungSpots; i++ {
+		taken[i] = true
+	}
+	if _, spot := treeHungFor(id, 3, taken); spot != -1 {
+		t.Fatal("all taken: -1")
+	}
+	// Another street's project hangs nothing.
+	other := &projRow{}
+	r.m.treeHang(other, 9, "Cy")
+	if len(other.Hung) != 0 {
+		t.Fatal("only the tree")
+	}
+}

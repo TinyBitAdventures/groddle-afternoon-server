@@ -50,6 +50,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"hash/fnv"
 	"log"
 	"math"
 	"net/http"
@@ -454,6 +455,79 @@ func (m *projects) treeKeepsakes(jobID string, lit bool) {
 	}
 }
 
+// treeOrnament is one helper's own ornament on the tree (G1375 slice 3): its variant (pack 1's A four,
+// js/glitchmas-tree.js HUNG_ORNAMENTS) and its spot (one of the tree's 22 red ornament spots,
+// ORNAMENT_SPOTS; -1 when all were taken: hung, not drawn).
+type treeOrnament struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	V    int    `json:"v"`
+	Spot int    `json:"spot"`
+}
+
+const (
+	treeHungSpots    = 22 // js/glitchmas-tree.js HUNG_MAX (ORNAMENT_SPOTS.length)
+	treeHungVariants = 4  // HUNG_ORNAMENTS
+	treeHungStep     = 7  // HUNG_STEP: coprime with treeHungSpots, so every spot is tried once
+)
+
+// treeHungSeed is FNV-1a (32 bit) of "<job>:<player>", as js/glitchmas-tree.js hungSeed.
+func treeHungSeed(jobID string, player int64) uint32 {
+	f := fnv.New32a()
+	f.Write([]byte(jobID + ":" + strconv.FormatInt(player, 10)))
+	return f.Sum32()
+}
+
+// treeHungFor is a player's variant and the first free spot in their seed's order (-1: all taken).
+func treeHungFor(jobID string, player int64, taken map[int]bool) (v, spot int) {
+	seed := treeHungSeed(jobID, player)
+	spot = -1
+	for k := 0; k < treeHungSpots; k++ {
+		at := int((uint64(seed) + uint64(k*treeHungStep)) % treeHungSpots)
+		if !taken[at] {
+			spot = at
+			break
+		}
+	}
+	return int(seed % treeHungVariants), spot
+}
+
+// treeSeasonJob is the season job a row belongs to, "" for every other row.
+func (m *projects) treeSeasonJob(r *projRow) string {
+	for id := range m.st.Seasons {
+		if m.st.Jobs[id] == r {
+			return id
+		}
+	}
+	return ""
+}
+
+// treeHang hangs a tree helper's own ornament the first time they put anything in (a later gift
+// only keeps their name current): its spot and variant from their seed, so every screen draws the same tree.
+func (m *projects) treeHang(r *projRow, player int64, name string) {
+	if r == nil || player <= 0 {
+		return
+	}
+	job := m.treeSeasonJob(r)
+	if job == "" {
+		return
+	}
+	taken := map[int]bool{}
+	for i := range r.Hung {
+		if r.Hung[i].ID == player {
+			if name != "" {
+				r.Hung[i].Name = name
+			}
+			return
+		}
+		if r.Hung[i].Spot >= 0 {
+			taken[r.Hung[i].Spot] = true
+		}
+	}
+	v, spot := treeHungFor(job, player, taken)
+	r.Hung = append(r.Hung, treeOrnament{ID: player, Name: name, V: v, Spot: spot})
+}
+
 // treeRowJSON adds a seasonal row's lighters (the top 11 over the whole project) and helpers (rowJSON).
 func treeRowJSON(out map[string]any, r *projRow) {
 	all := treeHelpers(r)
@@ -462,6 +536,17 @@ func treeRowJSON(out map[string]any, r *projRow) {
 		top = []projContrib{}
 	}
 	out["lighters"], out["helpers"] = top, len(all)
+	drawn := []treeOrnament{}
+	if r == nil {
+		out["hung"], out["hungAll"] = drawn, 0
+		return
+	}
+	for _, o := range r.Hung {
+		if o.Spot >= 0 {
+			drawn = append(drawn, o)
+		}
+	}
+	out["hung"], out["hungAll"] = drawn, len(r.Hung)
 }
 
 func init() { serviceHandlers["glitchmas_tree"] = adminGlitchmasTree }

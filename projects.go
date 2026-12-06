@@ -306,7 +306,9 @@ type projRow struct {
 	// A Tower floor's (kind "tower"): what each player put in, by class ("$" currants), so a cancel
 	// gives it back to whoever gave it (home_projects.go towerCancel; Austin 2026-12-05).
 	Gave map[int64]map[string]int64 `json:"gave,omitempty"`
-	held map[string]int64           // asked of the ledger, not answered (from gives)
+	// G1375 slice 3: a seasonal tree's helpers' own ornaments, in the order they first helped (glitchmas_tree.go treeHang).
+	Hung []treeOrnament   `json:"hung,omitempty"`
+	held map[string]int64 // asked of the ledger, not answered (from gives)
 }
 
 // projGive is an item or currant contribution the site has been asked to take out of a ledger.
@@ -906,6 +908,7 @@ func (m *projects) contribute(r *projRow, id int64, name string, cost int64, opt
 	if !found {
 		rec.Mine = append(rec.Mine, projContrib{ID: id, Name: name, Cost: cost})
 	}
+	m.treeHang(r, id, name) // G1375 slice 3: a tree's helper hangs an ornament (none on other rows)
 	if option != "" {
 		if rec.Votes == nil {
 			rec.Votes = map[string]int64{}
