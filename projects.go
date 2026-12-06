@@ -1614,6 +1614,7 @@ func (m *projects) rowJSON(jobID string, r *projRow, reader int64) map[string]an
 	}
 	if job.Kind == "season" {
 		out["scale"] = seasonScaleOf(job) // glitchmas_tree.go: the game sizes its board from it
+		treeRowJSON(out, r)               // and hangs the top helpers' ornaments
 	}
 	if r == nil {
 		return out

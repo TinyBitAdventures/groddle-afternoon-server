@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -327,5 +328,123 @@ func TestTreeDevWalksEveryPhaseOnlineOnlyUnderTheDevFlag(t *testing.T) {
 	r.do(b, map[string]any{"t": "project_tree_dev", "op": "fill"})
 	if errs := errorsOf(drain(b)); len(errs) != 1 || errs[0] != projectTextNotHere {
 		t.Fatalf("only on the tree's street: %v", errs)
+	}
+}
+
+func TestTreeKeepsakesOwedToEveryHelperOnceLitOrNot(t *testing.T) {
+	r := newTreeRig(t, pacific(2026, time.December, 16, 12, 0), 20)
+	r.m.feat.dev = true
+	const id = "xmas-tree-2026"
+	a := r.player(1, "Ada", treeStreet)
+	b := r.player(2, "Bo", treeStreet)
+	r.do(a, map[string]any{"t": "project_tree_dev", "op": "fill"})
+	r.do(a, map[string]any{"t": "project_tree_dev", "op": "skip"})
+	r.do(b, map[string]any{"t": "project_tree_dev", "op": "give", "req": "gx201", "n": 3})
+	drain(a)
+	row := lastRow(t, drain(b), id)
+	lighters, _ := row["lighters"].([]any)
+	if len(lighters) != 2 || num(row["helpers"]) != 2 || lighters[0].(map[string]any)["name"] != "Ada" {
+		t.Fatalf("the top helpers over the whole tree, most first: %v %v", row["lighters"], row["helpers"])
+	}
+	r.do(a, map[string]any{"t": "project_tree_dev", "op": "fill"})
+	r.do(a, map[string]any{"t": "project_tree_dev", "op": "skip"})
+	r.do(a, map[string]any{"t": "project_tree_dev", "op": "fill"})
+	if r.m.st.Jobs[id].Done == 0 {
+		t.Fatal("lit")
+	}
+	for _, c := range []*Client{a, b} {
+		got := kinds(drain(c), "project_keepsake")
+		if len(got) != 1 || got[0]["item"] != "glitchmas_tree" || got[0]["badge"] != "gx_tree_lighter" || got[0]["lit"] != true {
+			t.Fatalf("%v: one keepsake and the badge: %v", c, got)
+		}
+		r.do(c, map[string]any{"t": "project_ack", "id": got[0]["id"]})
+	}
+	keepsakes := func() int {
+		n := 0
+		for _, list := range r.m.st.Owed {
+			for _, o := range list {
+				if strings.HasPrefix(o.ID, "job-k-") {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	if keepsakes() != 0 {
+		t.Fatalf("acked: %v", r.m.st.Owed)
+	}
+	r.m.treeKeepsakes(id, true)
+	if keepsakes() != 0 {
+		t.Fatal("once a season: not owed again")
+	}
+}
+
+func TestTreeKeepsakeAtTheSeasonsEndWhenNeverLit(t *testing.T) {
+	r := newTreeRig(t, pacific(2027, time.January, 3, 23, 0), 20)
+	r.m.feat.dev = true
+	const id = "xmas-tree-2026"
+	a := r.player(1, "Ada", treeStreet)
+	r.do(a, map[string]any{"t": "project_tree_dev", "op": "give", "req": "gx101", "n": 2})
+	drain(a)
+	if !r.fire(2 * time.Hour) {
+		t.Fatal("the season ends")
+	}
+	if r.m.st.Seasons[id] != nil {
+		t.Fatal("packed away")
+	}
+	var owed []projOwed
+	for _, o := range r.m.st.Owed[1] {
+		if strings.HasPrefix(o.ID, "job-k-") {
+			owed = append(owed, o)
+		}
+	}
+	if len(owed) != 1 || !strings.Contains(string(owed[0].Msg), `"item":"glitchmas_tree"`) || strings.Contains(string(owed[0].Msg), "gx_tree_lighter") {
+		t.Fatalf("a keepsake, no badge: %v", owed)
+	}
+	if got := kinds(drain(a), "project_keepsake"); len(got) != 1 || got[0]["lit"] != false {
+		t.Fatalf("sent while online: %v", got)
+	}
+}
+
+func TestTreeAdminStatusScaleSpawnReset(t *testing.T) {
+	r := newTreeRig(t, pacific(2026, time.December, 16, 12, 0), 20)
+	call := func(body string) (int, map[string]any) {
+		t.Helper()
+		code, out := serviceHandlers["glitchmas_tree"](r.hub, []byte(body))
+		b, _ := json.Marshal(out)
+		var m map[string]any
+		_ = json.Unmarshal(b, &m)
+		return code, m
+	}
+	a := r.player(1, "Ada", treeStreet)
+	const id = "xmas-tree-2026"
+	if code, st := call(`{"op":"status"}`); code != 200 || st["job"] != id || st["season"] != true || st["scalable"] != true {
+		t.Fatalf("status: %d %v", code, st)
+	}
+	if _, st := call(`{"op":"scale","scale":1.5}`); st["scale"] != 1.5 || r.m.st.Seasons[id].Scale != 1.5 {
+		t.Fatalf("sized before anything is in: %v", st)
+	}
+	if code, _ := call(`{"op":"scale","scale":3}`); code != 400 {
+		t.Fatal("0.5 to 2 only")
+	}
+	r.m.feat.dev = true
+	r.do(a, map[string]any{"t": "project_tree_dev", "op": "give", "req": "gx101", "n": 1})
+	if _, st := call(`{"op":"scale","scale":1}`); st["status"] != "started" || r.m.st.Seasons[id].Scale != 1.5 {
+		t.Fatalf("never resized once started: %v", st)
+	}
+	if _, st := call(`{"op":"reset"}`); r.m.st.Jobs[id] != nil || st["helpers"] != float64(0) {
+		t.Fatalf("reset: %v", st)
+	}
+	r.m.treeWake()
+	if r.said(treeTextSpawn) != 1 {
+		t.Fatalf("a reset tells Global nothing again: %v", r.global)
+	}
+	if code, st := call(`{"op":"bogus"}`); code != 400 {
+		t.Fatalf("unknown op: %v", st)
+	}
+	// Spawn: a missed timer.
+	delete(r.m.st.Seasons, id)
+	if _, st := call(`{"op":"spawn"}`); st["job"] != id {
+		t.Fatalf("spawned: %v", st)
 	}
 }

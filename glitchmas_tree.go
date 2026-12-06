@@ -21,7 +21,15 @@ package main
 //   - Its three phases are a Groddle day apart (the table's delays, 14,400 s).
 //   - Global hears it at the spawn, as each of the first two phases is done, and when it is lit,
 //     each once (SeasonTold, kept in the state file).
-//   - Done, it opens no road and rests no street, and it never takes the featured slot (slice 2).
+//   - Done, it opens no road and rests no street, and it never takes the featured slot.
+//   - Keepsakes (slice 2, Austin's pick 7): every helper is owed the felt Glitchmas Tree (item
+//     glitchmas_tree) once a season, when the tree is lit, or at the season's end when it never was;
+//     a lit tree's helpers also get the Tree Lighter badge (gx_tree_lighter). Each rides the owed queue
+//     (project_keepsake, acked with project_ack) so a player offline then gets it at their next
+//     connect; SeasonTold "<job>/kept/<player>" keeps it to once. The game puts the item in the pack
+//     (its save), as every project reward that is not a ledger item.
+//   - Its row carries "lighters" (the top 11 over all three phases, by base cost) and "helpers" (how
+//     many put anything in): the top 11's ornaments hang on the tree and its Look names them.
 //
 // QA (GRODDLE_PROJECTS_DEV=1 only, as project_featured_dev): {"t":"project_tree_dev","op":…} on the
 // tree's street, so one reviewer can walk every phase online alone (the game's ?qa=glitchmas panel):
@@ -31,6 +39,11 @@ package main
 //	{"op":"skip"}                       the delay before the next phase skipped
 //	{"op":"reset","scale":1.5}          the row cleared and the lines unsaid; the size set when given (0.5 to 2)
 //
+// Admin (the console's Glitchmas Tree card, site src/AdminGlitchmasTree.php, signed as every admin call:
+// admin.go): POST /realtime/v1/glitchmas_tree {"op":"status"|"scale"|"spawn"|"reset","scale":1.2}.
+// status says how the tree stands; scale sets the size while phase 1 has nothing in it yet (0.5 to 2);
+// spawn makes this season's tree now (a missed timer); reset clears its row and lines (start again).
+//
 // -glitchmas-tree=false holds it back (no tree is made; one made already stays until its season ends).
 
 import (
@@ -39,7 +52,10 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"net/http"
 	"sort"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -50,6 +66,9 @@ const (
 	treeScaleMin   = 0.5
 	treeScaleMax   = 2.0
 	treeSwag       = 11 // a swag of bulbs: amounts in elevens stay in elevens
+	treeLighters   = 11 // the top helpers whose ornaments hang on the tree
+	treeKeepsake   = "glitchmas_tree"
+	treeBadge      = "gx_tree_lighter"
 )
 
 // Global's lines (the game's js/glitchmas-tree.js TREE_GLOBAL; ours, no dashes).
@@ -58,6 +77,9 @@ const (
 	treeTextStood   = "The Glitchmas Tree stands in Groddle Forest Junction! Trimming starts in a Groddle day."
 	treeTextTrimmed = "The Glitchmas Tree is trimmed! Stringing the lights starts in a Groddle day: bring Bulbs."
 	treeTextLit     = "The Glitchmas Tree in Groddle Forest Junction is lit! Merry Glitchmas, everyone."
+	// The keepsake's card (the game's TREE_TEXT.keepsake / keepsakeUnlit).
+	treeTextKeptLit   = "Thank you for helping light the Glitchmas Tree! A little felt Glitchmas Tree for your home came with the post."
+	treeTextKeptUnlit = "The Glitchmas Tree was packed away before it was lit, but thank you for helping! A little felt Glitchmas Tree for your home came with the post."
 )
 
 var glitchmasTreeFlag = flag.Bool("glitchmas-tree", true, "make the Glitchmas Tree project on Groddle Forest Junction each Glitchmas (December 12 to January 3); false holds it back")
@@ -199,6 +221,9 @@ func (m *projects) treeWake() {
 	changed := false
 	for id := range m.st.Seasons {
 		if id != want {
+			if r := m.st.Jobs[id]; r != nil && r.Done == 0 {
+				m.treeKeepsakes(id, false) // never lit: the helpers still get their keepsake (no badge)
+			}
 			delete(m.st.Seasons, id)
 			delete(m.st.Jobs, id)
 			for k := range m.st.SeasonTold {
@@ -263,6 +288,7 @@ func (m *projects) seasonPhaseDone(jobID string, phase int, final bool) {
 	switch {
 	case final:
 		m.treeSay(jobID, "lit", treeTextLit)
+		m.treeKeepsakes(jobID, true)
 	case phase == 0:
 		m.treeSay(jobID, "stood", treeTextStood)
 	case phase == 1:
@@ -317,8 +343,10 @@ func (m *projects) treeDev(cl *Client, frame json.RawMessage) {
 	switch msg.Op {
 	case "reset":
 		delete(m.st.Jobs, id)
-		for _, k := range []string{"spawn", "stood", "trimmed", "lit"} {
-			delete(m.st.SeasonTold, id+"/"+k)
+		for k := range m.st.SeasonTold {
+			if strings.HasPrefix(k, id+"/") {
+				delete(m.st.SeasonTold, k)
+			}
 		}
 		if msg.Scale >= treeScaleMin && msg.Scale <= treeScaleMax {
 			m.st.Seasons[id].Scale = math.Round(msg.Scale*100) / 100
@@ -357,4 +385,169 @@ func (m *projects) treeDev(cl *Client, frame json.RawMessage) {
 	}
 	m.save()
 	m.broadcast(id)
+}
+
+// treeHelpers is everyone who put anything into a tree, over all its phases, by base cost (most
+// first; a tie keeps who came first).
+func treeHelpers(r *projRow) []projContrib {
+	if r == nil {
+		return nil
+	}
+	at := map[int64]int{}
+	var out []projContrib
+	for _, rec := range r.Per {
+		for _, c := range rec.Mine {
+			if c.ID == 0 || c.Cost <= 0 {
+				continue
+			}
+			if i, ok := at[c.ID]; ok {
+				out[i].Cost += c.Cost
+				if c.Name != "" {
+					out[i].Name = c.Name
+				}
+				continue
+			}
+			at[c.ID] = len(out)
+			out = append(out, c)
+		}
+	}
+	sort.SliceStable(out, func(a, b int) bool { return out[a].Cost > out[b].Cost })
+	return out
+}
+
+// treeKeepsakeID is the owed message's id for a season's keepsake to one player (fixed, so it is owed once).
+func treeKeepsakeID(jobID string, player int64) string {
+	return "job-k-" + jobID + "-" + strconv.FormatInt(player, 10)
+}
+
+// treeKeepsakes owes every helper of the tree its keepsake (and, lit, the Tree Lighter badge), once a season each.
+func (m *projects) treeKeepsakes(jobID string, lit bool) {
+	helpers := treeHelpers(m.st.Jobs[jobID])
+	if len(helpers) == 0 {
+		return
+	}
+	year := strings.TrimPrefix(jobID, "xmas-tree-")
+	text := treeTextKeptUnlit
+	if lit {
+		text = treeTextKeptLit
+	}
+	if m.st.SeasonTold == nil {
+		m.st.SeasonTold = map[string]bool{}
+	}
+	n := 0
+	for _, c := range helpers {
+		key := jobID + "/kept/" + strconv.FormatInt(c.ID, 10)
+		if m.st.SeasonTold[key] {
+			continue
+		}
+		m.st.SeasonTold[key] = true
+		msg := map[string]any{"t": "project_keepsake", "id": treeKeepsakeID(jobID, c.ID), "job": jobID, "season": year, "item": treeKeepsake, "lit": lit, "text": text}
+		if lit {
+			msg["badge"] = treeBadge
+		}
+		m.owe(c.ID, treeKeepsakeID(jobID, c.ID), msg)
+		n++
+	}
+	if n > 0 {
+		log.Printf("glitchmas tree: %s keepsakes owed to %d helpers (lit %v)", jobID, n, lit)
+		m.save()
+	}
+}
+
+// treeRowJSON adds a seasonal row's lighters (the top 11 over the whole project) and helpers (rowJSON).
+func treeRowJSON(out map[string]any, r *projRow) {
+	all := treeHelpers(r)
+	top := all[:min(treeLighters, len(all))]
+	if top == nil {
+		top = []projContrib{}
+	}
+	out["lighters"], out["helpers"] = top, len(all)
+}
+
+func init() { serviceHandlers["glitchmas_tree"] = adminGlitchmasTree }
+
+// treeStatus is how this season's tree stands, for the console.
+func (m *projects) treeStatus() map[string]any {
+	now := m.h.Now()
+	out := map[string]any{"status": "ok", "season": glitchmasOn(now), "enabled": treeEnabled(), "job": ""}
+	for id, j := range m.st.Seasons {
+		out["job"], out["scale"], out["street"] = id, seasonScaleOf(*j), j.Street
+		r := m.st.Jobs[id]
+		phase, done, bulbs := 0, int64(0), int64(0)
+		if r != nil {
+			phase, done, bulbs = r.Phase, r.Done, r.Got["gx305"]
+		}
+		helpers := treeHelpers(r)
+		out["phase"], out["phases"], out["done"], out["bulbs"], out["helpers"] = phase+1, len(j.Phases), done, bulbs, len(helpers)
+		out["ready"] = int64(0)
+		if r != nil {
+			out["ready"] = r.Ready
+		}
+		out["scalable"] = r == nil || (r.Phase == 0 && r.Done == 0 && len(helpers) == 0)
+	}
+	return out
+}
+
+func adminGlitchmasTree(h *Hub, body []byte) (int, any) {
+	var c struct {
+		Op    string  `json:"op"`
+		Scale float64 `json:"scale"`
+	}
+	if json.Unmarshal(body, &c) != nil {
+		return http.StatusBadRequest, adminBad
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	m, _ := h.provided["projects.self"].(*projects)
+	if m == nil {
+		return http.StatusOK, statusOf("none")
+	}
+	id := ""
+	for j := range m.st.Seasons {
+		id = j
+	}
+	switch c.Op {
+	case "", "status":
+	case "spawn":
+		if !treeEnabled() {
+			return http.StatusOK, statusOf("held")
+		}
+		if !glitchmasOn(m.h.Now()) {
+			return http.StatusOK, statusOf("off-season")
+		}
+		m.treeWake()
+		log.Printf("glitchmas tree: spawn asked by an admin (%s)", m.treeStatus()["job"])
+	case "scale":
+		st := m.treeStatus()
+		if id == "" {
+			return http.StatusOK, statusOf("none")
+		}
+		if st["scalable"] != true {
+			return http.StatusOK, statusOf("started")
+		}
+		if c.Scale < treeScaleMin || c.Scale > treeScaleMax {
+			return http.StatusBadRequest, adminBad
+		}
+		m.st.Seasons[id].Scale = math.Round(c.Scale*100) / 100
+		log.Printf("glitchmas tree: %s sized %.2fx by an admin", id, m.st.Seasons[id].Scale)
+		m.save()
+		m.broadcast(id)
+	case "reset":
+		if id == "" {
+			return http.StatusOK, statusOf("none")
+		}
+		delete(m.st.Jobs, id)
+		for k := range m.st.SeasonTold {
+			if strings.HasPrefix(k, id+"/") && !strings.HasPrefix(k, id+"/kept/") {
+				delete(m.st.SeasonTold, k)
+			}
+		}
+		m.st.SeasonTold[id+"/spawn"] = true // reset is not a new season: Global is not told again
+		log.Printf("glitchmas tree: %s reset by an admin", id)
+		m.save()
+		m.broadcast(id)
+	default:
+		return http.StatusBadRequest, adminBad
+	}
+	return http.StatusOK, m.treeStatus()
 }
