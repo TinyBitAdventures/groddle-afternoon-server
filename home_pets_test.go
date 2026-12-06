@@ -104,6 +104,11 @@ func TestPetsOnlyOnLotBlocks(t *testing.T) {
 		send(r.hub, ada, map[string]any{"t": "pets_put", "street": street, "rows": petRows(pig("a1", 600, ""))})
 		noneOf(t, ada, "pets_put_ok")
 	}
+	// A connect sends every block at once: each is kept.
+	send(r.hub, ada, map[string]any{"t": "pets_put", "street": petsBlock2, "rows": petRows(pig("a1", 600, ""))})
+	if ok := lastOf(t, ada, "pets_put_ok"); ok["street"] != petsBlock2 {
+		t.Fatalf("second block at once %v", ok)
+	}
 	// The block's other tsid prefix is the same block.
 	r.tick()
 	send(r.hub, ada, map[string]any{"t": "pets_put", "street": "L" + petsBlock[1:], "rows": petRows(pig("a1", 600, ""))})

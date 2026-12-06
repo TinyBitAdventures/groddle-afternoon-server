@@ -96,10 +96,16 @@ type homePets struct {
 	h      *Hub
 	blocks map[string]bool                // lot block streets (data/quarters.json kind "lot"), by their tsid without its first letter
 	kept   map[string]map[int64]*petOwner // block (G tsid) -> owner -> animals
-	putAt  map[int64]time.Time
+	putAt  map[petPutKey]time.Time
 	actAt  map[int64]time.Time
 	path   string
 	saveAt bool
+}
+
+// petPutKey: one player's puts on one block (a connect sends every block at once).
+type petPutKey struct {
+	id    int64
+	block string
 }
 
 type petsFile struct {
@@ -110,7 +116,7 @@ type petsFile struct {
 func init() { modules = append(modules, newHomePets) }
 
 func newHomePets(h *Hub) Module {
-	m := &homePets{h: h, blocks: map[string]bool{}, kept: map[string]map[int64]*petOwner{}, putAt: map[int64]time.Time{}, actAt: map[int64]time.Time{}}
+	m := &homePets{h: h, blocks: map[string]bool{}, kept: map[string]map[int64]*petOwner{}, putAt: map[petPutKey]time.Time{}, actAt: map[int64]time.Time{}}
 	for street, s := range parseQuarterData(quartersJSON).Streets {
 		if s.Kind != "apartment" && len(street) > 1 {
 			m.blocks[street[1:]] = true
@@ -134,7 +140,11 @@ func (m *homePets) Register(r *Registry) {
 		}
 	})
 	r.OnDisconnect(func(cl *Client) {
-		delete(m.putAt, cl.ID())
+		for k := range m.putAt {
+			if k.id == cl.ID() {
+				delete(m.putAt, k)
+			}
+		}
 		delete(m.actAt, cl.ID())
 	})
 	r.OnShutdown(func() { m.save() })
@@ -210,12 +220,13 @@ func (m *homePets) put(cl *Client, frame json.RawMessage) {
 		return
 	}
 	now := m.h.Now()
-	if last, ok := m.putAt[cl.ID()]; ok && now.Sub(last) < petsPutEvery {
+	key := petPutKey{cl.ID(), block}
+	if last, ok := m.putAt[key]; ok && now.Sub(last) < petsPutEvery {
 		// Too fast: the page sends its whole set again on its next change or connect, and an
 		// unanswered put is sent again (no pets_put_ok).
 		return
 	}
-	m.putAt[cl.ID()] = now
+	m.putAt[key] = now
 	rows := cleanPetRows(f.Rows)
 	owners := m.kept[block]
 	if !m.store(block, cl.ID(), cl.Name(), rows, now) {
