@@ -29,7 +29,7 @@ type homesRig struct {
 }
 
 func newHomesRig(t *testing.T) *homesRig {
-	r := &homesRig{t: t, now: time.Unix(1_700_000_000, 0), ign: &fakeIgnores{ign: map[[2]int64]bool{}}, quart: &fakeQuarter{held: map[string]int{}}}
+	r := &homesRig{t: t, now: time.Unix(1_700_000_000, 0), ign: &fakeIgnores{ign: map[[2]int64]bool{}}, quart: &fakeQuarter{held: map[string]int{}, kinds: map[string]string{}}}
 	savedSecret := homesSecretForTest
 	homesSecretForTest = homesTestSecret
 	saved := modules
@@ -102,13 +102,23 @@ func (r *homesRig) atDoor(cl *Client, owner int64) {
 	drain(cl)
 }
 
-// fakeQuarter stands in for quarter.go's quarter.heldOn: {street, owner} -> the door they hold there, on an apartment floor.
-type fakeQuarter struct{ held map[string]int }
+// fakeQuarter stands in for quarter.go's quarter.heldOn: {street, owner} -> the door they hold there, and
+// the street's kind (kinds[street], else an apartment floor).
+type fakeQuarter struct {
+	held  map[string]int
+	kinds map[string]string
+}
 
 func (f *fakeQuarter) Register(r *Registry) {
-	r.Provide("quarter.heldOn", func(street string, owner int64) (int, bool) {
+	r.Provide("quarter.heldOn", func(street string, owner int64) (int, string) {
 		lot := f.held[street+"#"+strconv.FormatInt(owner, 10)]
-		return lot, lot > 0
+		if lot <= 0 {
+			return 0, ""
+		}
+		if k := f.kinds[street]; k != "" {
+			return lot, k
+		}
+		return lot, "apartment"
 	})
 }
 
