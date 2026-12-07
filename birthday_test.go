@@ -83,8 +83,8 @@ func TestBirthdayCapturesEveryoneOnlineAtTheStart(t *testing.T) {
 	if !strings.HasPrefix(street, partySpaceStreet) || len(street) != len(partySpaceStreet)+16 {
 		t.Fatalf("street %q is not a Party Space instance", street)
 	}
-	if ev["left_ms"].(float64) != float64(30*time.Minute/time.Millisecond) {
-		t.Fatalf("30 minutes: %v", ev["left_ms"])
+	if ev["left_ms"].(float64) != float64(10*time.Minute/time.Millisecond) || ev["minutes"].(float64) != 10 {
+		t.Fatalf("10 minutes by default: %v %v", ev["left_ms"], ev["minutes"])
 	}
 	for _, cl := range []*Client{a, b, c} {
 		m := bdayOf(t, drain(cl))
@@ -145,7 +145,7 @@ func TestBirthdayWarnsAtFiveAndOneMinuteAndPutsEveryoneOutAtTheEnd(t *testing.T)
 	r := newBdayRig(t)
 	a, b := r.connect(1, "Ada"), r.connect(2, "Bo")
 	r.join(b, "GSTREET1")
-	out := r.start(`{"name":"Flask"}`)
+	out := r.start(`{"name":"Flask","minutes":30}`)
 	street := out["event"].(map[string]any)["street"].(string)
 	r.join(a, street)
 	drain(a)
@@ -181,9 +181,50 @@ func TestBirthdayWarnsAtFiveAndOneMinuteAndPutsEveryoneOutAtTheEnd(t *testing.T)
 	if code, _ := bdayEndService(r.hub, []byte(`{}`)); code != 200 || r.b.ev != nil {
 		t.Fatal("ended")
 	}
-	// A sign-in after the end is not captured.
-	if len(kinds(drain(r.connect(5, "Eve")), "bday_event")) != 0 {
+	// A sign-in after the end is not captured; a page that kept the event asks and hears there is none.
+	e := r.connect(5, "Eve")
+	if len(kinds(drain(e), "bday_event")) != 0 {
 		t.Fatal("nothing after the end")
+	}
+	r.do(e, map[string]any{"t": "bday_sync"})
+	if m := bdayOf(t, drain(e)); m["event"] != nil {
+		t.Fatalf("sync after the end: %v", m)
+	}
+}
+
+func TestBirthdayLengthsAndTheWarningsScale(t *testing.T) {
+	r := newBdayRig(t)
+	a := r.connect(1, "Ada")
+	out := r.start(`{"name":"Flask","minutes":5}`)
+	street := out["event"].(map[string]any)["street"].(string)
+	r.join(a, street)
+	drain(a)
+	// A 5-minute party: no five-minute warning, the one-minute one, then the end.
+	if n := r.fire(4 * time.Minute); n != 1 {
+		t.Fatalf("timers due by 4 min: %d", n)
+	}
+	if m := bdayOf(t, drain(a)); m["text"] != bdayTextWarning1 {
+		t.Fatalf("only the 1-minute warning: %v", m)
+	}
+	r.fire(5 * time.Minute)
+	drain(a)
+	if r.b.ev != nil {
+		t.Fatal("over at 5 minutes")
+	}
+	// Only the console's lengths; anything else is 10.
+	for in, want := range map[string]float64{`15`: 15, `30`: 30, `7`: 10, `600`: 10, `0`: 10} {
+		ev := r.start(`{"name":"Flask","minutes":` + in + `}`)["event"].(map[string]any)
+		if ev["minutes"].(float64) != want {
+			t.Fatalf("minutes %s: %v", in, ev["minutes"])
+		}
+		bdayEndService(r.hub, []byte(`{}`))
+	}
+	// The console's status names who is inside.
+	r.start(`{"name":"Flask"}`)
+	r.join(a, r.b.ev.Street)
+	_, st := bdayStatusService(r.hub, []byte(`{}`))
+	if g := st.(map[string]any)["guests"].([]string); len(g) != 1 || g[0] != "Ada" {
+		t.Fatalf("guests: %v", st)
 	}
 }
 

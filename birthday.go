@@ -4,7 +4,8 @@ package main
 // console (groddle-afternoon-site src/AdminBirthday.php, manage_options only) for a player's
 // birthday. It is a Party Space instance (party_spaces.go): one shared street PARTY_<ID>, drawn by
 // the game as the birthday room (js/birthday-party.js, the Interrogation room's shell), with one
-// clock, the five-minute warning (and ours at one minute), and the end that puts everyone out.
+// clock (10 minutes unless the console picks 5, 15 or 30), a warning at one minute (and at five
+// when the party is longer than that), and the end that puts everyone out.
 // Glitch had no "summon everyone" (GSJS admin.js has broadcastGodMessage and per-player
 // teleports, players/inc_admin.js adminTeleport); this is ours.
 //
@@ -25,15 +26,16 @@ package main
 //
 // Site to server (signed, teleport.go serviceHandlers):
 //
-//	birthday_start {"name":"Flask","message":"…","gifts":[{"c":"pumpkin_pie","n":1}],"by":"Austin","minutes":30}
+//	birthday_start {"name":"Flask","message":"…","gifts":[{"c":"pumpkin_pie","n":1}],"by":"Austin","minutes":10}
 //	               200 {"status":"started","event":View,"captured":3} | {"status":"going","event":View}
 //	birthday_end   {}  200 {"status":"ended"} | {"status":"none"}
-//	birthday       {}  200 {"status":"ok","event":View|null,"inside":2,"left":1}
+//	birthday       {}  200 {"status":"ok","event":View|null,"inside":2,"guests":["Ada","Bo"],"left":1}
 //
 // Client to server:
 //
 //	{"t":"bday_leave"}
 //	{"t":"bday_gift","c":"pumpkin_pie"}
+//	{"t":"bday_sync"}                 a page that kept an event in its save asks how it stands
 //	{"t":"bday_dev","expire_in":20}   QA only, GRODDLE_BDAY_DEV=1
 //
 // Server to client:
@@ -42,7 +44,7 @@ package main
 //	{"t":"bday_gift_refused","c":"…","why":"taken|gift|room|left|over|slow|ledger","text":"…"}
 //	{"t":"admin_give","op":"admin-give-<16 hex>","items":[{"c":"…","n":1}],"currants":0,"text":"You took …"}
 //
-// View is {"id","street":"PARTY_<ID>","name","message","gifts":[{c,n}],"by","left_ms","warned":[300,60]}.
+// View is {"id","street":"PARTY_<ID>","name","message","gifts":[{c,n}],"by","minutes","left_ms","warned":[300,60]}.
 
 import (
 	"crypto/rand"
@@ -63,8 +65,7 @@ import (
 )
 
 const (
-	bdayDuration   = 30 * time.Minute
-	bdayMaxMinutes = 120
+	bdayDuration   = 10 * time.Minute
 	bdayNameMax    = 32
 	bdayMessageMax = 140
 	bdayGiftsMax   = 12
@@ -98,6 +99,7 @@ type bdayEvent struct {
 	Message string     `json:"message"`
 	Gifts   []bdayGift `json:"gifts"`
 	By      string     `json:"by"`
+	Minutes int        `json:"minutes"`
 	Expires time.Time  `json:"expires"`
 	Warned  []int      `json:"warned"`
 	// Left: who went out (never captured again); Taken: each player's gifts.
@@ -159,6 +161,8 @@ func (m *birthday) Register(r *Registry) {
 	r.Provide("birthday.owns", func(street string) bool { return m.ev != nil && street == m.ev.Street })
 	r.Handle("bday_leave", m.leave)
 	r.Handle("bday_gift", m.gift)
+	// bday_sync: a page that kept an event in its save asks how it stands (none: it ended meanwhile).
+	r.Handle("bday_sync", func(cl *Client, _ json.RawMessage) { m.tell(cl, "sync") })
 	if m.dev {
 		r.Handle("bday_dev", m.devExpire)
 	}
@@ -242,7 +246,7 @@ func (m *birthday) view() map[string]any {
 		warned = []int{}
 	}
 	return map[string]any{"id": ev.ID, "street": ev.Street, "name": ev.Name, "message": ev.Message, "gifts": ev.Gifts,
-		"by": ev.By, "left_ms": left.Milliseconds(), "warned": warned}
+		"by": ev.By, "minutes": ev.Minutes, "left_ms": left.Milliseconds(), "warned": warned}
 }
 
 // tell is bday_event to one player: the event as they stand in it (captured unless they left).
@@ -282,14 +286,14 @@ func (m *birthday) start(name, message, by string, gifts []bdayGift, minutes int
 		return map[string]any{"status": "going", "event": m.view()}, false
 	}
 	dur := bdayDuration
-	if minutes > 0 {
-		dur = time.Duration(min(minutes, bdayMaxMinutes)) * time.Minute
+	if bdayLengthOK(minutes) {
+		dur = time.Duration(minutes) * time.Minute
 	}
 	b := make([]byte, 8)
 	rand.Read(b)
 	id := hex.EncodeToString(b)
 	m.ev = &bdayEvent{ID: id, Street: partySpaceStreet + strings.ToUpper(id), Name: name, Message: message, Gifts: gifts, By: by,
-		Expires: m.h.Now().Add(dur)}
+		Minutes: int(dur / time.Minute), Expires: m.h.Now().Add(dur)}
 	m.fill()
 	m.schedule()
 	n := m.tellAll("started")
@@ -304,7 +308,8 @@ func (m *birthday) schedule() {
 	left := ev.Expires.Sub(m.h.Now())
 	for _, w := range bdayWarnings {
 		secs := int(w / time.Second)
-		if left <= w || containsInt(ev.Warned, secs) {
+		// The five-minute warning is for a party longer than five minutes (a 5-minute one starts there).
+		if left <= w || containsInt(ev.Warned, secs) || (ev.Minutes > 0 && w >= time.Duration(ev.Minutes)*time.Minute) {
 			continue
 		}
 		m.timers = append(m.timers, m.h.After(left-w, func() {
@@ -582,7 +587,20 @@ func bdayStatusService(h *Hub, body []byte) (int, any) {
 	if m == nil || m.ev == nil {
 		return http.StatusOK, map[string]any{"status": "ok", "event": nil}
 	}
-	return http.StatusOK, map[string]any{"status": "ok", "event": m.view(), "inside": len(h.StreetLocked(m.ev.Street)), "left": len(m.ev.Left)}
+	room := h.StreetLocked(m.ev.Street)
+	guests := make([]string, 0, len(room))
+	for _, cl := range room {
+		guests = append(guests, cl.Name())
+	}
+	sort.Strings(guests)
+	return http.StatusOK, map[string]any{"status": "ok", "event": m.view(), "inside": len(room), "guests": guests, "left": len(m.ev.Left)}
+}
+
+// bdayLengths: the console's choices (minutes); anything else is the 10-minute default.
+var bdayLengths = []int{5, 10, 15, 30}
+
+func bdayLengthOK(minutes int) bool {
+	return containsInt(bdayLengths, minutes)
 }
 
 func containsInt(list []int, v int) bool {
