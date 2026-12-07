@@ -20,10 +20,9 @@ package main
 // gives up (or the block the sender stands on names it; with one home held, that one; with several
 // and none named, "which").
 //
-// Treehouses (ours, Austin 2026-12-06) sell from today's listing only (treehouse_listing.go): a
-// deterministic daily pick of a few treehouse lots. A claim of a treehouse lot is judged as any other,
-// then refused "unlisted" unless the lot is listed and unsold today. The site sends each row's claim
-// time (`at`, unix seconds), so a lot sold today keeps its slot in the listing as sold.
+// Treehouses (ours, Austin 2026-12-06): every treehouse lot nobody holds is for sale (Austin 2026-12-07: no
+// daily limit; treehouse_listing.go), and a claim of one is judged as any other lot's. The site sends each
+// row's claim time (`at`, unix seconds), so the listing can name the lots sold today.
 //
 // The site keeps the claims (groddle-afternoon-site src/Quarter.php, table groddle_quarter_lots,
 // one row per lot, one lot per player by its keys); this module holds the same table for the
@@ -38,12 +37,12 @@ package main
 //	{"t":"quarter_claim","lot":1105}   on the block, a lot it has
 //	{"t":"quarter_release","kind"?:"lot"|"apartment"|"treehouse"}   the sender's home of that kind, wherever it is
 //	                                   (no kind: the kind of the block the sender stands on, else the only home held)
-//	{"t":"treehouse_listing"}          today's treehouse listing (treehouse_listing.go)
+//	{"t":"treehouse_listing"}          the treehouse listing (treehouse_listing.go)
 //
 // Server to client:
 //
 //	{"t":"quarter_lots","street":"GQR…","lots":[{"lot":1105,"owner":{"id":7,"name":"Ada"}}]}   after each join of a block, and to the block after each change
-//	{"t":"quarter_claimed","op":"quarter-…","lot":1105,"status":"settled"|"refused","why":"lot|taken|have|unlisted|currants|no_home|newxp|busy|off","text":"…","currants":4000}
+//	{"t":"quarter_claimed","op":"quarter-…","lot":1105,"status":"settled"|"refused","why":"lot|taken|have|currants|no_home|newxp|busy|off","text":"…","currants":4000}
 //	{"t":"quarter_released","op":"quarter-…","lot":1105,"status":"settled"|"refused","why":"none|which|busy|off","text":"…","currants":3200}
 //	{"t":"treehouse_listing","day":D,"listed":[{"street":"GTRDW…","lot":1105}],"sold":[…],"endsIn":ms}   asked, on joining a
 //	                                   treehouse block, and to every treehouse block after a treehouse lot's owner changes
@@ -90,7 +89,6 @@ const (
 	quarterTextHaveApartment = "This location is for sale. You already own an apartment, which you'll need to sell before you can buy a new one."  // inc_houses.js:344, the kind named
 	quarterTextHaveTreehouse = "This location is for sale. You already own a treehouse, which you'll need to sell before you can buy a new one."   // inc_houses.js:344, the kind named
 	quarterTextWhich         = "Say which home to give up: your Quarter lot, your apartment or your treehouse."                                    // ours
-	quarterTextUnlisted      = "That treehouse isn't for sale today."                                                                              // ours (today's listing)
 	quarterTextCurrants      = "Not enough currants!"                                                                                              // inc_pols.js:83 (the site's refusal; the site sends its own words)
 	quarterTextLot           = "There is no lot like that here."                                                                                   // ours
 	quarterTextNone          = "You don't have a lot in the Quarter."                                                                              // ours
@@ -327,7 +325,7 @@ func (m *quarter) lotOf(id int64, kind string) (string, int) {
 
 // setTable takes the site's whole table; it answers the blocks whose owners changed. A row without its
 // claim time keeps the one held here for the same owner, else (live: a change seen as it happened, not
-// the load) is taken as claimed now, so a treehouse sold here keeps its slot in today's listing.
+// the load) is taken as claimed now, so a treehouse sold here shows as sold today in the listing.
 func (m *quarter) setTable(rows []quarterRow, live bool) []string {
 	next := map[string]map[int]*quarterHold{}
 	seen := map[string]bool{} // "owner#kind": one of each kind
@@ -449,8 +447,6 @@ func quarterText(why string) string {
 		return quarterTextTaken
 	case "have":
 		return quarterTextHave
-	case "unlisted":
-		return quarterTextUnlisted
 	case "currants":
 		return quarterTextCurrants
 	case "which":
@@ -524,11 +520,6 @@ func (m *quarter) claimFrame(cl *Client, frame json.RawMessage) {
 			text = quarterHaveText(m.kindOf(street))
 		}
 		m.answer(cl, "quarter_claimed", "", msg.Lot, "refused", why, text)
-		return
-	}
-	// A treehouse sells from today's listing only (ours): judged as any lot, then refused unless listed and unsold.
-	if m.kindOf(street) == quarterKindTreehouse && !m.forSaleToday(street, msg.Lot) {
-		m.answer(cl, "quarter_claimed", "", msg.Lot, "refused", "unlisted", quarterTextUnlisted)
 		return
 	}
 	call := quarterCall{Op: "quarter-" + m.newID(), ID: id, Street: street, Lot: msg.Lot}
@@ -664,7 +655,7 @@ func (m *quarter) settle(id int64, kind string, call quarterCall, a quarterAnswe
 		m.h.BroadcastStreetLocked(street, m.lotsMsg(street), 0)
 		trees = trees || m.kindOf(street) == quarterKindTreehouse
 	}
-	// A treehouse's owner changed: every treehouse block hears today's listing again.
+	// A treehouse's owner changed: every treehouse block hears the listing again.
 	if trees {
 		m.broadcastListing()
 	}
