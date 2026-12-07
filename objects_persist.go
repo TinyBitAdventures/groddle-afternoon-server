@@ -114,6 +114,8 @@ type objFile struct {
 	// start when it is first read.
 	GuanoStart int64            `json:"guanoStart,omitempty"`
 	GuanoAt    map[string]int64 `json:"guanoAt,omitempty"`
+	// Each player's harvests of each street tree today (objects_harvests.go); another day's are dropped on load.
+	Harvests *harvestRec `json:"harvests,omitempty"`
 }
 
 func msOf(t time.Time) int64 {
@@ -313,6 +315,7 @@ func (o *objects) load() error {
 	}
 	n, dead, dropped := 0, 0, 0
 	o.capturesLoad(f.Captures)
+	o.harvestsLoad(f.Harvests)
 	if f.GuanoStart > 0 {
 		o.guanoStart = timeOf(f.GuanoStart)
 		for street, at := range f.GuanoAt {
@@ -478,7 +481,7 @@ func (o *objects) save() bool {
 	if o.path == "" {
 		return true
 	}
-	f := objFile{V: 1, Streets: map[string]map[string]*objRec{}, Captures: o.capturesRecord(), GuanoStart: msOf(o.guanoStart)}
+	f := objFile{V: 1, Streets: map[string]map[string]*objRec{}, Captures: o.capturesRecord(), GuanoStart: msOf(o.guanoStart), Harvests: o.harvestsRecord()}
 	for street, at := range o.guanoAt {
 		if partyInstance(street) {
 			continue
