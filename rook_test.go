@@ -768,3 +768,53 @@ func TestRookReviveCountsDosesInProgress(t *testing.T) {
 		t.Fatalf("a fresh start after the holds ran out: %q", code)
 	}
 }
+
+// A player who focused on someone's orb and then walked off the street no longer counts toward its
+// stun (R71 trace 2026-12-06: the orb fired as if they were still there).
+func TestRookAJoinerWhoLeavesNoLongerCounts(t *testing.T) {
+	r := newRookRig(t, true)
+	a := r.player(1, "Ada")
+	b := r.player(2, "Bo")
+	c := r.player(3, "Cy")
+	r.send(a, map[string]any{"t": "rook_dev", "do": "attack"})
+	r.send(a, map[string]any{"t": "rook_orb"})
+	r.send(b, map[string]any{"t": "rook_orb_join", "by": 1})
+	r.send(c, map[string]any{"t": "rook_orb_join", "by": 1})
+	r.drain(a)
+	r.drain(b)
+	r.drain(c)
+	r.send(c, map[string]any{"t": "join", "street": "GA5101HF7F429V5"})
+	r.drain(c)
+	fa := r.drain(a)
+	if got := strings.Join(rookEvs(fa), ","); got != "orb_leave" {
+		t.Fatalf("C's leaving is told: %v", got)
+	}
+	orbs, _ := rookLastAttack(t, fa)["orbs"].([]any)
+	if len(orbs) != 1 || len(orbs[0].(map[string]any)["joiners"].([]any)) != 1 {
+		t.Fatalf("A's orb keeps only B: %v", orbs)
+	}
+	r.advance(rookOrbWindow)
+	fa = r.drain(a)
+	var stun map[string]any
+	for _, f := range fa {
+		if ev, _ := f["ev"].(map[string]any); ev != nil && ev["type"] == "stun" {
+			stun = ev
+		}
+	}
+	// One joiner left on the orb: 25, not two joiners' 40 (inc_rook.js doOrbAttack 713-720).
+	if stun == nil || rnum(stun["damage"]) != 25 || rnum(stun["joiners"]) != 1 {
+		t.Fatalf("the orb fires with B alone: %v", stun)
+	}
+	if len(rookYous(r.drain(c))) != 0 {
+		t.Fatal("C, gone, is paid nothing")
+	}
+	// C may come back and join a new orb.
+	sp := r.shrine()
+	r.send(c, map[string]any{"t": "join", "street": rookTestStreet, "x": sp.x, "y": sp.y})
+	r.drain(c)
+	r.send(a, map[string]any{"t": "rook_orb"})
+	r.send(c, map[string]any{"t": "rook_orb_join", "by": 1})
+	if code := rookLastNo(r.drain(c)); code != "" {
+		t.Fatalf("C joins again: %q", code)
+	}
+}

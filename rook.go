@@ -48,8 +48,9 @@ package main
 // Rooked: {"class":"npc_piggy","doses":1,"by":[7],"busy":[8]} (busy: doses in progress, G605).
 //
 // ev types: herald_warning{n}, attack_start, angry2, angry3, wing_beat{n,hit:[keys]}, depart,
-// orb_start{by,name}, orb_join{by,id,name,count}, orb_cancel{by}, stun{by,name,joiners,damage,
-// stunned,first,text}, stun_failed{by,name,broke,first,text}, stun_recovery, primed{by,name},
+// orb_start{by,name}, orb_join{by,id,name,count}, orb_leave{by,id,count} (a joiner left the
+// street), orb_cancel{by}, stun{by,name,joiners,damage,stunned,first,text},
+// stun_failed{by,name,broke,first,text}, stun_recovery, primed{by,name},
 // prime_end{by}, strike{by,name,damage,beam,health,text}, defeated, clear{defeated},
 // revive{key,by,name,doses,done,balm}, rooked{n} (a sync added keys after a wing beat: none yet),
 // unrooked{key} (a rooked tree in a shared Patch died, patches_trees.go: it is rooked no more).
@@ -1760,10 +1761,18 @@ func (m *rook) left(cl *Client, tsid string) {
 		}
 	}
 	if a := s.attack; a != nil {
-		// An orb's initiator who walks off takes the orb along; a primer's shrine completes.
+		// An orb's initiator who walks off takes the orb along, a joiner leaves it; a primer's shrine completes.
 		if a.orbs[cl.ID()] != nil {
 			m.dropOrb(a, cl.ID())
 			m.broadcast(tsid, map[string]any{"type": "orb_cancel", "by": cl.ID()})
+		} else if by, in := a.inOrb[cl.ID()]; in {
+			// A joiner who walks off no longer focuses on the orb, so it fires without them (ours:
+			// GSJS has no exit hook and doOrbAttack 695 counted a player wherever they had gone).
+			if o := a.orbs[by]; o != nil {
+				o.joiners = slices.DeleteFunc(o.joiners, func(id int64) bool { return id == cl.ID() })
+				m.broadcast(tsid, map[string]any{"type": "orb_leave", "by": by, "id": cl.ID(), "count": len(o.joiners)})
+			}
+			delete(a.inOrb, cl.ID())
 		}
 		if a.primed != nil && a.primed.by == cl.ID() {
 			p := a.primed
