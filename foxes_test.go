@@ -285,3 +285,43 @@ func TestArrivalsSeeTheFoxesAndAnEmptyPreserveForgets(t *testing.T) {
 		t.Fatal("foxes.count")
 	}
 }
+
+// #1050: each bait carries the lighter's height, so every page drops it from over them
+// (location.js dropFoxBaits, pc.y - 1000), not from the floor nearest the spawner.
+func TestBaitsCarryTheLightersHeight(t *testing.T) {
+	r := newFoxRig(t)
+	ps := r.players(2)
+	baitY := func(cl *Client) []any {
+		got := kinds(drain(cl), "fox_baits")
+		if len(got) != 1 {
+			t.Fatalf("fox_baits %v", got)
+		}
+		var ys []any
+		for _, b := range got[0]["baits"].([]any) {
+			ys = append(ys, b.(map[string]any)["y"])
+		}
+		return ys
+	}
+	drain(ps[1])
+	r.ignite(ps[0]) // an older game sends no y: where the server saw them (-100)
+	if ys := baitY(ps[1]); len(ys) != 3 || ys[0] != float64(-100) || ys[2] != float64(-100) {
+		t.Fatalf("no y: %v", ys)
+	}
+	drain(ps[0])
+	r.do(ps[0], map[string]any{"t": "fox_ignite", "baits": []float64{1700, 2000, 2300}, "y": -140.4})
+	if ys := baitY(ps[1]); ys[1] != float64(-140) {
+		t.Fatalf("own y: %v", ys)
+	}
+	drain(ps[0])
+	r.state().baits = nil
+	r.do(ps[0], map[string]any{"t": "fox_ignite", "baits": []float64{1700, 2000, 2300}, "y": 9000})
+	if ys := baitY(ps[1]); ys[0] != float64(-100) {
+		t.Fatalf("a y far from them: %v", ys)
+	}
+	late := r.hub.Connect(Claims{Sub: 51, Name: "Late"})
+	r.do(late, map[string]any{"t": "join", "street": r.preserve(), "x": 0, "y": 0})
+	st := kinds(drain(late), "fox_state")
+	if len(st) != 1 || st[0]["baits"].([]any)[0].(map[string]any)["y"] != float64(-100) {
+		t.Fatalf("fox_state %v", st)
+	}
+}
