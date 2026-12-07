@@ -22,6 +22,8 @@ package main
 //	{"t":"obj_dust","req":11,"id":"patch:0"}             …or on the tree in that shared Patch (G564: a plot
 //	                                                       key, patches_trees.go; the full jar reaches
 //	                                                       every Patch tree of the street too)
+//	{"t":"obj_note","id":"tree:3","verb":"harvest","c":"cherry","n":3}  a refused harvest's fruit was
+//	                                                       already out of the pack: logged (objects_harvests.go)
 //	{"t":"obj_day_dev"}                                  QA only, GRODDLE_TREES_DEV=1: the game day turns now
 //	{"t":"obj_dev","id":"pig:0","hunger":5,"tick":true}  QA only, GRODDLE_TREES_DEV=1 (objects_pigs.go pigDev)
 //	{"t":"obj_act","req":9,"id":"pig:0","verb":"pet","skill":"animalkinship_2"}  a Piggy (objects_pigs.go):
@@ -46,6 +48,10 @@ package main
 //	                                                       (a tree's pet or water: "roll", "success", and
 //	                                                       "grew": the fruit the health rise brought back)
 //	{"t":"obj_no","req":7,"id":"rock:2","verb":"mine","code":"empty","message":"…","obj":State}
+//	                                                       (a tree's harvest, ok or not: "harvests", this
+//	                                                       player's count today, and "limit"; "daily_limit"
+//	                                                       past it: objects_harvests.go. The snapshot carries
+//	                                                       "harvested":{"tree:3":1} and "harvestDay")
 //	{"t":"obj_dust_used","req":10,"c":"fertilidust","use":{…}}  the ledger used the jar's charge
 //	                                                       (objects_uses.go; no "use" without a ledger):
 //	                                                       the dust lands 3 s on; "revived":["trant_spice_dead:0"]:
@@ -286,9 +292,12 @@ type objRules struct {
 		Ms    int64 `json:"ms"`
 		After int   `json:"after"`
 	} `json:"rockRespawnExtra"`
-	Nodes   map[string]nodeRule           `json:"nodes"`
-	Harvest map[string]int                `json:"harvest"`
-	Care    map[string]map[string]float64 `json:"care"`
+	Nodes   map[string]nodeRule `json:"nodes"`
+	Harvest map[string]int      `json:"harvest"`
+	// HarvestLimit is each player's harvests of one tree a game day by Arborology rank
+	// (catalog_skill_packages.js gardening_harvest interval_limit; objects_harvests.go).
+	HarvestLimit map[string]int                `json:"harvestLimit"`
+	Care         map[string]map[string]float64 `json:"care"`
 	// WoodCare is a Wood Tree's pet and water success rates (percent) by Light Green Thumb rank
 	// (js/trant-care.js wood_pet / wood_water), WoodMap its maturityMap (wood_tree.js 889-896).
 	WoodCare map[string]map[string]float64 `json:"woodCare"`
@@ -389,6 +398,9 @@ func loadObjWorld(raw []byte) (*objWorld, error) {
 	}
 	if file.Rules.RockRespawnExtra.Ms <= 0 || file.Rules.RockRespawnExtra.After <= 0 {
 		return nil, fmt.Errorf("rules.rockRespawnExtra is missing (rebuild with the game's tools/build-realtime-objects.mjs)")
+	}
+	if file.Rules.HarvestLimit["no_skill"] < 1 {
+		return nil, fmt.Errorf("rules.harvestLimit is missing (rebuild with the game's tools/build-realtime-objects.mjs)")
 	}
 	w := &objWorld{rules: file.Rules, streets: map[string]map[string]*objSpot{}, sad: map[string]bool{}, trunks: map[string][]float64{}, upgrades: map[string]map[string]*objVariant{}}
 	w.rules.PigTrip.fill()
@@ -688,6 +700,8 @@ type objects struct {
 	// laidFor: the street upgrade option each street's live objects are laid out for (absent: the
 	// street's own layout; objects_upgrades.go spots).
 	laidFor map[string]string
+	// harvests: each player's harvests of each street tree today (objects_harvests.go).
+	harvests harvestLog
 }
 
 func newObjects(h *Hub) Module {
@@ -712,6 +726,7 @@ func newObjects(h *Hub) Module {
 func (o *objects) Register(r *Registry) {
 	r.Handle("obj_sync", o.kept(o.handleSync))
 	r.Handle("obj_act", o.kept(o.handleAct))
+	r.Handle("obj_note", o.handleNote) // a refused harvest whose fruit was already out of the pack (objects_harvests.go)
 	r.OnConnect(func(*Client) { o.resume() })
 	r.OnShutdown(func() { o.save() })
 	r.OnDisconnect(func(cl *Client) { delete(o.limits, cl.ID()); delete(o.uses.tools, cl.ID()) })
@@ -1118,6 +1133,9 @@ func (o *objects) handleSync(cl *Client, frame json.RawMessage) {
 			msg["trunks"] = []float64{}
 		}
 	}
+	// This player's harvests of this street's trees today (objects_harvests.go), so the menu's
+	// padlock is right after a reload or on another device.
+	o.harvestSnapshot(msg, cl.ID(), street)
 	o.h.SendLocked(cl, msg)
 }
 
@@ -1364,6 +1382,8 @@ func (o *objects) actOn(cl *Client, m objAct, street string, spot *objSpot, perk
 		v = o.tendWood(ob, m.Verb, m.Skill, cl.ID())
 	case spot.kind == "wood":
 		v = o.chopWood(street, ob, m.Verb, cl.ID())
+	case m.Verb == "harvest":
+		v = o.harvestTree(street, ob, m.Skill, cl.ID()) // each player's limit a game day (objects_harvests.go)
 	default:
 		v = o.tendTree(ob, m.Verb, m.Skill)
 	}
@@ -1385,7 +1405,15 @@ func (o *objects) finishAct(cl *Client, m objAct, street string, ob *liveObj, be
 	after := o.state(ob)
 	if !v.ok {
 		if cl.Online() {
-			o.h.SendLocked(cl, map[string]any{"t": "obj_no", "req": m.Req, "id": m.ID, "verb": m.Verb, "code": v.code, "message": v.message, "obj": after})
+			msg := map[string]any{"t": "obj_no", "req": m.Req, "id": m.ID, "verb": m.Verb, "code": v.code, "message": v.message, "obj": after}
+			if spot.kind == "tree" && m.Verb == "harvest" {
+				// A refused tree harvest says this player's harvests today ("harvests", "limit"): the page
+				// that paid at once takes it back to that count (objects_harvests.go).
+				for k, val := range v.extra {
+					msg[k] = val
+				}
+			}
+			o.h.SendLocked(cl, msg)
 		}
 		o.forget(street, ob)
 		return
@@ -2102,6 +2130,7 @@ func (o *objects) rollDay() bool {
 	if o.pigsBack() {
 		trees = true // a Piggy still away keeps the day timer armed (objects_pigs_gone.go)
 	}
+	o.harvestDay() // yesterday's harvest counts go (objects_harvests.go)
 	o.saveSoon()
 	return trees
 }
