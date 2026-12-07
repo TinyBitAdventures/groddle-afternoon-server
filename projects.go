@@ -306,6 +306,8 @@ type projRow struct {
 	// A Tower floor's (kind "tower"): what each player put in, by class ("$" currants), so a cancel
 	// gives it back to whoever gave it (home_projects.go towerCancel; Austin 2026-12-05).
 	Gave map[int64]map[string]int64 `json:"gave,omitempty"`
+	// A Tower floor made since gives are recorded from its start: a cancel gives back Gave alone.
+	Recorded bool `json:"recorded,omitempty"`
 	// G1375 slice 3: a seasonal tree's helpers' own ornaments, in the order they first helped (glitchmas_tree.go treeHang).
 	Hung []treeOrnament   `json:"hung,omitempty"`
 	held map[string]int64 // asked of the ledger, not answered (from gives)
@@ -392,10 +394,13 @@ type projState struct {
 	Seq          int64             `json:"seq"`
 	// G656: the one featured street project, kept until it is built (projects_featured.go).
 	Featured *projFeatured `json:"featured,omitempty"`
+	// Tower floors started before gives were recorded from the start whose one refund the old way
+	// (the owner's start included) has happened: job -> when (Austin 2026-12-07, "legacy = once").
+	TowerLegacy map[string]int64 `json:"towerLegacy,omitempty"`
 }
 
 func newProjState() *projState {
-	return &projState{Jobs: map[string]*projRow{}, Rest: map[string]int64{}, Gives: map[string]*projGive{}, Credits: map[string]*projCredit{}, Owed: map[int64][]projOwed{}, Halls: map[string]*hallAsk{}, Homes: map[string]*projJob{}, HomeWrites: map[string]*homeWrite{}, TowerCancels: map[string]string{}}
+	return &projState{Jobs: map[string]*projRow{}, Rest: map[string]int64{}, Gives: map[string]*projGive{}, Credits: map[string]*projCredit{}, Owed: map[int64][]projOwed{}, Halls: map[string]*hallAsk{}, Homes: map[string]*projJob{}, HomeWrites: map[string]*homeWrite{}, TowerCancels: map[string]string{}, TowerLegacy: map[string]int64{}}
 }
 
 // projectLedger is the site's ledger for projects: take gave out, put got in, once per id.
@@ -648,6 +653,9 @@ func (m *projects) load() error {
 	}
 	if st.HomeWrites == nil {
 		st.HomeWrites = map[string]*homeWrite{}
+	}
+	if st.TowerLegacy == nil {
+		st.TowerLegacy = map[string]int64{}
 	}
 	if st.TowerCancels == nil {
 		st.TowerCancels = map[string]string{}

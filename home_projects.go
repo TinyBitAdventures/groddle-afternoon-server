@@ -43,7 +43,7 @@ package main
 // under construction, homes.go towerOwner), its one phase job_tower_floor_<n>
 // at divisor 1 (data/projects.json, the game's js/home-tower.js TOWER_JOBS).
 // got is what the owner put in alone before the floor was shared: taken once,
-// when the project is made, each count cut to its requirement's need. The
+// when the project is made, each count cut to its requirement's need, as progress. The
 // rules otherwise are a restoration's (no winners, no rewards in the class,
 // the Philanthropic Member badge for a visitor over half: inc_jobs.js 420-470
 // covers every type 5 job). Finished, the owner is told home_tower_floor until
@@ -51,8 +51,8 @@ package main
 //
 // Cancelling a floor (ours, Austin 2026-12-05: "for convenience sake I'd like to let folks
 // cancel"; Glitch had no way to give up a started floor): the owner's project_home_drop on a
-// Tower floor not yet built cancels it. Every item and currant put in goes back to whoever gave
-// it (projRow.Gave; the owner's seed is theirs), each as a credit through the site's ledger with
+// Tower floor not yet built cancels it. Every item and currant given to the shared floor goes back
+// to whoever gave it (projRow.Gave; the start from the token is progress), each as a credit through the site's ledger with
 // its own job-r- id (once per id, as a reward), told as project_refund until acked; work is not
 // given back. The owner is told home_tower_cancelled until acked (the game takes the floor
 // under construction away: js/home-tower.js cancelExpansion), and until then the job's id is
@@ -121,6 +121,9 @@ type homeRestoreClaims struct {
 	// A Tower floor's (k home_tower): the floor being built and what the owner put in alone so far.
 	Floor int              `json:"floor"`
 	Got   map[string]int64 `json:"got"`
+	// A floor already being built before gives were recorded from its start: what the owner had put
+	// in alone then (the site's count of the stored saves, HomeStreet::snapshotTowerLegacy).
+	Legacy map[string]int64 `json:"lgot,omitempty"`
 }
 
 // isHomeKind: a project on someone's home, made from the site's word (a restoration or a Tower floor).
@@ -313,20 +316,26 @@ func (m *projects) towerJob(cl *Client, id string, c homeRestoreClaims) {
 	got := map[string]int64{}
 	r := m.row(id)
 	r.Gave = nil
+	// Austin 2026-12-07 ("legacy = once"): a floor started before gives were recorded keeps its
+	// start the owner's, as before, until its one cancel (TowerLegacy).
+	legacy := len(c.Legacy) > 0 && m.st.TowerLegacy[id] == 0
 	for _, q := range cls.Reqs {
 		if v := c.Got[q.ID]; v > 0 {
 			got[q.ID] = min(v, q.Need)
-			// What the owner put in alone is theirs if the floor is cancelled.
+		}
+		if n := min(c.Legacy[q.ID], got[q.ID]); legacy && n > 0 {
 			switch q.Type {
 			case "item":
-				r.noteGave(c.O, q.C, got[q.ID])
+				r.noteGave(c.O, q.C, n)
 			case "currants":
-				r.noteGave(c.O, "$", got[q.ID])
+				r.noteGave(c.O, "$", n)
 			}
 		}
 	}
 	m.st.Homes[id] = &j
 	r.Got = got
+	// The start is the floor's progress only: a cancel gives back what was given here (Gave).
+	r.Recorded = !legacy
 	if !m.save() {
 		delete(m.st.Homes, id)
 		delete(m.st.Jobs, id)
@@ -406,10 +415,18 @@ func (m *projects) towerCancel(cl *Client, id string, j *projJob) {
 			return
 		}
 	}
+	// A floor from before the record refunds the old way once (Austin 2026-12-07, "legacy = once").
+	legacy := r != nil && !r.Recorded && m.st.TowerLegacy[id] == 0
+	if r != nil && !legacy {
+		r.Recorded = true
+	}
 	back, ok := m.towerRefunds(*j, r)
 	if !ok {
 		m.refuse(cl, projectTextTowerLegacy)
 		return
+	}
+	if legacy {
+		m.st.TowerLegacy[id] = m.ms()
 	}
 	floor := 0
 	if sub := towerJobRe.FindStringSubmatch(id); sub != nil {
@@ -469,9 +486,9 @@ func (m *projects) towerCancel(cl *Client, id string, j *projJob) {
 }
 
 // towerRefunds is what goes back to each player when a Tower floor is cancelled: what each put in
-// by class ("$" currants), never more than the floor holds. A floor made before the record kept
-// (items in it nobody is recorded for) gives the rest to the owner, unless someone else put
-// anything in, when it cannot be told whose they were (false).
+// here by class ("$" currants), never more than the floor holds. A floor made before the record
+// kept (items in it nobody is recorded for, not Recorded) gives the rest to the owner, unless
+// someone else put anything in, when it cannot be told whose they were (false).
 func (m *projects) towerRefunds(j projJob, r *projRow) (map[int64]map[string]int64, bool) {
 	out := map[int64]map[string]int64{}
 	if r == nil {
@@ -515,7 +532,8 @@ func (m *projects) towerRefunds(j projJob, r *projRow) (map[int64]map[string]int
 			rest = true
 		}
 	}
-	if !rest {
+	// A floor made since every give is recorded gives back only those; its start was progress.
+	if !rest || r.Recorded {
 		return out, true
 	}
 	for _, rec := range r.Per {
