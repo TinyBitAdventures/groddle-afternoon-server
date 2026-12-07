@@ -930,3 +930,127 @@ func TestPatchRestartMidGrowthCatchesUp(t *testing.T) {
 		t.Fatalf("after 35 minutes down the tree is at %v", m)
 	}
 }
+
+// treeOf is the tree a frame's plot carries for key ("plot" of an answer, "plots" of a sync or update).
+func treeOf(t *testing.T, frame map[string]any, key string) map[string]any {
+	t.Helper()
+	plot, _ := frame["plot"].(map[string]any)
+	if plots, ok := frame["plots"].(map[string]any); ok {
+		plot, _ = plots[key].(map[string]any)
+	}
+	tree, _ := plot["tree"].(map[string]any)
+	if tree == nil {
+		t.Fatalf("no tree for %s in %v", key, frame)
+	}
+	return tree
+}
+
+// #1048: every Plot a player is sent carries their own harvests today, so a page that rebuilt its
+// copy shows Harvest locked; another player's count never reaches them.
+func TestPatchPlotsCarryEachPlayersOwnHarvests(t *testing.T) {
+	r := newPatchRig(t, false)
+	a := r.at(1, "Ada", oldMainStreet, "patch:0")
+	b := r.at(2, "Bo", oldMainStreet, "patch:0")
+	tr := r.tree(a, "patch:0", "bean_spice")
+	tr.maturity, tr.health = 5, 8
+	tr.cap = r.g.ow.capAt("trant_spice", 5, 8)
+	tr.fruit = tr.cap
+	r.drain(a)
+	r.drain(b)
+	r.pact(a, 1, "patch:0", "harvest", nil)
+	ok := r.ok(a)
+	if treeOf(t, map[string]any{"plot": ok["before"]}, "patch:0")["harvests"] != float64(0) || treeOf(t, ok, "patch:0")["harvests"] != float64(1) {
+		t.Fatalf("Ada's answer: %v", ok)
+	}
+	ups := r.frames(b, "patches")
+	if len(ups) != 1 || treeOf(t, ups[0], "patch:0")["harvests"] != float64(0) {
+		t.Fatalf("Bo heard %v", ups)
+	}
+	// A reload or a return: the snapshot is each player's own.
+	r.send(a, map[string]any{"t": "patch_sync"})
+	r.advance(0)
+	snap := r.frames(a, "patches")
+	if len(snap) != 1 || snap[0]["snap"] != true || treeOf(t, snap[0], "patch:0")["harvests"] != float64(1) {
+		t.Fatalf("Ada's snapshot %v", snap)
+	}
+	r.send(b, map[string]any{"t": "patch_sync"})
+	r.advance(0)
+	if snap := r.frames(b, "patches"); len(snap) != 1 || treeOf(t, snap[0], "patch:0")["harvests"] != float64(0) {
+		t.Fatalf("Bo's snapshot %v", snap)
+	}
+	// Bo's harvest: Ada hears his tree with her own 1, he his own 1.
+	r.pact(b, 2, "patch:0", "harvest", map[string]any{"skill": "gardening_3"})
+	if ok := r.ok(b); treeOf(t, ok, "patch:0")["harvests"] != float64(1) {
+		t.Fatalf("Bo's answer %v", ok)
+	}
+	if ups := r.frames(a, "patches"); len(ups) != 1 || treeOf(t, ups[0], "patch:0")["harvests"] != float64(1) {
+		t.Fatalf("Ada heard %v", ups)
+	}
+	r.pact(b, 3, "patch:0", "harvest", map[string]any{"skill": "gardening_3"})
+	if ok := r.ok(b); treeOf(t, ok, "patch:0")["harvests"] != float64(2) {
+		t.Fatalf("Bo's second answer %v", ok)
+	}
+	r.drain(a)
+	// A new game day: the day's update starts everyone's count over.
+	day := gameEpochMs + (r.g.today()+1)*gameDayMs
+	r.advance(time.Duration(day-r.now.UnixMilli()+100) * time.Millisecond)
+	for _, cl := range []*Client{a, b} {
+		ups := r.frames(cl, "patches")
+		if len(ups) == 0 || treeOf(t, ups[len(ups)-1], "patch:0")["harvests"] != float64(0) {
+			t.Fatalf("%d heard %v at the day turn", cl.ID(), ups)
+		}
+	}
+}
+
+// #1048: a Wood Tree's harvest today and its 5-minute pet and water clocks are each player's own.
+func TestPatchWoodTreePlotCarriesEachPlayersOwnHarvestAndClocks(t *testing.T) {
+	r := newPatchRig(t, false)
+	r.shareAll()
+	const doon = "GA9S90EJ0G8241N"
+	st := r.g.w.streets[doon]
+	if st == nil || !r.g.w.canPlant("wood_tree", "patch", st.hub) {
+		t.Skip("the fixture street changed")
+	}
+	a := r.at(1, "Ada", doon, "patch:0")
+	b := r.at(2, "Bo", doon, "patch:0")
+	r.ledger.give(1, "bean_wood", 1)
+	r.pact(a, 1, "patch:0", "tend", nil)
+	r.ok(a)
+	r.pact(a, 2, "patch:0", "plant", map[string]any{"bean": "bean_wood"})
+	r.ok(a)
+	for i := 0; i < 3; i++ {
+		r.pact(a, 3+i, "patch:0", "pet", nil)
+		r.ok(a)
+	}
+	r.advance(5 * time.Minute)
+	p := r.live(doon, "patch:0")
+	if p.stage != "tree" || !p.tree.wood() {
+		t.Fatalf("the Wood Tree is %+v", p)
+	}
+	p.tree.maturity = 4
+	r.drain(b)
+	r.pact(a, 10, "patch:0", "pet", nil)
+	if tv := treeOf(t, r.ok(a), "patch:0"); tv["petWait"] != float64(woodCareEveryMs) || tv["waterWait"] != float64(0) {
+		t.Fatalf("Ada's pet: %v", tv)
+	}
+	if ups := r.frames(b, "patches"); len(ups) != 1 || treeOf(t, ups[0], "patch:0")["petWait"] != float64(0) {
+		t.Fatalf("Bo heard %v", ups)
+	}
+	r.pact(a, 11, "patch:0", "harvest", nil)
+	if tv := treeOf(t, r.ok(a), "patch:0"); tv["harvests"] != float64(1) {
+		t.Fatalf("Ada's harvest: %v", tv)
+	}
+	if ups := r.frames(b, "patches"); len(ups) != 1 || treeOf(t, ups[0], "patch:0")["harvests"] != float64(0) {
+		t.Fatalf("Bo heard %v", ups)
+	}
+	r.advance(time.Minute)
+	r.send(a, map[string]any{"t": "patch_sync"})
+	r.advance(0)
+	snap := r.frames(a, "patches")
+	if len(snap) != 1 {
+		t.Fatalf("Ada's snapshot %v", snap)
+	}
+	if tv := treeOf(t, snap[0], "patch:0"); tv["harvests"] != float64(1) || tv["petWait"] != float64(woodCareEveryMs-60_000) {
+		t.Fatalf("Ada's snapshot tree %v", tv)
+	}
+}
