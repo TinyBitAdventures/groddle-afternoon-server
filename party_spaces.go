@@ -678,6 +678,10 @@ func (m *parties) spaceGate(cl *Client, street string) (bool, string, string) {
 	if !strings.HasPrefix(street, partySpaceStreet) {
 		return true, "", ""
 	}
+	// birthday.go: the birthday party is a Party Space instance of no party; its own gate decides.
+	if owns, ok := m.h.ProvidedLocked("birthday.owns").(func(string) bool); ok && owns(street) {
+		return true, "", ""
+	}
 	if p := m.spaces.byStreet[street]; p != nil && p.space != nil && m.of[cl.ID()] == p {
 		return true, "", ""
 	}
