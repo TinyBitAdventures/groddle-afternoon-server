@@ -41,6 +41,8 @@ var deliveries = map[string]delivery{
 	"admin_give":             {deliverSite, "settled in the site's ledger under its op; the page applies it once by op, and what the save has not applied comes back from the site (Ledger.php pending, catchUp on load)", ""},
 	"admin_message":          {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"admin_refill":           {deliverSite, "a refill the console applies to an online page; the console says when nobody was there", ""},
+	"bday_event":             {deliverStreet, "the birthday party as this player stands in it; sent again on every connect while it runs (birthday.go connected), and the room's gate and the kept exits decide who may be in", ""},
+	"bday_gift_refused":      {deliverAnswer, "the answer to this socket's own request, decided in the same moment in the hub: a page that lost its socket asks again (or the act did nothing)", ""},
 	"board_added":            {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"board_gone":             {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"board_pinned":           {deliverSite, "settled in the site's ledger under its op; the page applies it once by op, and what the save has not applied comes back from the site (Ledger.php pending, catchUp on load)", ""},
