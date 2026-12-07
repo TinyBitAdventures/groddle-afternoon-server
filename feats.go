@@ -454,7 +454,7 @@ func (m *feats) Register(r *Registry) {
 	r.Handle("feat_dev", m.devMsg)
 	r.OnConnect(m.connected)
 	r.OnDisconnect(func(cl *Client) {
-		delete(m.buckets, cl.ID())
+		m.forgetFullBuckets(cl.ID()) // a reload never refills the pace (R3): only a bucket already full goes
 		m.pace.drop(cl)
 	})
 	// G1375: yesterday's players (UTC day), for a seasonal project's size at its spawn (glitchmas_tree.go); false when unknown.
@@ -772,6 +772,28 @@ func (m *feats) place(r *featRun, id int64) int {
 		}
 	}
 	return 0
+}
+
+// forgetFullBuckets drops a player's pace buckets that have refilled by now (a new one starts as
+// full), keeping the rest: the pace is the character's, not the socket's, so a reload or a second
+// browser counts no more than one page would (location.js:255, five repeat quoins a game day).
+func (m *feats) forgetFullBuckets(id int64) {
+	byFeat := m.buckets[id]
+	now := m.h.Now()
+	for feat, b := range byFeat {
+		def, ok := m.t.Feats[feat]
+		p := def.Pace
+		if !ok || p.N <= 0 || p.EveryMs <= 0 || p.Burst <= 0 {
+			delete(byFeat, feat)
+			continue
+		}
+		if b.have+float64(now.Sub(b.at).Milliseconds())*float64(p.N)/float64(p.EveryMs) >= float64(p.Burst) {
+			delete(byFeat, feat)
+		}
+	}
+	if len(byFeat) == 0 {
+		delete(m.buckets, id)
+	}
 }
 
 // take spends up to n from the player's bucket for this Feat: n every everyMs, at most burst held.

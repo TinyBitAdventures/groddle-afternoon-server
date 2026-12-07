@@ -114,7 +114,7 @@ package main
 //	    "scores":[{"id":7,"name":"Ada","score":1}],"remaining":70,"shards":[{"id":8,"x":0,"y":0,"pct":0.31}]}
 //	{"t":"race_grab_refused","match":"…","i":3,"why":"gone|far|street|unknown|slow|state"}
 //	{"t":"race_end","match":"…","winner":{"id":7,"name":"Ada"}|null,"why":"won|left|idle|timeout|short","prize":true|false (a win: paid, or past the pair's daily count, prizes.go),
-//	    "left":{"id":8,"name":"Bo"},"scores":[…],"remaining":0,"total":71}
+//	    "left":{"id":8,"name":"Bo"},"scores":[…],"remaining":0,"total":71,"oid":"race_end:…"}   owed to each racer still in it until owed_ack (owe.go)
 //
 // A shard's amount is max(round(base * the receiver's own multiplier * pct), 1)
 // (quoin.js 107-118), worked out by the receiver as the rest of its rewards.
@@ -1041,7 +1041,18 @@ func (m *races) end(mt *raceMatch, winner *raceRef, why string, left *raceRef) {
 		paid = m.h.prizeLocked("race", winner.ID, others)
 		msg["prize"] = paid
 	}
-	m.sendMatch(mt, msg)
+	// Owed to every racer still in the game (owe.go, R3): one whose socket dropped (in raceGrace) or
+	// was replaced hears the end on its next connect or join, so its page lets it leave the race's
+	// street (the Hog Haul's travelGate) and the winner's page applies the prize.
+	for _, mem := range mt.members {
+		if !mem.gone {
+			own := make(map[string]any, len(msg)+1)
+			for k, v := range msg {
+				own[k] = v
+			}
+			m.h.OweLocked(mem.ID, "race_end", mt.id, own)
+		}
+	}
 	if paid {
 		creditLocked(m.h, winner.ID, "race", tradeGoods{Currants: raceWinCurrants})
 	}

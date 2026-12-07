@@ -25,7 +25,7 @@ package main
 //
 //	{"t":"keys","street":"GCR…","keys":[{"i":4,"key":4,"x":300,"y":1263,"here":true}]}
 //	    the answer to key_sync ("keys":[] for a street with none); "back": ms until a taken key returns
-//	{"t":"key_got","street":"GCR…","i":4,"key":4}  to the taker: door_key_4 goes into the pack
+//	{"t":"key_got","street":"GCR…","i":4,"key":4,"oid":"key_got:…"}  to the taker: door_key_4 goes into the pack; owed until owed_ack (owe.go)
 //	{"t":"key_taken","street":"GCR…","i":4,"id":7,"name":"Ada"}   to everyone else on the street
 //	{"t":"key_back","street":"GCR…","i":4}          to everyone on the street: it lies there again
 //	{"t":"key_refused","street":"GCR…","i":4,"why":"gone|far|street|unknown|slow"}
@@ -210,7 +210,8 @@ func (m *keysModule) take(cl *Client, frame json.RawMessage) {
 	// First to ask has it: gone for everyone, back after the respawn.
 	due := m.h.Now().Add(m.respawn)
 	m.gone[i] = keyTaken{due: due, stop: m.h.After(m.respawn, func() { m.back(i) })}
-	m.h.SendLocked(cl, map[string]any{"t": "key_got", "street": street, "i": i, "key": s.Key})
+	// Owed until the taker's page saves it (owe.go, R3): the ledger has it from here on.
+	m.h.OweLocked(cl.ID(), "key_got", street+"-"+strconv.Itoa(i)+"-"+strconv.FormatInt(m.h.Now().UnixMilli(), 10), map[string]any{"street": street, "i": i, "key": s.Key})
 	m.h.BroadcastStreetLocked(street, map[string]any{"t": "key_taken", "street": street, "i": i, "id": cl.ID(), "name": cl.Name()}, cl.ID())
 	creditLocked(m.h, cl.ID(), "take", creditItem("door_key_"+strconv.Itoa(s.Key), 1))
 }

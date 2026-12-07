@@ -127,6 +127,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -1489,12 +1490,15 @@ func (m *rook) defeat(a *rookAttack) {
 	m.cancel(a, "recovery")
 	m.cancelWingBeat(a)
 	m.stateChange(a, "dead")
+	// The XP is owed until each page saves it (owe.go, R3): a socket that dropped as the Rook fell, or
+	// was replaced, still gets it. Who counts is who stood there at that moment, as completeAttack.
+	at := strconv.FormatInt(m.h.Now().UnixMilli(), 10)
 	for _, cl := range m.h.StreetLocked(a.street) {
+		msg := map[string]any{"why": "defeat_witness", "street": a.street, "xp": rookWitnessXp}
 		if dealt := a.attackers[cl.ID()]; dealt > 0 {
-			m.you(cl, "defeat_help", map[string]any{"xp": dealt*2 + rookDefeatBaseXp, "damage": dealt})
-		} else {
-			m.you(cl, "defeat_witness", map[string]any{"xp": rookWitnessXp})
+			msg = map[string]any{"why": "defeat_help", "street": a.street, "xp": dealt*2 + rookDefeatBaseXp, "damage": dealt}
 		}
+		m.h.OweLocked(cl.ID(), "rook_you", "defeat-"+a.street+"-"+at, msg)
 	}
 	a.clockAt = m.h.Now().Add(rookClearAfter)
 	m.after(a, "clear", rookClearAfter, func() { m.clear(a) })

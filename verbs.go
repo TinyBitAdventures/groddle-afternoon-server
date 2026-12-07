@@ -63,7 +63,7 @@ package main
 //	{"t":"charades_on","from":{"id":7,"name":"Ada"},"ends":…,"text":"Ada is playing Charades. …"}   to the street (and to a joiner)
 //	{"t":"charades_end","why":"guessed|ruined|timeout|left","word":"…","winner":{…}}            to the drinker
 //	{"t":"charades_over","from":{…},"why":"…","winner":{…}|null,"text":"…"}                   to the rest of the street
-//	{"t":"charades_won","from":{…},"xp":50,"currants":250,"text":"…"}                          to the winner ("prize":false, 0 and 0: past the pair's daily count, prizes.go)
+//	{"t":"charades_won","from":{…},"xp":50,"currants":250,"text":"…","oid":"charades_won:…"}   to the winner ("prize":false, 0 and 0: past the pair's daily count, prizes.go); owed until owed_ack (owe.go)
 //	{"t":"party_blowout","owner":7}                                                           to each player at the party
 //	{"t":"garlic_smell","from":{"id":7,"name":"Ada"},"count":3,"mood":3}                       to every other player on the eater's street
 //
@@ -569,13 +569,18 @@ func (m *verbs) endCharades(id int64, g *charadesGame, why string, winner *Clien
 	}
 	if winner != nil {
 		if paid {
-			m.h.SendLocked(winner, map[string]any{"t": "charades_won", "from": from, "xp": charadesXP, "currants": charadesPrize, "text": won})
+			m.h.OweLocked(winner.ID(), "charades_won", charadesOid(id, winner.ID(), g), map[string]any{"from": from, "xp": charadesXP, "currants": charadesPrize, "text": won})
 			creditLocked(m.h, winner.ID(), "charades", tradeGoods{Currants: charadesPrize})
 		} else {
-			m.h.SendLocked(winner, map[string]any{"t": "charades_won", "from": from, "xp": 0, "currants": 0, "prize": false, "text": won})
+			m.h.OweLocked(winner.ID(), "charades_won", charadesOid(id, winner.ID(), g), map[string]any{"from": from, "xp": 0, "currants": 0, "prize": false, "text": won})
 		}
 	}
 	log.Printf("verbs: %d charades %s on %s", id, why, g.street)
+}
+
+// charadesOid names one game's win for owe.go (the winner's prize is owed until their page saves it, R3).
+func charadesOid(drinker, winner int64, g *charadesGame) string {
+	return strconv.FormatInt(drinker, 10) + "-" + strconv.FormatInt(winner, 10) + "-" + strconv.FormatInt(g.ends.UnixMilli(), 10)
 }
 
 // chat is main.js:1766-1793, after the line is said: every game on the street whose word the line contains.

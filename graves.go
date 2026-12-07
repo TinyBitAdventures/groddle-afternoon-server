@@ -38,7 +38,8 @@ package main
 //     it; favor is not the ledger's (credits.go: rook_you favor), nor is the Drink Ticket (a
 //     no_trade class, outside the site's economy), so nothing goes to the site: the owner's game
 //     grants the ticket only on this server's grave_mourned.
-//   - grave_mourned goes to the owner at once, or at their next connect (kept graveOwedKeep).
+//   - grave_mourned is owed to the owner (owe.go): sent at once, and again on each connect and street
+//     join until their page acks it after saving, so a dropped socket or a reload loses nothing (R3).
 //   - A grave goes when its owner sends grave_clear (resurrected), joins a street outside Naraka
 //     (alive again, a clear that never came), or graveLife after it was made.
 //
@@ -63,17 +64,16 @@ package main
 import (
 	"encoding/json"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 )
 
 const (
-	graveFade     = 45 * time.Minute // graveside_marker.js onCreate 201 (each game fades it from age)
-	graveLife     = 60 * time.Minute // onFade then 15 minutes to onDisappear
-	graveFavor    = 5                // graveside_marker.js 70, 121: stats_add_favor_points(giant, 5)
-	graveOwedKeep = 7 * 24 * time.Hour
-	graveOwedMax  = 4096
-	graveNameMax  = 80
+	graveFade    = 45 * time.Minute // graveside_marker.js onCreate 201 (each game fades it from age)
+	graveLife    = 60 * time.Minute // onFade then 15 minutes to onDisappear
+	graveFavor   = 5                // graveside_marker.js 70, 121: stats_add_favor_points(giant, 5)
+	graveNameMax = 80
 
 	graveTextOther = "Someone else has already recognized the passing of this Glitch." // graveside_marker.js 52, 64
 	graveTextSelf  = "You have already recognized the passing of this Glitch."         // graveside_marker.js 50
@@ -99,22 +99,15 @@ type grave struct {
 	byID   int64
 }
 
-type graveOwed struct {
-	verb, by string
-	croak    int64
-	at       time.Time
-}
-
 type graves struct {
 	h     *Hub
 	byOwn map[int64]*grave
-	owed  map[int64]graveOwed
 }
 
 func init() { modules = append(modules, newGraves) }
 
 func newGraves(h *Hub) Module {
-	return &graves{h: h, byOwn: map[int64]*grave{}, owed: map[int64]graveOwed{}}
+	return &graves{h: h, byOwn: map[int64]*grave{}}
 }
 
 func (m *graves) Register(r *Registry) {
@@ -122,7 +115,6 @@ func (m *graves) Register(r *Registry) {
 	r.Handle("grave_clear", func(cl *Client, _ json.RawMessage) { m.remove(cl.ID()) })
 	r.Handle("grave_act", m.act)
 	r.OnJoin(m.joined)
-	r.OnConnect(m.connected)
 }
 
 // streetKey: a street's id with the hub's G prefix (the source's L ids name the same street).
@@ -253,19 +245,6 @@ func (m *graves) joined(cl *Client) {
 	}
 }
 
-// connected hands the owner a recognition made while they were away (player.js 200-204).
-func (m *graves) connected(cl *Client) {
-	o, ok := m.owed[cl.ID()]
-	if !ok {
-		return
-	}
-	delete(m.owed, cl.ID())
-	if m.h.Now().Sub(o.at) > graveOwedKeep {
-		return
-	}
-	m.h.SendLocked(cl, map[string]any{"t": "grave_mourned", "verb": o.verb, "by": o.by, "croak": o.croak})
-}
-
 // stillDead: the owner is offline, or online in Naraka or on no street (a private place).
 func (m *graves) stillDead(owner int64) bool {
 	o := m.h.ClientLocked(owner)
@@ -313,20 +292,6 @@ func (m *graves) act(cl *Client, frame json.RawMessage) {
 	}
 	m.h.SendLocked(cl, map[string]any{"t": "grave_done", "owner": g.owner, "verb": f.Verb, "ok": true, "name": g.name, "giant": g.giant, "favor": favor})
 	m.toStreet(g.street, map[string]any{"t": "grave", "street": g.street, "grave": m.view(g)})
-	msg := map[string]any{"t": "grave_mourned", "verb": f.Verb, "by": cl.Name(), "croak": g.croak}
-	if o := m.h.ClientLocked(g.owner); o != nil && o.Online() {
-		m.h.SendLocked(o, msg)
-		return
-	}
-	if len(m.owed) >= graveOwedMax {
-		cut := m.h.Now().Add(-graveOwedKeep)
-		for k, o := range m.owed {
-			if o.at.Before(cut) {
-				delete(m.owed, k)
-			}
-		}
-	}
-	if len(m.owed) < graveOwedMax {
-		m.owed[g.owner] = graveOwed{verb: f.Verb, by: cl.Name(), croak: g.croak, at: m.h.Now()}
-	}
+	// One recognition a death: the grave takes one mourn or celebrate (state above), so owner and croak name it.
+	m.h.OweLocked(g.owner, "grave_mourned", strconv.FormatInt(g.owner, 10)+"-"+strconv.FormatInt(g.croak, 10), map[string]any{"verb": f.Verb, "by": cl.Name(), "croak": g.croak})
 }
