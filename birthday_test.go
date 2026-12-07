@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +17,7 @@ type fakeGiftLedger struct {
 
 func (f *fakeGiftLedger) call(route string, payload any) ledgerAnswer {
 	f.calls++
-	if route != ledgerRouteEventGift || f.fail {
+	if (route != ledgerRouteEventGift && route != ledgerRouteEventCake) || f.fail {
 		return ledgerAnswer{}
 	}
 	p := payload.(map[string]any)
@@ -330,5 +331,219 @@ func TestBirthdayComesBackAfterARestart(t *testing.T) {
 	}
 	if m := bdayOf(t, drain(r2.connect(1, "Ada"))); m["left"] != true {
 		t.Fatalf("still out after a restart: %v", m)
+	}
+}
+
+func cakeOf(t *testing.T, m map[string]any) (slices, left float64) {
+	t.Helper()
+	c := m["event"].(map[string]any)["cake"].(map[string]any)
+	if c["c"] != bdayCakeClass {
+		t.Fatalf("cake class: %v", c)
+	}
+	return c["slices"].(float64), c["left"].(float64)
+}
+
+func TestBirthdayCakeOneSliceEachThroughTheLedger(t *testing.T) {
+	r := newBdayRig(t)
+	a, b := r.connect(1, "Ada"), r.connect(2, "Bo")
+	out := r.start(`{"name":"Flask"}`)
+	street := out["event"].(map[string]any)["street"].(string)
+	if n, left := cakeOf(t, map[string]any{"event": out["event"]}); n != bdayCakeMin || left != bdayCakeMin {
+		t.Fatalf("a whole cake of %d slices: %v %v", bdayCakeMin, n, left)
+	}
+	// Not in the room: no slice.
+	r.do(a, map[string]any{"t": "bday_cake"})
+	if m := one2(t, drain(a), "bday_cake_refused"); m["why"] != "room" {
+		t.Fatalf("outside the room: %v", m)
+	}
+	r.join(a, street)
+	r.join(b, street)
+	drain(a)
+	drain(b)
+	r.do(a, map[string]any{"t": "bday_cake"})
+	r.settle()
+	msgs := drain(a)
+	give := one2(t, msgs, "admin_give")
+	items := give["items"].([]any)
+	if give["op"] != bdayCakeOp(r.b.ev.ID, 1) || len(items) != 1 || items[0].(map[string]any)["c"] != bdayCakeClass || items[0].(map[string]any)["n"].(float64) != 1 {
+		t.Fatalf("a slice is one %s by its own op: %v", bdayCakeClass, give)
+	}
+	if !strings.Contains(give["text"].(string), "slice of Flask's birthday cake") {
+		t.Fatalf("text: %v", give["text"])
+	}
+	if _, ok := r.led.ops[bdayCakeOp(r.b.ev.ID, 1)]; !ok {
+		t.Fatal("the site's ledger was asked")
+	}
+	// Everyone in the room sees the cake shrink; only Ada has had hers.
+	ma := bdayOf(t, msgs)
+	mb := bdayOf(t, drain(b))
+	if _, left := cakeOf(t, mb); left != bdayCakeMin-1 || mb["slice"] != false || ma["slice"] != true || mb["why"] != "cake" {
+		t.Fatalf("after one slice: a %v b %v", ma, mb)
+	}
+	// A second slice is refused, and the ledger is not asked again.
+	calls := r.led.calls
+	r.do(a, map[string]any{"t": "bday_cake"})
+	r.settle()
+	if m := one2(t, drain(a), "bday_cake_refused"); m["why"] != "taken" || m["text"] != bdayTextSlice || r.led.calls != calls {
+		t.Fatalf("second slice: %v", m)
+	}
+	// The slice op differs from any gift's, so a Pumpkin Pie gift and a slice are two gives.
+	if bdayCakeOp(r.b.ev.ID, 1) == bdayGiftOp(r.b.ev.ID, 1, bdayCakeClass) {
+		t.Fatal("cake and gift ops collide")
+	}
+}
+
+func TestBirthdayCakeIsCutForEveryoneWhoCame(t *testing.T) {
+	r := newBdayRig(t)
+	out := r.start(`{"name":"Flask"}`)
+	street := out["event"].(map[string]any)["street"].(string)
+	var last *Client
+	for i := int64(1); i <= bdayCakeMin+2; i++ {
+		last = r.connect(i, "P"+strconv.FormatInt(i, 10))
+		r.join(last, street)
+	}
+	if n := r.b.slices(); n != bdayCakeMin+2 {
+		t.Fatalf("one slice for each of %d guests: %d", bdayCakeMin+2, n)
+	}
+	// Everyone in the room heard the cake grow past its least size.
+	if n, left := cakeOf(t, bdayOf(t, drain(last))); n != bdayCakeMin+2 || left != n {
+		t.Fatalf("grown: %v %v", n, left)
+	}
+	// Each takes theirs; nobody is ever short.
+	for i := int64(1); i <= bdayCakeMin+2; i++ {
+		cl := r.hub.ClientLocked(i)
+		r.do(cl, map[string]any{"t": "bday_cake"})
+		r.settle()
+		if len(kinds(drain(cl), "admin_give")) != 1 {
+			t.Fatalf("guest %d had no slice", i)
+		}
+	}
+	if v := r.b.cakeView(); v["left"] != 0 {
+		t.Fatalf("all eaten: %v", v)
+	}
+}
+
+func TestBirthdayRadioAnyGuestSwitchesItForTheRoom(t *testing.T) {
+	r := newBdayRig(t)
+	a, b := r.connect(1, "Ada"), r.connect(2, "Bo")
+	out := r.start(`{"name":"Flask"}`)
+	street := out["event"].(map[string]any)["street"].(string)
+	r.join(a, street)
+	r.join(b, street)
+	drain(a)
+	drain(b)
+	r.do(b, map[string]any{"t": "bday_radio", "on": true, "pick": "region:56"})
+	for _, cl := range []*Client{a, b} {
+		rad := one2(t, drain(cl), "bday_radio")["radio"].(map[string]any)
+		if rad["on"] != true || rad["pick"] != "region:56" || rad["by"] != "Bo" || rad["at"].(float64) != float64(r.now.UnixMilli()) || rad["locked"] != false {
+			t.Fatalf("%s hears: %v", cl.Name(), rad)
+		}
+	}
+	// A pick that is not a region or a theme track is refused (blocks and Play where I am are a player's own).
+	for _, bad := range []string{"blocks", "where", "region:abc", "track:../x", "http://x"} {
+		r.now = r.now.Add(bdayRadioEvery)
+		r.do(a, map[string]any{"t": "bday_radio", "on": true, "pick": bad})
+		if m := one2(t, drain(a), "bday_radio_refused"); m["why"] != "pick" {
+			t.Fatalf("%q: %v", bad, m)
+		}
+	}
+	// A short wait between one guest's changes.
+	r.now = r.now.Add(bdayRadioEvery)
+	r.do(a, map[string]any{"t": "bday_radio", "on": true, "pick": "track:AMBIENT_TEST.mp3"})
+	drain(b)
+	r.now = r.now.Add(3 * time.Second)
+	r.do(a, map[string]any{"t": "bday_radio", "on": false})
+	m := one2(t, drain(a), "bday_radio_refused")
+	if m["why"] != "slow" || m["wait_ms"].(float64) != float64((bdayRadioEvery-3*time.Second).Milliseconds()) {
+		t.Fatalf("too soon: %v", m)
+	}
+	if len(kinds(drain(b), "bday_radio")) != 0 {
+		t.Fatal("a refused change reaches nobody")
+	}
+	// Bo stops it; on again with no pick plays the last one from the top.
+	r.do(b, map[string]any{"t": "bday_radio", "on": false})
+	if rad := one2(t, drain(a), "bday_radio")["radio"].(map[string]any); rad["on"] != false || rad["pick"] != "track:AMBIENT_TEST.mp3" {
+		t.Fatalf("stopped keeps the pick: %v", rad)
+	}
+	r.now = r.now.Add(bdayRadioEvery)
+	r.do(a, map[string]any{"t": "bday_radio", "on": true})
+	if rad := one2(t, drain(b), "bday_radio")["radio"].(map[string]any); rad["on"] != true || rad["pick"] != "track:AMBIENT_TEST.mp3" || rad["at"].(float64) != float64(r.now.UnixMilli()) {
+		t.Fatalf("on again: %v", rad)
+	}
+	// A late arrival reads it in the event's view.
+	c := r.connect(3, "Cy")
+	r.join(c, street)
+	rad := bdayOf(t, drain(c))["event"].(map[string]any)["radio"].(map[string]any)
+	if rad["pick"] != "track:AMBIENT_TEST.mp3" || rad["on"] != true {
+		t.Fatalf("late arrival: %v", rad)
+	}
+	// Outside the room nobody switches it.
+	r.do(c, map[string]any{"t": "bday_leave"})
+	drain(c)
+	r.do(c, map[string]any{"t": "bday_radio", "on": false})
+	if m := one2(t, drain(c), "bday_radio_refused"); m["why"] != "left" {
+		t.Fatalf("left: %v", m)
+	}
+}
+
+func TestBirthdayRadioLockIsTheBirthdayGlitchsAndAdministrators(t *testing.T) {
+	r := newBdayRig(t)
+	flask := r.connect(1, "flask")
+	bo := r.connect(2, "Bo")
+	mod := r.hub.Connect(Claims{Sub: 3, Name: "Austin", Adm: true})
+	out := r.start(`{"name":"Flask"}`)
+	street := out["event"].(map[string]any)["street"].(string)
+	for _, cl := range []*Client{flask, bo, mod} {
+		r.join(cl, street)
+	}
+	if m := bdayOf(t, drain(flask)); m["may_lock"] != true {
+		t.Fatalf("the birthday Glitch (any case) may lock: %v", m)
+	}
+	if m := bdayOf(t, drain(bo)); m["may_lock"] != false {
+		t.Fatalf("a guest may not: %v", m)
+	}
+	drain(mod)
+	r.do(bo, map[string]any{"t": "bday_radio_lock", "locked": true})
+	if m := one2(t, drain(bo), "bday_radio_refused"); m["why"] != "lock" || m["text"] != bdayTextNoLock {
+		t.Fatalf("a guest's lock: %v", m)
+	}
+	r.do(flask, map[string]any{"t": "bday_radio_lock", "locked": true})
+	if rad := one2(t, drain(bo), "bday_radio")["radio"].(map[string]any); rad["locked"] != true || rad["locked_by"] != "flask" {
+		t.Fatalf("locked: %v", rad)
+	}
+	r.do(bo, map[string]any{"t": "bday_radio", "on": true, "pick": "region:56"})
+	if m := one2(t, drain(bo), "bday_radio_refused"); m["why"] != "locked" || m["text"] != "flask locked the radio." {
+		t.Fatalf("locked to guests: %v", m)
+	}
+	// The birthday Glitch and an administrator still change it, with no wait between.
+	r.do(flask, map[string]any{"t": "bday_radio", "on": true, "pick": "region:56"})
+	r.do(flask, map[string]any{"t": "bday_radio", "on": true, "pick": "region:63"})
+	r.do(mod, map[string]any{"t": "bday_radio", "on": false})
+	if rads := kinds(drain(bo), "bday_radio"); len(rads) != 3 || rads[2]["radio"].(map[string]any)["by"] != "Austin" {
+		t.Fatalf("keepers' changes: %v", rads)
+	}
+	drain(flask)
+	r.do(mod, map[string]any{"t": "bday_radio_lock", "locked": false})
+	r.do(bo, map[string]any{"t": "bday_radio", "on": true})
+	if rad := kinds(drain(flask), "bday_radio"); len(rad) != 2 || rad[1]["radio"].(map[string]any)["on"] != true {
+		t.Fatalf("unlocked, a guest plays it again: %v", rad)
+	}
+}
+
+func TestBirthdayCakeAndRadioKeptInTheStateFile(t *testing.T) {
+	r := newBdayRig(t)
+	a := r.connect(1, "Ada")
+	out := r.start(`{"name":"Flask"}`)
+	street := out["event"].(map[string]any)["street"].(string)
+	r.join(a, street)
+	r.do(a, map[string]any{"t": "bday_cake"})
+	r.settle()
+	r.do(a, map[string]any{"t": "bday_radio", "on": true, "pick": "region:56"})
+	b, _ := json.Marshal(map[string]any{"event": r.b.ev})
+	var back struct {
+		Event *bdayEvent `json:"event"`
+	}
+	if err := json.Unmarshal(b, &back); err != nil || !back.Event.Cake[1] || !back.Event.Joined[1] || back.Event.Radio.Pick != "region:56" || !back.Event.Radio.On {
+		t.Fatalf("round trip: %v %+v", err, back.Event)
 	}
 }
