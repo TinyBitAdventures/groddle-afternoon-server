@@ -60,7 +60,11 @@ package main
 // "since":ms,"due":ms,"tender":7,"lockLeft":ms,"diggers":[7],"x":…,"y":… (tree:<i> only),
 // "seedling":{"tree","bean","plantedAt","minAt","maxAt","petted","planter","grow","thirdAt"},
 // "tree":{"class","maturity","health","fruit","cap","petted","watered","grownAt","cycleAt","count",
-// "woodPetted","woodWatered","clearedAt","poison":ms left,"by"},"dead":"trant_spice_dead"}.
+// "woodPetted","woodWatered","clearedAt","poison":ms left,"by","harvests","petWait","waterWait"},"dead":"trant_spice_dead"}.
+// A tree's "harvests" (its harvests today) and a Wood Tree's "petWait" and "waterWait" (ms before
+// another pet or water) are the reader's own: each player is sent their own (#1048), so a page that
+// rebuilt its copy (a reload, a street change) still shows Harvest locked after the day's limit, as
+// the original's verb conditions did (trant_bubble.js 490-503, wood_tree.js 486-497, 548, 588).
 //
 // Plot ids are the page's own keys: `<soilClass>:<n>` (patches-feature soilSpawnPlan) and `tree:<i>`,
 // the plot a dead shared street tree left (objects.go killTree -> patches.adopt). Refusal codes:
@@ -950,7 +954,8 @@ func (g *patches) resume() {
 // Views
 // ---------------------------------------------------------------------------
 
-func (g *patches) view(p *pPlot, now int64) map[string]any {
+// view is a plot as viewer reads it (0: nobody's own counts, only what everyone shares).
+func (g *patches) view(p *pPlot, now int64, viewer int64) map[string]any {
 	m := map[string]any{"class": p.spot.class, "kind": p.kind, "stage": p.stage}
 	if p.since > 0 {
 		m["since"] = p.since
@@ -984,6 +989,9 @@ func (g *patches) view(p *pPlot, now int64) map[string]any {
 		if t.poisonEnd > 0 {
 			tv["poison"], tv["by"] = max(1, t.poisonEnd-now), t.poisonBy
 		}
+		if viewer != 0 {
+			g.viewerTree(tv, t, now, viewer)
+		}
 		m["tree"] = tv
 	}
 	if p.dead != "" {
@@ -992,25 +1000,62 @@ func (g *patches) view(p *pPlot, now int64) map[string]any {
 	return m
 }
 
-func (g *patches) views(street string, keys []string, now int64) map[string]any {
+// viewerTree adds viewer's own side of a tree (#1048): their harvests this game day (the count the
+// harvest's daily_limit reads; a Wood Tree's is 0 or 1, woodChop) and a Wood Tree's 5-minute clocks.
+func (g *patches) viewerTree(tv map[string]any, t *pTree, now, viewer int64) {
+	n := 0
+	if t.hday == g.dayOf(now) {
+		if t.wood() {
+			if t.woodBy[viewer] {
+				n = 1
+			}
+		} else {
+			n = t.harvests[viewer]
+		}
+	}
+	tv["harvests"] = n
+	if t.wood() {
+		tv["petWait"] = woodCareWait(&t.woodCare, "pet", viewer, now)
+		tv["waterWait"] = woodCareWait(&t.woodCare, "water", viewer, now)
+	}
+}
+
+func (g *patches) views(street string, keys []string, now int64, viewer int64) map[string]any {
 	out := make(map[string]any, len(keys))
 	for _, key := range keys {
 		if p := g.plots[street][key]; p != nil {
 			g.followTree(street, p)
-			out[key] = g.view(p, now)
+			out[key] = g.view(p, now, viewer)
 		} else if spot := g.spotOf(street, key); spot != nil {
-			out[key] = g.view(freshPatchPlot(spot), now)
+			out[key] = g.view(freshPatchPlot(spot), now, viewer)
 		}
 	}
 	return out
 }
 
+// broadcast tells the street what changed. A tree among the keys carries each reader's own counts
+// (viewerTree), so the street hears it one player at a time; else one frame for everyone.
 func (g *patches) broadcast(street string, keys []string, except int64) {
 	if len(keys) == 0 {
 		return
 	}
 	now := g.nowMs()
-	g.h.BroadcastStreetLocked(street, map[string]any{"t": "patches", "street": street, "now": now, "plots": g.views(street, keys, now)}, except)
+	tree := false
+	for _, key := range keys {
+		if p := g.plots[street][key]; p != nil && p.tree != nil {
+			tree = true
+			break
+		}
+	}
+	if !tree {
+		g.h.BroadcastStreetLocked(street, map[string]any{"t": "patches", "street": street, "now": now, "plots": g.views(street, keys, now, 0)}, except)
+		return
+	}
+	for _, cl := range g.h.StreetLocked(street) {
+		if cl.ID() != except {
+			g.h.SendLocked(cl, map[string]any{"t": "patches", "street": street, "now": now, "plots": g.views(street, keys, now, cl.ID())})
+		}
+	}
 }
 
 func (g *patches) timerView() map[string]any {
@@ -1039,7 +1084,7 @@ func (g *patches) handleSync(cl *Client, _ json.RawMessage) {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
-	g.h.SendLocked(cl, map[string]any{"t": "patches", "street": street, "snap": true, "now": now, "timers": g.timerView(), "plots": g.views(street, keys, now)})
+	g.h.SendLocked(cl, map[string]any{"t": "patches", "street": street, "snap": true, "now": now, "timers": g.timerView(), "plots": g.views(street, keys, now, cl.ID())})
 	g.forget(street)
 	g.arm()
 }
@@ -1073,7 +1118,7 @@ func (rp *patchReply) no(code, message string) {
 		now := g.nowMs()
 		msg := map[string]any{"t": "patch_no", "req": rp.m.Req, "id": rp.m.ID, "verb": rp.m.Verb, "code": code, "message": message, "now": now}
 		if rp.spot != nil {
-			msg["plot"] = g.views(rp.street, []string{rp.spot.key}, now)[rp.spot.key]
+			msg["plot"] = g.views(rp.street, []string{rp.spot.key}, now, rp.cl.ID())[rp.spot.key]
 		}
 		g.h.SendLocked(rp.cl, msg)
 	}
@@ -1090,7 +1135,7 @@ func (rp *patchReply) ok(extra map[string]any, now bool) {
 	key := rp.spot.key
 	if rp.cl.Online() {
 		msg := map[string]any{"t": "patch_ok", "req": rp.m.Req, "id": rp.m.ID, "verb": rp.m.Verb, "now": t, "before": rp.before,
-			"plot": g.views(rp.street, []string{key}, t)[key]}
+			"plot": g.views(rp.street, []string{key}, t, rp.cl.ID())[key]}
 		if rp.m.Do != "" {
 			msg["do"] = rp.m.Do
 		}
@@ -1120,7 +1165,7 @@ func (rp *patchReply) ok(extra map[string]any, now bool) {
 func (rp *patchReply) live() *pPlot {
 	now := rp.g.nowMs()
 	p := rp.g.plot(rp.street, rp.spot, now)
-	rp.before = rp.g.view(p, now)
+	rp.before = rp.g.view(p, now, rp.cl.ID())
 	return p
 }
 
