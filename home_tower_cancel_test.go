@@ -260,3 +260,62 @@ func TestTowerFloorCancelGivesBackOnlyWhatWasGiven(t *testing.T) {
 		led.items[7]["wall_segment"] = 0
 	}
 }
+
+// Austin 2026-12-07 ("legacy = once"): a floor started before gives were recorded refunds its
+// owner's start the old way at its one cancel; the floor is marked then, so it never does again,
+// a restart included.
+func TestTowerFloorLegacyStartRefundsOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "projects.json")
+	led := newFakeProjectLedger()
+	r := newHomeProjRig(t, path, led, time.Unix(1_700_000_000, 0))
+	owner := r.player(7, "Ada", "TOWER_7_2")
+	start := map[string]int64{"r1706": 6}
+	legacyToken := func() string {
+		return signBuddy(homesTestSecret, map[string]any{"k": "home_tower", "sub": 7, "o": 7, "job": towerJob, "floor": 3, "got": start, "lgot": start, "iat": r.now.Unix(), "exp": r.now.Add(30 * time.Minute).Unix()})
+	}
+	cancel := func(rr *projRig) []map[string]any {
+		rr.do(owner, map[string]any{"t": "project_home_drop", "job": towerJob})
+		rr.settle()
+		om := drain(owner)
+		if c := kinds(om, "home_tower_cancelled"); len(c) == 1 {
+			rr.do(owner, map[string]any{"t": "project_ack", "id": c[0]["id"]})
+		} else {
+			t.Fatalf("not cancelled: %v", om)
+		}
+		rr.now = rr.now.Add(time.Second)
+		return refundsTo(om)
+	}
+	r.do(owner, map[string]any{"t": "project_home", "token": legacyToken()})
+	drain(owner)
+	if row := r.m.st.Jobs[towerJob]; row.Recorded || row.Gave[7]["wall_segment"] != 6 {
+		t.Fatalf("a floor from before: recorded %v gave %v", row.Recorded, row.Gave)
+	}
+	if rf := cancel(r); len(rf) != 1 || rf[0]["items"].(map[string]any)["wall_segment"] != float64(6) || led.items[7]["wall_segment"] != 6 {
+		t.Fatalf("the old way, once: %v ledger %v", rf, led.items[7])
+	}
+	if r.m.st.TowerLegacy[towerJob] == 0 {
+		t.Fatal("not marked")
+	}
+	// The same floor started again from the same word, after a restart: the new rules.
+	r2 := newHomeProjRig(t, path, led, r.now)
+	owner = r2.player(7, "Ada", "TOWER_7_2")
+	r2.do(owner, map[string]any{"t": "project_home", "token": legacyToken()})
+	drain(owner)
+	if row := r2.m.st.Jobs[towerJob]; !row.Recorded || len(row.Gave) != 0 {
+		t.Fatalf("again after its one cancel: recorded %v gave %v", row.Recorded, row.Gave)
+	}
+	if rf := cancel(r2); len(rf) != 0 || led.items[7]["wall_segment"] != 6 {
+		t.Fatalf("refunded twice: %v ledger %v", rf, led.items[7])
+	}
+	// A row kept from before (the old towerJob noted the start as given), not yet marked: its cancel
+	// refunds it and marks it.
+	r2.m.st.TowerLegacy = map[string]int64{}
+	r2.do(owner, map[string]any{"t": "project_home", "token": towerToken(7, 7, towerJob, 3, start, r2.now)})
+	drain(owner)
+	row := r2.m.st.Jobs[towerJob]
+	row.Recorded = false
+	row.noteGave(7, "wall_segment", 6)
+	if rf := cancel(r2); len(rf) != 1 || led.items[7]["wall_segment"] != 12 || r2.m.st.TowerLegacy[towerJob] == 0 {
+		t.Fatalf("a row from before, unmarked: %v ledger %v", rf, led.items[7])
+	}
+}

@@ -121,6 +121,9 @@ type homeRestoreClaims struct {
 	// A Tower floor's (k home_tower): the floor being built and what the owner put in alone so far.
 	Floor int              `json:"floor"`
 	Got   map[string]int64 `json:"got"`
+	// A floor already being built before gives were recorded from its start: what the owner had put
+	// in alone then (the site's count of the stored saves, HomeStreet::snapshotTowerLegacy).
+	Legacy map[string]int64 `json:"lgot,omitempty"`
 }
 
 // isHomeKind: a project on someone's home, made from the site's word (a restoration or a Tower floor).
@@ -313,15 +316,26 @@ func (m *projects) towerJob(cl *Client, id string, c homeRestoreClaims) {
 	got := map[string]int64{}
 	r := m.row(id)
 	r.Gave = nil
+	// Austin 2026-12-07 ("legacy = once"): a floor started before gives were recorded keeps its
+	// start the owner's, as before, until its one cancel (TowerLegacy).
+	legacy := len(c.Legacy) > 0 && m.st.TowerLegacy[id] == 0
 	for _, q := range cls.Reqs {
 		if v := c.Got[q.ID]; v > 0 {
 			got[q.ID] = min(v, q.Need)
+		}
+		if n := min(c.Legacy[q.ID], got[q.ID]); legacy && n > 0 {
+			switch q.Type {
+			case "item":
+				r.noteGave(c.O, q.C, n)
+			case "currants":
+				r.noteGave(c.O, "$", n)
+			}
 		}
 	}
 	m.st.Homes[id] = &j
 	r.Got = got
 	// The start is the floor's progress only: a cancel gives back what was given here (Gave).
-	r.Recorded = true
+	r.Recorded = !legacy
 	if !m.save() {
 		delete(m.st.Homes, id)
 		delete(m.st.Jobs, id)
@@ -401,10 +415,18 @@ func (m *projects) towerCancel(cl *Client, id string, j *projJob) {
 			return
 		}
 	}
+	// A floor from before the record refunds the old way once (Austin 2026-12-07, "legacy = once").
+	legacy := r != nil && !r.Recorded && m.st.TowerLegacy[id] == 0
+	if r != nil && !legacy {
+		r.Recorded = true
+	}
 	back, ok := m.towerRefunds(*j, r)
 	if !ok {
 		m.refuse(cl, projectTextTowerLegacy)
 		return
+	}
+	if legacy {
+		m.st.TowerLegacy[id] = m.ms()
 	}
 	floor := 0
 	if sub := towerJobRe.FindStringSubmatch(id); sub != nil {
