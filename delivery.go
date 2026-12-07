@@ -305,6 +305,8 @@ var deliveries = map[string]delivery{
 	"patch_ok":               {deliverAnswer, "the answer to this socket's own request, decided in the same moment in the hub: a page that lost its socket asks again (or the act did nothing)", ""},
 	"patches":                {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"pong":                   {deliverAnswer, "the answer to this socket's own request, decided in the same moment in the hub: a page that lost its socket asks again (or the act did nothing)", ""},
+	"portal_doors":           {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
+	"portal_poured":          {deliverSite, "the ledger used the pour; the page shows the door at once and reads the bottle's pours from the ledger answer it waits for, putting the pour back on a refusal or no answer", ""},
 	"potion_gone":            {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"potion_item":            {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"potion_letter":          {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
