@@ -434,3 +434,47 @@ func TestSDBToolPointsPassThrough(t *testing.T) {
 		t.Fatalf("the site was asked about bad points: %d calls", len(r.site.buys))
 	}
 }
+
+// #1055: a box of copies with their own words: the buy names the key the store showed, the site's
+// answer names each copy's words, and both pass through unread; a key that is not 16 hex is refused.
+func TestSDBCopyWordsPassThrough(t *testing.T) {
+	r := newHomeBoxesRig(t)
+	r.at(7, "Ada", "HOUSE_7")
+	bo := r.at(9, "Bo", "HOUSE_7")
+	words := json.RawMessage(`[{"name":"Rufus","level":3,"xp":9},"Bo"]`)
+	r.site.answer = boxAnswer{Status: "settled", Class: "npc_cubimal_chick", UID: 4, N: 2, Price: 40, Total: 80, Stock: 0, Tags: words}
+	r.do(bo, map[string]any{"t": "sdb_buy", "owner": 7, "uid": 4, "op": sdbOp, "count": 2, "price": 40, "key": "0123456789abcdef"})
+	r.run()
+	if len(r.site.buys) != 1 || r.site.buys[0].Key != "0123456789abcdef" {
+		t.Fatalf("site call: %+v", r.site.buys)
+	}
+	if body, _ := json.Marshal(r.site.buys[0]); !strings.Contains(string(body), `"key":"0123456789abcdef"`) {
+		t.Fatalf("site body %s lacks the key", body)
+	}
+	got := kinds(drain(bo), "sdb_bought")
+	want := []any{map[string]any{"name": "Rufus", "level": float64(3), "xp": float64(9)}, "Bo"}
+	if len(got) != 1 || got[0]["status"] != "settled" || !reflect.DeepEqual(got[0]["tags"], want) {
+		t.Fatalf("buyer: %v", got)
+	}
+	// A box of plain things: no key, no words.
+	r.site.answer = boxAnswer{Status: "settled", Class: "apple", UID: 5, N: 1, Price: 3, Total: 3, Stock: 0}
+	r.now = r.now.Add(5 * time.Second)
+	r.do(bo, map[string]any{"t": "sdb_buy", "owner": 7, "uid": 5, "op": "sdb-00000000000000aa", "count": 1, "price": 3})
+	r.run()
+	if body, _ := json.Marshal(r.site.buys[1]); strings.Contains(string(body), "key") {
+		t.Fatalf("plain buy sent a key: %s", body)
+	}
+	if got := kinds(drain(bo), "sdb_bought"); len(got) != 1 || got[0]["tags"] != nil {
+		t.Fatalf("plain buyer: %v", got)
+	}
+	for i, bad := range []any{"xyz", "0123456789ABCDEF", 12, "0123456789abcdef0"} {
+		r.now = r.now.Add(5 * time.Second)
+		r.do(bo, map[string]any{"t": "sdb_buy", "owner": 7, "uid": 4, "op": "sdb-00000000000000bb", "count": 1, "price": 40, "key": bad})
+		if got := kinds(drain(bo), "sdb_bought"); len(got) != 1 || got[0]["why"] != "bad" {
+			t.Fatalf("bad key %d: %v", i, got)
+		}
+	}
+	if len(r.site.buys) != 2 {
+		t.Fatalf("the site was asked about a bad key: %d calls", len(r.site.buys))
+	}
+}
