@@ -26,7 +26,7 @@ package main
 //
 //	{"t":"spices","street":"GM…","spices":[{"i":2,"c":"camphor","n":1,"x":2950,"y":1775,"here":true}]}
 //	    the answer to spice_sync ("spices":[] for a street with none); "back": ms until a taken stack returns
-//	{"t":"spice_got","street":"GM…","i":2,"c":"camphor","n":1}   to the taker: into the pack
+//	{"t":"spice_got","street":"GM…","i":2,"c":"camphor","n":1,"oid":"spice_got:…"}   to the taker: into the pack; owed until owed_ack (owe.go)
 //	{"t":"spice_taken","street":"GM…","i":2,"id":7,"name":"Ada"} to everyone else on the street
 //	{"t":"spice_back","street":"GM…","i":2}                      to everyone on the street: it lies there again
 //	{"t":"spice_refused","street":"GM…","i":2,"why":"gone|far|street|unknown|slow"}
@@ -202,7 +202,8 @@ func (m *spicesModule) take(cl *Client, frame json.RawMessage) {
 	// First to ask has it: gone for everyone, back a game day later.
 	due := m.h.Now().Add(m.respawn)
 	m.gone[i] = keyTaken{due: due, stop: m.h.After(m.respawn, func() { m.back(i) })}
-	m.h.SendLocked(cl, map[string]any{"t": "spice_got", "street": street, "i": i, "c": s.Class, "n": s.Count})
+	// Owed until the taker's page saves it (owe.go, R3): the ledger has it from here on.
+	m.h.OweLocked(cl.ID(), "spice_got", street+"-"+strconv.Itoa(i)+"-"+strconv.FormatInt(m.h.Now().UnixMilli(), 10), map[string]any{"street": street, "i": i, "c": s.Class, "n": s.Count})
 	m.h.BroadcastStreetLocked(street, map[string]any{"t": "spice_taken", "street": street, "i": i, "id": cl.ID(), "name": cl.Name()}, cl.ID())
 	creditLocked(m.h, cl.ID(), "take", creditItem(s.Class, s.Count))
 }

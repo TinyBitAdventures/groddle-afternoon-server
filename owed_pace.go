@@ -50,8 +50,9 @@ type owedPacer struct {
 type owedFlight struct {
 	cl    *Client
 	ids   map[string]bool
-	list  func() []owedItem // read again at each top-up: the module's state then, not a copy
-	retry bool              // a later try is set (owedRetry)
+	sent  map[string]time.Time // when each in flight went (resend)
+	list  func() []owedItem    // read again at each top-up: the module's state then, not a copy
+	retry bool                 // a later try is set (owedRetry)
 }
 
 func newOwedPacer(h *Hub, all func(player int64) []owedItem) *owedPacer {
@@ -63,7 +64,7 @@ func (p *owedPacer) fresh(cl *Client, list func() []owedItem) *owedFlight {
 		id := cl.ID()
 		list = func() []owedItem { return p.all(id) }
 	}
-	f := &owedFlight{cl: cl, ids: map[string]bool{}, list: list}
+	f := &owedFlight{cl: cl, ids: map[string]bool{}, sent: map[string]time.Time{}, list: list}
 	p.out[cl.ID()] = f
 	return f
 }
@@ -83,6 +84,7 @@ func (p *owedPacer) now(cl *Client, o owedItem) {
 	}
 	if !f.ids[o.ID] && cl.Online() {
 		f.ids[o.ID] = true
+		f.sent[o.ID] = p.h.Now()
 		p.h.SendLocked(cl, o.Msg)
 	}
 }
@@ -91,6 +93,7 @@ func (p *owedPacer) now(cl *Client, o owedItem) {
 func (p *owedPacer) acked(cl *Client, id string) {
 	if f := p.out[cl.ID()]; f != nil && f.cl == cl {
 		delete(f.ids, id)
+		delete(f.sent, id)
 		p.top(f)
 	}
 }
@@ -129,6 +132,35 @@ func (p *owedPacer) top(f *owedFlight) {
 			return
 		}
 		f.ids[o.ID] = true
+		f.sent[o.ID] = p.h.Now()
 		p.h.SendLocked(cl, o.Msg)
 	}
+}
+
+// resume tops up cl's window when it already has one (what went to this socket is not sent again),
+// else starts one (owe.go: a connect, whose own hooks may have owed something a moment before).
+func (p *owedPacer) resume(cl *Client) {
+	if f := p.out[cl.ID()]; f != nil && f.cl == cl {
+		p.top(f)
+		return
+	}
+	p.start(cl, nil)
+}
+
+// resend sends again what went to cl at least age ago and is still not acked (a page that was not
+// listening yet: owe.go on a street join), then tops up the window.
+func (p *owedPacer) resend(cl *Client, age time.Duration) {
+	f := p.out[cl.ID()]
+	if f == nil || f.cl != cl {
+		p.start(cl, nil)
+		return
+	}
+	cut := p.h.Now().Add(-age)
+	for id := range f.ids {
+		if at, ok := f.sent[id]; !ok || !at.After(cut) {
+			delete(f.ids, id)
+			delete(f.sent, id)
+		}
+	}
+	p.top(f)
 }

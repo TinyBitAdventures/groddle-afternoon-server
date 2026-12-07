@@ -218,6 +218,9 @@ type Hub struct {
 	// prizes.go: the day's paid wins per pair of players.
 	prizes *prizeBook
 
+	// owe.go: every character's results kept until their page acks them (OweLocked).
+	owe *oweBook
+
 	// movewatch.go: entry points, last places seen and the log's notes (made on first use).
 	moveBook *moveBook
 
@@ -249,6 +252,7 @@ func NewHub(now func() time.Time) *Hub {
 	}
 	h := &Hub{now: now, clients: map[int64]*Client{}, streets: map[string]map[int64]*Client{}, logins: map[int64]int64{}, handlers: map[string]func(*Client, json.RawMessage){}, afterFunc: realAfter, provided: map[string]any{},
 		webs: map[int64]map[*Client]bool{}, off: map[int64]bool{}, inputAt: map[int64]time.Time{}, cones: map[int64]coneWord{}, rates: map[int64]*connRate{}}
+	newOweBook(h).Register(&Registry{h: h}) // owe.go: results kept until the page acks them, for every module
 	for _, m := range modules {
 		m(h).Register(&Registry{h: h})
 	}
@@ -296,14 +300,15 @@ func (h *Hub) Connect(c Claims) *Client {
 			h.closeLocked(oc, closeOtherCharacter)
 		}
 	}
-	if old := h.clients[c.Sub]; old != nil {
-		h.leaveLocked(old)
-		h.closeLocked(old, closeReplaced)
-		if old.acct != cl.acct && h.logins[old.acct] == old.id {
-			delete(h.logins, old.acct)
-		}
-	}
+	// A socket that replaces this character's old one (a reload, a second browser, a reconnect before
+	// the old socket's read noticed it was dead) is the character's from here on, before the old one
+	// leaves its street: whatever the leave hooks send the character (radiance.go's radiate_done)
+	// reaches the page that is there to hear it (R3, 2026-12-06), after its hello.
+	old := h.clients[c.Sub]
 	h.clients[c.Sub] = cl
+	if old != nil && old.acct != cl.acct && h.logins[old.acct] == old.id {
+		delete(h.logins, old.acct)
+	}
 	h.logins[cl.acct] = cl.id
 	h.off[c.Sub] = c.Off
 	h.inputAt[c.Sub] = h.now()
@@ -314,6 +319,10 @@ func (h *Hub) Connect(c Claims) *Client {
 		hello["cone"] = true
 	}
 	h.queueLocked(cl, hello)
+	if old != nil {
+		h.leaveLocked(old)
+		h.closeLocked(old, closeReplaced)
+	}
 	for _, fn := range h.onConnect {
 		fn(cl)
 	}

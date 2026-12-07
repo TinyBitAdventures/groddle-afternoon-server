@@ -40,7 +40,8 @@ package main
 //	{"t":"quarter_released","op":"quarter-…","lot":1105,"status":"settled"|"refused","why":"none|which|busy|off","text":"…","currants":3200}
 //
 // `currants` (settled only, as the site said it): what the claim took out of the player's ledger or
-// the release put back, under `op`; the game applies it to its purse once by that op.
+// the release put back, under `op`; the game applies it to its purse once by that op. A settled answer
+// carries "oid" and is owed until owed_ack (owe.go): sent again on each connect and join until saved.
 //
 // Ours: one claim or give-up at a time per player and per lot; a lot the site is weighing a
 // claim on is refused to everyone else as taken.
@@ -560,7 +561,12 @@ func (m *quarter) settle(id int64, kind string, call quarterCall, a quarterAnswe
 	if a.Lot != 0 {
 		lot = a.Lot
 	}
-	if c := m.h.ClientLocked(id); c != nil {
+	if a.Status == "settled" {
+		// Settled at the site: owed until the page saves it (owe.go, R3), so a socket that dropped or
+		// was replaced while the site answered still moves the currants (the page applies them once by op).
+		msg := map[string]any{"op": call.Op, "lot": lot, "status": a.Status, "why": a.Why, "text": a.Text, "currants": a.Currants}
+		m.h.OweLocked(id, kind, call.Op, msg)
+	} else if c := m.h.ClientLocked(id); c != nil {
 		m.answer(c, kind, call.Op, lot, a.Status, a.Why, a.Text, a.Currants)
 	}
 	// Giving the apartment up takes its keys back and walks everyone out of it (homes.go apartmentGone).

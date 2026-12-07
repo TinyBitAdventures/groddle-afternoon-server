@@ -16,6 +16,7 @@ package main
 //	{"t":"greeter_summon"}                         the twig's Yes
 //	{"t":"greeter_answer","uid":"…","accept":true} a greeter's I am eager! (false: I am busy!, the timeout, or dead/held: their game says no unseen)
 //	{"t":"greeter_backup"}                         the badge's request backup
+//	{"t":"greeter_sync"}                           the twig's page, online again while it owes the twig back (R3)
 //
 // Server to client:
 //
@@ -29,7 +30,10 @@ package main
 //	{"t":"greeter_ask_gone","uid":"…"}
 //	{"t":"greeter_go","uid":"…","newbie":{"id":7,"name":"Ada"},"street":"GA5…","x":250,"y":-80}
 //	{"t":"greeter_late","text":"Oops, someone else beat you to it."}
-//	{"t":"greeter_none","text":"Oops! Really sorry about this but it looks like all the greeters are occupied right now."}
+//	{"t":"greeter_none","text":"Oops! Really sorry about this but it looks like all the greeters are occupied right now.","oid":"greeter_none:…"}
+//	                                                 owed until owed_ack (owe.go); "why":"gone" when the summons ended because the new player went offline
+//	{"t":"greeter_summon_status","open":false,"greeted":false}   the answer to greeter_sync: open while a summons or a greet runs;
+//	                                                 greeted when this server sent the last summons a greeter (else the twig goes back)
 //	{"t":"greeter_coming","greeter":{"id":9,"name":"Cy"}}
 //	{"t":"greeter_arrived","greeter":{"id":9,"name":"Cy"},"token":"…"}
 //	{"t":"greeter_rate","kind":"newbie|mentor","who":{"id":9,"name":"Cy"},"token":"…"}
@@ -121,6 +125,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"log"
 	mrand "math/rand"
 	"net/http"
@@ -222,6 +227,7 @@ type greeters struct {
 	greeting map[int64]bool   // what each greeter was last told of their place
 	sentGr   map[int64]string // what each player was last told of their status
 	roster   string
+	outcome  map[int64]string // new player -> how their last summons ended: "greeted" or "none" (greeter_sync)
 
 	seq     int
 	shuffle func([]int64)
@@ -247,7 +253,7 @@ func newGreeters(h *Hub) Module {
 	}
 	return &greeters{h: h, secret: secret, override: map[int64]greeterWord{}, unmuted: map[int64]bool{}, heard: map[int64]bool{}, paged: map[int64]string{},
 		summons: map[int64]*greeterSummons{}, byUID: map[string]int64{}, backups: map[string]*greeterBackup{}, ended: map[string]endedPage{},
-		greets: map[int64]*greet{}, lastBack: map[int64]time.Time{}, rates: map[int64]*bucket{}, greeting: map[int64]bool{}, sentGr: map[int64]string{},
+		greets: map[int64]*greet{}, lastBack: map[int64]time.Time{}, rates: map[int64]*bucket{}, greeting: map[int64]bool{}, sentGr: map[int64]string{}, outcome: map[int64]string{},
 		shuffle: func(ids []int64) { mrand.Shuffle(len(ids), func(i, j int) { ids[i], ids[j] = ids[j], ids[i] }) },
 		nonce: func() string {
 			var b [8]byte
@@ -262,6 +268,7 @@ func (m *greeters) Register(r *Registry) {
 	r.Handle("greeter_summon", m.summon)
 	r.Handle("greeter_answer", m.answer)
 	r.Handle("greeter_backup", m.backup)
+	r.Handle("greeter_sync", m.sync)
 	r.OnJoin(m.joined)
 	r.OnLeave(func(cl *Client, street string) { m.refreshPlace(street) })
 	r.OnDisconnect(m.disconnected)
@@ -578,10 +585,31 @@ func (m *greeters) runRound(s *greeterSummons) {
 	}
 	if asked == 0 && len(s.open) == 0 {
 		m.endSummons(s, greeterTextBeat)
-		m.send(s.newbie, map[string]any{"t": "greeter_none", "text": greeterTextNone})
+		m.oweNone(s, "", greeterTextNone)
 		return
 	}
 	s.round = m.h.After(greeterRound, func() { m.runRound(s) })
+}
+
+// oweNone tells the new player their summons ended with no greeter: owed until their page acks it
+// (owe.go), so the twig the page took comes back on whatever socket they have next.
+func (m *greeters) oweNone(s *greeterSummons, why, text string) {
+	m.outcome[s.newbie] = "none"
+	m.seq++
+	msg := map[string]any{"text": text}
+	if why != "" {
+		msg["why"] = why
+	}
+	m.h.OweLocked(s.newbie, "greeter_none", fmt.Sprintf("%d-%d-%d", s.newbie, m.h.Now().UnixMilli(), m.seq), msg)
+}
+
+// sync answers a page that owes the twig back (its save says twigOwed) as it comes online.
+func (m *greeters) sync(cl *Client, _ json.RawMessage) {
+	if !m.allow(cl) {
+		return
+	}
+	id := cl.ID()
+	m.h.SendLocked(cl, map[string]any{"t": "greeter_summon_status", "open": m.summons[id] != nil || m.greets[id] != nil, "greeted": m.outcome[id] == "greeted"})
 }
 
 // unpage frees greeter g of page uid.
@@ -667,6 +695,7 @@ func (m *greeters) answer(cl *Client, frame json.RawMessage) {
 	if fn, ok := m.h.ProvidedLocked("channels.sayAs").(func(*Client, string, string) bool); ok {
 		fn(cl, "greeters", strings.Replace(greeterTextGot, "%s", nb.Name(), 1))
 	}
+	m.outcome[newbie] = "greeted"
 	m.send(newbie, map[string]any{"t": "greeter_coming", "greeter": greeterPerson{ID: g, Name: cl.Name()}})
 	log.Printf("greeters: %d (%s) goes to greet %d (%s)", g, cl.Name(), newbie, nb.Name())
 	m.goTo(cl, msg.UID, nb)
@@ -895,6 +924,10 @@ func (m *greeters) disconnected(cl *Client) {
 	id := cl.ID()
 	if s := m.summons[id]; s != nil {
 		m.endSummons(s, greeterTextGone)
+		// The page took the twig (greeter_twig.js modal_callback); a reload or a dropped socket ends the
+		// summons here, so the next page is owed the twig back (R3; Glitch kept the summons on the
+		// location, location.js 3937-4018, and lost nothing either).
+		m.oweNone(s, "gone", "")
 	}
 	if gr := m.greets[id]; gr != nil {
 		m.endGreet(gr, false)

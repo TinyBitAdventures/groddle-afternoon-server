@@ -147,9 +147,17 @@ func TestGraveOwnerAliveOfflineAndTime(t *testing.T) {
 		t.Fatalf("offline owner's grave: %v", d)
 	}
 	ada = r.hub.Connect(Claims{Sub: 1, Name: "Ada"})
-	if m := one(t, drain(ada), "grave_mourned"); m["by"] != "Bo" || m["verb"] != "celebrate" {
+	m := one(t, drain(ada), "grave_mourned")
+	if m["by"] != "Bo" || m["verb"] != "celebrate" {
 		t.Fatalf("at login: %v", m)
 	}
+	// Owed (owe.go): a page that never saved it hears it again; once acked, never again.
+	r.hub.Disconnect(ada)
+	ada = r.hub.Connect(Claims{Sub: 1, Name: "Ada"})
+	if len(kinds(drain(ada), "grave_mourned")) != 1 {
+		t.Fatal("not acked: again at the next connect")
+	}
+	send(r.hub, ada, map[string]any{"t": "owed_ack", "id": m["oid"]})
 	r.hub.Disconnect(ada)
 	ada = r.hub.Connect(Claims{Sub: 1, Name: "Ada"})
 	if len(kinds(drain(ada), "grave_mourned")) != 0 {

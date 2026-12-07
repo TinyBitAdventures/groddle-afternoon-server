@@ -32,7 +32,8 @@ package main
 //	{"t":"radiate_burst","rad":"7-1","n":1,"recipients":2}                       to the radiator at the same pulse: pay its cost
 //	{"t":"radiate_ended","rad":"7-1","from":{"id":7,"name":"Ada"},"complete":true}   to each recipient at the end (false: you left first)
 //	{"t":"radiate_done","rad":"7-1","why":"timer","seconds":7,"full":true,"maxRelax":false,"effectSeconds":6,
-//	     "pulses":2,"recipients":2,"crowd":3,"flags":["transcendence_5players"]}  to the radiator: work out the bonus
+//	     "pulses":2,"recipients":2,"crowd":3,"flags":["transcendence_5players"],"oid":"radiate_done:7-1"}  to the radiator: work out the bonus;
+//	     owed until {"t":"owed_ack","id":"radiate_done:7-1"} (owe.go), sent again on each connect and street join
 //	{"t":"meditating","id":7,"kind":"transcendental"}                           to the street ("" when it stopped)
 //	{"t":"meditators","list":[{"id":7,"kind":"standing"}]}                     to a player joining a street where someone meditates
 //	{"t":"meditate_together","n":3,"kind":"standing"}                          to each meditator when the number of others meditating there changes
@@ -574,10 +575,10 @@ func (m *radianceModule) finish(r *radiation, why string) {
 	if seconds > 0 && crowd >= radCrowdFlag {
 		flags = append(flags, "transcendence_5players")
 	}
-	if by := m.h.ClientLocked(r.by); by != nil {
-		m.h.SendLocked(by, map[string]any{"t": "radiate_done", "rad": r.id, "why": why, "seconds": seconds, "full": full,
-			"maxRelax": r.durMax == actual, "effectSeconds": effect, "pulses": r.pulses, "recipients": r.ever, "crowd": crowd, "flags": flags})
-	}
+	// Owed until the radiator's page acks it (owe.go, R3): a socket that dropped or was replaced
+	// while it ran still gets the end bonus on its next connect or street join.
+	m.h.OweLocked(r.by, "radiate_done", r.id, map[string]any{"rad": r.id, "why": why, "seconds": seconds, "full": full,
+		"maxRelax": r.durMax == actual, "effectSeconds": effect, "pulses": r.pulses, "recipients": r.ever, "crowd": crowd, "flags": flags})
 	m.rest(r.by, radCooldown)
 	if m.medit[r.by] == "transcendental" {
 		if by := m.h.ClientLocked(r.by); by != nil && by.Street() == r.street {
