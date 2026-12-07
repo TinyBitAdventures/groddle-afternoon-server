@@ -388,6 +388,10 @@ func presenceHideService(h *Hub, body []byte) (int, any) {
 	if fn, ok := h.ProvidedLocked("buddies.visibility").(func(int64)); ok {
 		fn(c.Player)
 	}
+	// listen.go: visitors stop (or start) following a hidden owner's music.
+	if fn, ok := h.ProvidedLocked("listen.visibility").(func(int64)); ok {
+		fn(c.Player)
+	}
 	// The setting's own sockets hear it (the game's Account panel, the page's switch).
 	msg := map[string]any{"t": "presence_you", "off": *c.Off}
 	if cl := h.clients[c.Player]; cl != nil {
