@@ -23,17 +23,23 @@ package main
 //
 // Client to server:
 //
-//	{"t":"sdb_buy","owner":7,"uid":4,"op":"sdb-<16 hex>","count":3,"price":12,"points":[80,null,3]}
+//	{"t":"sdb_buy","owner":7,"uid":4,"op":"sdb-<16 hex>","count":3,"price":12,"points":[80,null,3],"key":"<16 hex>"}
 //	{"t":"cabinet_move","owner":7,"uid":5,"op":"cab-<16 hex>","kind":"take|put","slot":2,"class":"apple","n":3}
 //
 // Server to client:
 //
-//	{"t":"sdb_bought","owner":7,"op":"sdb-…","uid":4,"status":"settled|refused","why":"…","text":"…","class":"apple","n":3,"price":12,"total":36,"stock":7,"points":[80,null,3]}
+//	{"t":"sdb_bought","owner":7,"op":"sdb-…","uid":4,"status":"settled|refused","why":"…","text":"…","class":"apple","n":3,"price":12,"total":36,"stock":7,"points":[80,null,3],"tags":[…]}
 //
 // points (#922, a box of tools): each tool's own wear, uses or charges (null: a new one) in the order
 // a sale takes them. The buy names the ones the store showed and the site refuses it ("changed") if
 // the box no longer starts with them, so the buyer gets exactly those; the answer names the ones
 // sold. Passed through as numbers; the site (LedgerBoxes::buy) weighs them.
+//
+// key and tags (#1055, a box of copies with their own words: a Cubimal's name and battle level, a
+// note's words): the buy names the key the store showed for the copies it takes (the site's
+// LedgerBoxes::keys, 16 hex) and the site refuses it ("changed") if the box no longer starts with
+// those very copies; the answer names each copy's words as the buyer gets them. The words are the
+// site's, from the owner's stored save, never a page's: passed through here unread.
 //	{"t":"sdb_sold","op":"sdb-…","uid":4,"buyer":{"id":9,"name":"Bo"},"class":"apple","n":3,"total":36}             to the owner
 //	{"t":"box_changed","owner":7,"uid":4,"stock":7}                                                                 to everyone else in the house
 //	{"t":"cabinet_moved","owner":7,"op":"cab-…","uid":5,"status":"settled|refused","why":"…","text":"…","kind":"take","class":"apple","slot":2,"n":3,"contents":[…]}
@@ -83,6 +89,8 @@ var (
 	sdbOpRe  = regexp.MustCompile(`^sdb-[0-9a-f]{16}$`)
 	cabOpRe  = regexp.MustCompile(`^cab-[0-9a-f]{16}$`)
 	boxClsRe = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
+	// sdbKeyRe: the key of the copies a buy takes (#1055, the site's LedgerBoxes::KEY_RE).
+	sdbKeyRe = regexp.MustCompile(`^[0-9a-f]{16}$`)
 )
 
 // boxAnswer is the site's word on a purchase or a move. Status "" means no answer came.
@@ -100,6 +108,7 @@ type boxAnswer struct {
 	Slot     *int64          `json:"slot,omitempty"`
 	Contents json.RawMessage `json:"contents,omitempty"`
 	Points   []*int64        `json:"points,omitempty"` // #922: the tools sold, each one's points (nil: a new one)
+	Tags     json.RawMessage `json:"tags,omitempty"`   // #1055: the copies sold, each one's words as the buyer gets them (the site's)
 }
 
 type sdbCall struct {
@@ -110,6 +119,7 @@ type sdbCall struct {
 	Count  int64    `json:"count"`
 	Price  int64    `json:"price"`
 	Points []*int64 `json:"points,omitempty"` // #922: the tools the store showed, oldest first (nil: a new one)
+	Key    string   `json:"key,omitempty"`    // #1055: the key of the copies the store showed (the site's LedgerBoxes::keys)
 }
 
 // sdbPointMax is the most one tool holds that a buy may name (the site's LedgerBoxes::copyPoint).
@@ -279,13 +289,14 @@ func (m *homeBoxes) buy(cl *Client, frame json.RawMessage) {
 		Count  int64    `json:"count"`
 		Price  int64    `json:"price"`
 		Points []*int64 `json:"points"`
+		Key    string   `json:"key"`
 	}
 	bad := json.Unmarshal(frame, &msg) != nil
 	owner, buyer, op := msg.Owner, cl.ID(), msg.Op
 	refuse := func(why, text string) {
 		m.h.SendLocked(cl, map[string]any{"t": "sdb_bought", "owner": owner, "op": op, "uid": msg.UID, "status": "refused", "why": why, "text": text})
 	}
-	if bad || owner <= 0 || msg.UID <= 0 || !sdbOpRe.MatchString(op) || msg.Price < 0 || msg.Price > sdbPriceMax || !sdbPointsOK(msg.Points) {
+	if bad || owner <= 0 || msg.UID <= 0 || !sdbOpRe.MatchString(op) || msg.Price < 0 || msg.Price > sdbPriceMax || !sdbPointsOK(msg.Points) || (msg.Key != "" && !sdbKeyRe.MatchString(msg.Key)) {
 		refuse("bad", sdbTextBad)
 		return
 	}
@@ -323,7 +334,7 @@ func (m *homeBoxes) buy(cl *Client, frame json.RawMessage) {
 	}
 	m.busy[op] = buyer
 	site, name := m.site, cl.Name()
-	call := sdbCall{Op: op, Buyer: buyer, Owner: owner, UID: msg.UID, Count: count, Price: msg.Price, Points: msg.Points}
+	call := sdbCall{Op: op, Buyer: buyer, Owner: owner, UID: msg.UID, Count: count, Price: msg.Price, Points: msg.Points, Key: msg.Key}
 	m.spawn(func() {
 		a := site.sdbBuy(call)
 		m.h.After(0, func() { m.bought(call, name, a) })
@@ -347,6 +358,9 @@ func (m *homeBoxes) bought(c sdbCall, name string, a boxAnswer) {
 			out["class"], out["n"], out["price"], out["total"], out["stock"] = a.Class, a.N, a.Price, a.Total, a.Stock
 			if a.Points != nil {
 				out["points"] = a.Points
+			}
+			if len(a.Tags) > 0 && string(a.Tags) != "null" {
+				out["tags"] = a.Tags
 			}
 		}
 		m.h.SendLocked(b, out)
