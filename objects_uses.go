@@ -51,7 +51,8 @@ package main
 // The same asking serves the other shared acts that use something up (slice 5):
 // a street Piggy sated by food (objects_pigs.go askFeed: whole items, "n"), a
 // Rook Balm's full revive (rook.go), Sneezing and Sparkle Powder spread to
-// the street (hi.go), and a Random Kindness bestowed (verbs.go). Each module holds its own useAsker.
+// the street (hi.go), a Random Kindness bestowed (verbs.go) and a Door Drink's door (portals.go). Each
+// module holds its own useAsker.
 //
 // Without the site's ledger (-trade-ledger off, tests) the jar is the
 // client's word as before and "use" is left out.
