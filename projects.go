@@ -306,6 +306,8 @@ type projRow struct {
 	// A Tower floor's (kind "tower"): what each player put in, by class ("$" currants), so a cancel
 	// gives it back to whoever gave it (home_projects.go towerCancel; Austin 2026-12-05).
 	Gave map[int64]map[string]int64 `json:"gave,omitempty"`
+	// A Tower floor made since gives are recorded from its start: a cancel gives back Gave alone.
+	Recorded bool `json:"recorded,omitempty"`
 	// G1375 slice 3: a seasonal tree's helpers' own ornaments, in the order they first helped (glitchmas_tree.go treeHang).
 	Hung []treeOrnament   `json:"hung,omitempty"`
 	held map[string]int64 // asked of the ledger, not answered (from gives)

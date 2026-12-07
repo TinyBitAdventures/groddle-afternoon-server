@@ -16,18 +16,21 @@ func TestTowerFloorCancelGivesBackToEachGiver(t *testing.T) {
 	led := newFakeProjectLedger()
 	led.items[9] = map[string]int64{"beam": 4}
 	led.items[11] = map[string]int64{"metal_post": 3}
+	led.items[7] = map[string]int64{"wall_segment": 5}
 	r := newHomeProjRig(t, "", led, time.Unix(1_700_000_000, 0))
 	owner := r.player(7, "Ada", "TOWER_7_2")
 	bo := r.player(9, "Bo", "TOWER_7_2")
 	cy := r.player(11, "Cy", "TOWER_7_2")
-	// The owner put 5 wall segments in alone before it was shared (the token's got).
-	r.do(owner, map[string]any{"t": "project_home", "token": towerToken(7, 7, towerJob, 3, map[string]int64{"r1706": 5}, r.now)})
+	r.do(owner, map[string]any{"t": "project_home", "token": towerToken(7, 7, towerJob, 3, nil, r.now)})
+	r.do(owner, map[string]any{"t": "project_give", "job": towerJob, "req": "r1706", "n": 5})
+	r.settle()
+	r.now = r.now.Add(time.Second)
 	r.do(bo, map[string]any{"t": "project_give", "job": towerJob, "req": "r1710", "n": 4})
 	r.settle()
 	r.now = r.now.Add(time.Second)
 	r.do(cy, map[string]any{"t": "project_give", "job": towerJob, "req": "r1711", "n": 3})
 	r.settle()
-	if led.items[9]["beam"] != 0 || led.items[11]["metal_post"] != 0 {
+	if led.items[9]["beam"] != 0 || led.items[11]["metal_post"] != 0 || led.items[7]["wall_segment"] != 0 {
 		t.Fatalf("gives not taken: %v", led.items)
 	}
 	drain(owner)
@@ -167,6 +170,7 @@ func TestTowerFloorCancelOlderFloors(t *testing.T) {
 	r.do(owner, map[string]any{"t": "project_home", "token": towerToken(7, 7, towerJob, 3, nil, r.now)})
 	// A floor from before the record: 6 beams nobody is recorded for, a friend in the contributors.
 	row := r.m.st.Jobs[towerJob]
+	row.Recorded = false
 	row.Got["r1710"] = 4
 	row.Per = []projPhaseRec{{Mine: []projContrib{{ID: 9, Name: "Bo", Cost: 3200}}}}
 	drain(owner)
@@ -186,10 +190,13 @@ func TestTowerFloorCancelOlderFloors(t *testing.T) {
 func TestTowerFloorCancelSurvivesARestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "projects.json")
 	led := newFakeProjectLedger()
-	led.silent = true
+	led.items[7] = map[string]int64{"grade_aa_earth_block": 12}
 	r := newHomeProjRig(t, path, led, time.Unix(1_700_000_000, 0))
 	owner := r.player(7, "Ada", "TOWER_7_2")
-	r.do(owner, map[string]any{"t": "project_home", "token": towerToken(7, 7, towerJob, 3, map[string]int64{"r1707": 12}, r.now)})
+	r.do(owner, map[string]any{"t": "project_home", "token": towerToken(7, 7, towerJob, 3, nil, r.now)})
+	r.do(owner, map[string]any{"t": "project_give", "job": towerJob, "req": "r1707", "n": 12})
+	r.settle()
+	led.silent = true
 	r.do(owner, map[string]any{"t": "project_home_drop", "job": towerJob})
 	r.settle()
 	// The ledger has not answered: after a restart the credit and the remembered cancel are still there.
@@ -205,4 +212,51 @@ func TestTowerFloorCancelSurvivesARestart(t *testing.T) {
 		t.Fatalf("refund after restart: %v", led2.items)
 	}
 	_ = owner2
+}
+
+// A floor's start from the owner's save is its progress; a cancel gives back only what was given
+// to the shared floor, once, however often the floor is started and cancelled.
+func TestTowerFloorCancelGivesBackOnlyWhatWasGiven(t *testing.T) {
+	led := newFakeProjectLedger()
+	led.items[7] = map[string]int64{"wall_segment": 2}
+	r := newHomeProjRig(t, "", led, time.Unix(1_700_000_000, 0))
+	owner := r.player(7, "Ada", "TOWER_7_2")
+	start := map[string]int64{"r1706": 6, "r1707": 40, "r1713": 53}
+	r.do(owner, map[string]any{"t": "project_home", "token": towerToken(7, 7, towerJob, 3, start, r.now)})
+	if got := r.m.st.Jobs[towerJob].Got; got["r1706"] != 6 || got["r1707"] != 40 {
+		t.Fatalf("the start is not the floor's progress: %v", got)
+	}
+	r.do(owner, map[string]any{"t": "project_give", "job": towerJob, "req": "r1706", "n": 2})
+	r.settle()
+	if led.items[7]["wall_segment"] != 0 {
+		t.Fatalf("give not taken: %v", led.items)
+	}
+	drain(owner)
+	for round := 0; round < 3; round++ {
+		r.do(owner, map[string]any{"t": "project_home_drop", "job": towerJob})
+		r.settle()
+		om := drain(owner)
+		want := int64(0)
+		if round == 0 {
+			want = 2
+			rf := refundsTo(om)
+			if len(rf) != 1 || len(rf[0]["items"].(map[string]any)) != 1 || rf[0]["items"].(map[string]any)["wall_segment"] != float64(2) {
+				t.Fatalf("refund: %v", rf)
+			}
+		} else if rf := refundsTo(om); len(rf) != 0 {
+			t.Fatalf("round %d refunded the start: %v", round, rf)
+		}
+		if led.items[7]["wall_segment"] != want || len(led.items[7]) > 1 || led.currants[7] != 0 {
+			t.Fatalf("round %d ledger: %v currants %d", round, led.items[7], led.currants[7])
+		}
+		cancelled := kinds(om, "home_tower_cancelled")
+		if len(cancelled) != 1 {
+			t.Fatalf("round %d: %v", round, om)
+		}
+		r.do(owner, map[string]any{"t": "project_ack", "id": cancelled[0]["id"]})
+		r.now = r.now.Add(time.Second)
+		r.do(owner, map[string]any{"t": "project_home", "token": towerToken(7, 7, towerJob, 3, start, r.now)})
+		drain(owner)
+		led.items[7]["wall_segment"] = 0
+	}
 }
