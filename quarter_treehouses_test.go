@@ -7,28 +7,37 @@ import (
 	"time"
 )
 
-// Treehouses (Austin 2026-12-06): Doon Way Treehouses' blocks are a third kind of home, bought from
-// today's listing only. The game lane writes their blocks into data/quarters.json; these tests build
-// their own (treehouseFixture), as the game's tools/build-realtime-quarters.mjs writes them.
+// Treehouses (Austin 2026-12-06): Doon Way Treehouses' blocks are a third kind of home; every lot nobody
+// holds is for sale (Austin 2026-12-07: no daily limit). The game lane writes their blocks into
+// data/quarters.json; these tests build their own (treehouseFixture), as the game's
+// tools/build-realtime-quarters.mjs writes them.
 
-// treehouseFixture is Doon Way Treehouses (Austin 2026-12-06: one block): GTRDW1100BLOCK1, seven lots
-// 1105 .. 1165.
+// treehouseFixture is Doon Way Treehouses (Austin 2026-12-06: one block; 2026-12-07: "Maybe 2 more blocks of 7
+// each?"): GTRDW1100BLOCK1 (1105 .. 1165), GTRDW1200BLOCK1 (1205 .. 1265) and GTRDW1300BLOCK1 (1305 .. 1365).
 func treehouseFixture() quarterData {
-	return quarterData{Streets: map[string]quarterBlockData{treeBlock: {
-		Label: "Doon Way Treehouses, 1100 block", Kind: "treehouse", Lots: []int{1105, 1115, 1125, 1135, 1145, 1155, 1165}}}}
+	streets := map[string]quarterBlockData{}
+	for _, n := range []int{1100, 1200, 1300} {
+		lots := []int{}
+		for j := 0; j < 7; j++ {
+			lots = append(lots, n+5+10*j)
+		}
+		streets[fmt.Sprintf("GTRDW%dBLOCK1", n)] = quarterBlockData{Label: fmt.Sprintf("Doon Way Treehouses, %d block", n), Kind: "treehouse", Lots: lots}
+	}
+	return quarterData{Streets: streets}
 }
 
-const treeBlock = "GTRDW1100BLOCK1"
+const (
+	treeBlock  = "GTRDW1100BLOCK1"
+	treeBlock2 = "GTRDW1200BLOCK1"
+)
 
-// treehouseDay is a Groddle day the tests stand in, an hour into it: it lists 3 of the 7, and the next
-// day 8 (capped at what is eligible).
+// treehouseDay is a Groddle day the tests stand in, an hour into it.
 const treehouseDay = int64(30000)
 
 func treehouseNow(day int64) time.Time {
 	return time.UnixMilli(gameEpochMs + day*gameDayMs + 3_600_000)
 }
 
-// newTreehouseRig is the quarter rig with the real blocks and the treehouse fixture, on treehouseDay.
 func newTreehouseRig(t *testing.T, site *fakeQuarterSite) (*quarterRig, *[]int64) {
 	gone := &[]int64{}
 	r := newQuarterRigWith(t, site, func(r *quarterRig) {
@@ -62,75 +71,77 @@ func hasSpot(spots []treehouseSpot, street string, lot int) bool {
 
 func TestTreehouseListingHashMatchesTheDesignsVectors(t *testing.T) {
 	for s, want := range map[string]uint32{
-		"":                           2166136261,
-		"a":                          3826002220,
-		"groddle-online|count|12345": 3094717434,
+		"":  2166136261,
+		"a": 3826002220,
 		"groddle-online|12345|GTRDW1100BLOCK1|1105": 2308024306,
 	} {
 		if got := treehouseFNV(s); got != want {
 			t.Errorf("fnv(%q) = %d, want %d", s, got, want)
 		}
 	}
-	if treehouseCount("groddle-online", 12345) != 3+int(3094717434%6) {
-		t.Fatalf("N(12345)")
-	}
 	if treehouseDayOf(gameEpochMs) != 0 || treehouseDayOf(gameEpochMs-1) != -1 || treehouseDayOf(gameEpochMs+gameDayMs) != 1 {
 		t.Fatalf("the Groddle day")
 	}
 }
 
-func TestTreehouseListingCountsThreeToEightAndIsTheSameEveryTime(t *testing.T) {
+// The game's tests/treehouse.test.js LISTING_VECTOR, word for word: the three blocks' 21 lots, 1125 bought on
+// day 40000, 1215 the day before.
+const (
+	treehouseVectorListed = "GTRDW1100BLOCK1#1105,GTRDW1100BLOCK1#1115,GTRDW1100BLOCK1#1135,GTRDW1100BLOCK1#1145,GTRDW1100BLOCK1#1155,GTRDW1100BLOCK1#1165,GTRDW1200BLOCK1#1205,GTRDW1200BLOCK1#1225,GTRDW1200BLOCK1#1235,GTRDW1200BLOCK1#1245,GTRDW1200BLOCK1#1255,GTRDW1200BLOCK1#1265,GTRDW1300BLOCK1#1305,GTRDW1300BLOCK1#1315,GTRDW1300BLOCK1#1325,GTRDW1300BLOCK1#1335,GTRDW1300BLOCK1#1345,GTRDW1300BLOCK1#1355,GTRDW1300BLOCK1#1365"
+	treehouseVectorSold   = "GTRDW1100BLOCK1#1125"
+)
+
+func spotWords(spots []treehouseSpot) string {
+	out := ""
+	for i, s := range spots {
+		if i > 0 {
+			out += ","
+		}
+		out += fmt.Sprintf("%s#%d", s.Street, s.Lot)
+	}
+	return out
+}
+
+func TestTreehouseListingMatchesTheGamesVector(t *testing.T) {
 	m := &quarter{data: treehouseFixture()}
-	spots := m.treehouseSpots()
-	if len(spots) != 7 {
-		t.Fatalf("seven treehouse lots: %d", len(spots))
-	}
-	free := func(treehouseSpot) (bool, int64) { return false, 0 }
-	seen := map[int]bool{}
-	for day := int64(0); day < 3000; day++ {
-		n := treehouseCount(treehouseSeed, day)
-		if n < treehouseListMin || n > treehouseListMax {
-			t.Fatalf("day %d lists %d", day, n)
-		}
-		seen[n] = true
-		listed, sold := treehouseListing(treehouseSeed, day, spots, free)
-		again, _ := treehouseListing(treehouseSeed, day, treehouseRank("x", 1, spots), free) // the order handed in does not matter
-		if len(listed) != min(n, len(spots)) || len(sold) != 0 || fmt.Sprint(listed) != fmt.Sprint(again) {
-			t.Fatalf("day %d: %v / %v", day, listed, again)
-		}
-	}
-	if len(seen) != 6 {
-		t.Fatalf("every count 3..8 comes up: %v", seen)
-	}
-	a, _ := treehouseListing("groddle-online", 500, spots, free)
-	b, _ := treehouseListing("groddle-solo", 500, spots, free)
-	c, _ := treehouseListing("groddle-online", 501, spots, free)
-	if fmt.Sprint(a) == fmt.Sprint(b) || fmt.Sprint(a) == fmt.Sprint(c) {
-		t.Fatalf("the seed and the day pick: %v %v %v", a, b, c)
+	held := map[treehouseSpot]int64{{Street: treeBlock, Lot: 1125}: 40000, {Street: treeBlock2, Lot: 1215}: 39999}
+	listed, sold := treehouseListing(40000, m.treehouseSpots(), func(s treehouseSpot) (bool, int64) {
+		on, ok := held[s]
+		return ok, on
+	})
+	if spotWords(listed) != treehouseVectorListed || spotWords(sold) != treehouseVectorSold {
+		t.Fatalf("listed %s\nsold %s", spotWords(listed), spotWords(sold))
 	}
 }
 
-// A lot sold today keeps its slot as sold (nothing takes its place); one held from before today is not
-// eligible, so the next by rank takes the slot.
-func TestTreehouseListingSoldTodayKeepsItsSlotAndAnOlderClaimIsNotEligible(t *testing.T) {
+// Every free lot, every day, in every block; the order handed in does not matter.
+func TestTreehouseListingIsEveryFreeLotEveryDay(t *testing.T) {
 	m := &quarter{data: treehouseFixture()}
 	spots := m.treehouseSpots()
-	day := treehouseDay
-	n := treehouseCount(treehouseSeed, day)
-	ranked := treehouseRank(treehouseSeed, day, spots)
+	if len(spots) != 21 {
+		t.Fatalf("three blocks of seven: %d", len(spots))
+	}
 	free := func(treehouseSpot) (bool, int64) { return false, 0 }
-	base, _ := treehouseListing(treehouseSeed, day, spots, free)
-	if fmt.Sprint(base) != fmt.Sprint(ranked[:n]) {
-		t.Fatalf("the first N by rank: %v", base)
+	first, _ := treehouseListing(0, spots, free)
+	rev := append([]treehouseSpot(nil), spots...)
+	for i, j := 0, len(rev)-1; i < j; i, j = i+1, j-1 {
+		rev[i], rev[j] = rev[j], rev[i]
 	}
-	held := ranked[1]
-	listed, sold := treehouseListing(treehouseSeed, day, spots, func(s treehouseSpot) (bool, int64) { return s == held, day })
-	if len(sold) != 1 || sold[0] != held || len(listed) != n-1 || hasSpot(listed, held.Street, held.Lot) || hasSpot(listed, ranked[n].Street, ranked[n].Lot) {
-		t.Fatalf("sold today stays in its slot: listed %v sold %v", listed, sold)
+	for day := int64(0); day < 300; day++ {
+		listed, sold := treehouseListing(day, rev, free)
+		if len(listed) != 21 || len(sold) != 0 || spotWords(listed) != spotWords(first) {
+			t.Fatalf("day %d: %v", day, listed)
+		}
 	}
-	listed, sold = treehouseListing(treehouseSeed, day, spots, func(s treehouseSpot) (bool, int64) { return s == held, day - 1 })
-	if len(sold) != 0 || len(listed) != n || hasSpot(listed, held.Street, held.Lot) || listed[n-1] != ranked[n] {
-		t.Fatalf("held from yesterday: not eligible, the next takes the slot: %v", listed)
+	// A lot sold today shows as sold; one held from before is in neither.
+	held := spots[3]
+	listed, sold := treehouseListing(treehouseDay, spots, func(s treehouseSpot) (bool, int64) { return s == held, treehouseDay })
+	if len(sold) != 1 || sold[0] != held || len(listed) != 20 || hasSpot(listed, held.Street, held.Lot) {
+		t.Fatalf("sold today: %v %v", listed, sold)
+	}
+	listed, sold = treehouseListing(treehouseDay, spots, func(s treehouseSpot) (bool, int64) { return s == held, treehouseDay - 1 })
+	if len(sold) != 0 || len(listed) != 20 || hasSpot(listed, held.Street, held.Lot) {
+		t.Fatalf("held from yesterday: %v %v", listed, sold)
 	}
 }
 
@@ -145,14 +156,14 @@ func TestTreehouseRowsCarryTheirClaimTime(t *testing.T) {
 }
 
 // The listing reaches a player who asks, who joins a treehouse block, and every treehouse block when a
-// treehouse is sold; a claim of an unlisted lot is refused here, a listed one goes to the site.
-func TestTodaysListingDecidesWhichTreehousesSell(t *testing.T) {
+// treehouse is sold. Every free lot is for sale: a claim goes to the site as any lot's (no "unlisted").
+func TestEveryFreeTreehouseSellsInEveryBlock(t *testing.T) {
 	site := newFakeQuarterSite()
 	r, _ := newTreehouseRig(t, site)
 	ada, bo := r.connect(7, "Ada"), r.connect(9, "Bo")
 	day, listed, _ := r.m.listing()
-	if day != treehouseDay || len(listed) != treehouseCount(treehouseSeed, day) {
-		t.Fatalf("today's: %d %v", day, listed)
+	if day != treehouseDay || len(listed) != 21 {
+		t.Fatalf("every lot: %d %v", day, listed)
 	}
 
 	r.do(ada, map[string]any{"t": "treehouse_listing"})
@@ -162,62 +173,36 @@ func TestTodaysListingDecidesWhichTreehousesSell(t *testing.T) {
 		t.Fatalf("asked: %v", got)
 	}
 
-	// Joining a treehouse block: its lots and today's listing. A Quarter block: no listing.
+	// Joining a treehouse block: its lots and the listing. A Quarter block: no listing.
 	r.at(bo, quarterBlock)
 	if f := of(drain(bo), "treehouse_listing"); len(f) != 0 {
 		t.Fatalf("a Quarter block has no listing: %v", f)
 	}
-	r.at(bo, treeBlock)
+	r.at(bo, treeBlock2)
 	frames := drain(bo)
 	pick(t, frames, "quarter_lots")
 	if f := pick(t, frames, "treehouse_listing"); fmt.Sprint(spotsOf(t, f["listed"])) != fmt.Sprint(listed) {
 		t.Fatalf("on joining a treehouse block: %v", f)
 	}
 
-	// An unlisted treehouse is refused here, the site never asked.
-	var unlisted treehouseSpot
-	for _, s := range r.m.treehouseSpots() {
-		if !hasSpot(listed, s.Street, s.Lot) {
-			unlisted = s
-			break
-		}
-	}
-	r.at(ada, unlisted.Street)
-	drain(ada)
-	r.claim(ada, unlisted.Lot)
-	if got := pick(t, drain(ada), "quarter_claimed"); got["status"] != "refused" || got["why"] != "unlisted" || got["text"] != "That treehouse isn't for sale today." {
-		t.Fatalf("unlisted: %v", got)
-	}
-	if len(site.claims) != 0 {
-		t.Fatalf("refused without asking the site")
-	}
-	if quarterText("unlisted") != quarterTextUnlisted {
-		t.Fatalf("the site's unlisted reads the same")
-	}
-
-	// A listed one goes to the site; every treehouse block hears it sold, and it keeps its slot.
-	buy := listed[0]
+	// A lot of the 1200 block goes to the site; every treehouse block hears it sold.
+	buy := treehouseSpot{Street: treeBlock2, Lot: 1235}
 	r.at(ada, buy.Street)
 	drain(ada)
 	drain(bo)
 	r.claim(ada, buy.Lot)
 	if got := pick(t, drain(ada), "quarter_claimed"); got["status"] != "settled" || got["lot"] != float64(buy.Lot) {
-		t.Fatalf("a listed treehouse: %v", got)
+		t.Fatalf("a free treehouse: %v", got)
 	}
 	if c := site.claims[len(site.claims)-1]; c.Street != buy.Street || c.Lot != buy.Lot || c.ID != 7 {
 		t.Fatalf("the site is asked: %+v", c)
 	}
 	f := pick(t, drain(bo), "treehouse_listing")
 	nowListed, nowSold := spotsOf(t, f["listed"]), spotsOf(t, f["sold"])
-	if len(nowSold) != 1 || nowSold[0] != buy || hasSpot(nowListed, buy.Street, buy.Lot) || len(nowListed) != len(listed)-1 {
-		t.Fatalf("sold for everyone, in its slot: %v", f)
+	if len(nowSold) != 1 || nowSold[0] != buy || hasSpot(nowListed, buy.Street, buy.Lot) || len(nowListed) != 20 {
+		t.Fatalf("sold for everyone: %v", f)
 	}
-	for _, s := range nowListed {
-		if !hasSpot(listed, s.Street, s.Lot) {
-			t.Fatalf("nothing new enters in a sold lot's place: %v", s)
-		}
-	}
-	// Sold is sold: another claim of it is taken (judged first), then a sold one is not for sale anyway.
+	// Sold is sold: another claim of it is taken.
 	cy := r.connect(11, "Cy")
 	r.at(cy, buy.Street)
 	drain(cy)
@@ -225,20 +210,25 @@ func TestTodaysListingDecidesWhichTreehousesSell(t *testing.T) {
 	if got := pick(t, drain(cy), "quarter_claimed"); got["why"] != "taken" {
 		t.Fatalf("Ada's: %v", got)
 	}
+	// Cy buys in the 1300 block (another block, the same one-of-each rule).
+	r.at(cy, "GTRDW1300BLOCK1")
+	drain(cy)
+	r.claim(cy, 1365)
+	if got := pick(t, drain(cy), "quarter_claimed"); got["status"] != "settled" {
+		t.Fatalf("the 1300 block: %v", got)
+	}
 
-	// The next day it is an older claim: not eligible, and a lot the site table holds since then is kept.
+	// The next day Ada's is an older claim: in neither list.
 	r.now = treehouseNow(treehouseDay + 1)
 	_, listed2, sold2 := r.m.listing()
-	if hasSpot(listed2, buy.Street, buy.Lot) || hasSpot(sold2, buy.Street, buy.Lot) || len(listed2) != min(treehouseCount(treehouseSeed, treehouseDay+1), 6) {
-		t.Fatalf("yesterday's sale is off today's listing: %v %v", listed2, sold2)
+	if hasSpot(listed2, buy.Street, buy.Lot) || hasSpot(sold2, buy.Street, buy.Lot) || len(listed2) != 19 || len(sold2) != 0 {
+		t.Fatalf("yesterday's sales: %v %v", listed2, sold2)
 	}
 }
 
-// A treehouse the site says was claimed before today never lists; one claimed today lists as sold.
+// A treehouse the site says was claimed before today is in neither list; one claimed today lists as sold.
 func TestTheSitesClaimTimeDecidesSoldToday(t *testing.T) {
-	m := &quarter{data: treehouseFixture()}
-	ranked := treehouseRank(treehouseSeed, treehouseDay, m.treehouseSpots())
-	old, today := ranked[0], ranked[1]
+	old, today := treehouseSpot{Street: treeBlock, Lot: 1105}, treehouseSpot{Street: treeBlock2, Lot: 1205}
 	site := newFakeQuarterSite()
 	dayStart := (gameEpochMs + treehouseDay*gameDayMs) / 1000
 	site.rows[old.Street+"#"+fmt.Sprint(old.Lot)] = quarterRow{Street: old.Street, Lot: old.Lot, Owner: 9, Name: "Bo", At: dayStart - 60}
@@ -246,10 +236,10 @@ func TestTheSitesClaimTimeDecidesSoldToday(t *testing.T) {
 	r, _ := newTreehouseRig(t, site)
 	_, listed, sold := r.m.listing()
 	if hasSpot(listed, old.Street, old.Lot) || hasSpot(sold, old.Street, old.Lot) {
-		t.Fatalf("held from before today: not eligible: %v %v", listed, sold)
+		t.Fatalf("held from before today: in neither: %v %v", listed, sold)
 	}
-	if len(sold) != 1 || sold[0] != today || len(listed)+len(sold) != treehouseCount(treehouseSeed, treehouseDay) {
-		t.Fatalf("claimed today: sold, in its slot: %v %v", listed, sold)
+	if len(sold) != 1 || sold[0] != today || len(listed) != 19 {
+		t.Fatalf("claimed today: sold: %v %v", listed, sold)
 	}
 	// A row the load sends without its time is from before today.
 	site2 := newFakeQuarterSite()
