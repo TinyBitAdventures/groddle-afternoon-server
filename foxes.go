@@ -32,16 +32,16 @@ package main
 //
 // Client to server:
 //
-//	{"t":"fox_ignite","baits":[x,x,x]}       you ignited a Fox Bait; where its three baits fall
+//	{"t":"fox_ignite","baits":[x,x,x],"y":0} you ignited a Fox Bait; where its three baits fall (y: your feet)
 //	{"t":"fox_brush","fox":"…"}              you brushed this fox
 //	{"t":"fox_eat","fox":"…","bait":"…"}     on your screen this fox reached that bait (only a preserve
 //	                                          the layout file does not know: the server eats for the rest)
 //
 // Server to client:
 //
-//	{"t":"fox_state","foxes":[{"id":"…","leaving":false,"walk":{…}}],"baits":[{"id":"…","x":0}],"now":…}  on joining a preserve
+//	{"t":"fox_state","foxes":[{"id":"…","leaving":false,"walk":{…}}],"baits":[{"id":"…","x":0,"y":0}],"now":…}  on joining a preserve
 //	{"t":"fox_walk","fox":"…","x0":0,"x1":0,"t0":…,"ms":0,"pose":"run","now":…}  a fox's next leg (foxes_walk.go)
-//	{"t":"fox_baits","by":7,"baits":[{"id":"…","x":0}]}   three baits fall
+//	{"t":"fox_baits","by":7,"baits":[{"id":"…","x":0,"y":0}]}   three baits fall (y: the lighter's feet)
 //	{"t":"fox_bait_gone","bait":"…"}         eaten or gone stale
 //	{"t":"fox_spawn","fox":"…","n":2,"text":"A fox appears!"}
 //	{"t":"fox_leave","fox":"…","text":"The fox leaves..."}
@@ -120,6 +120,7 @@ type preserveFox struct {
 type preserveBait struct {
 	id     string
 	x      float64
+	y      float64 // #1050: the lighter's feet; each page drops the bait from 1000 px over it (dropFoxBaits)
 	by     int64
 	expire func() bool
 }
@@ -211,7 +212,7 @@ func foxesJSONList(p *preserve, now time.Time) []map[string]any {
 func baitsJSONList(list []*preserveBait) []map[string]any {
 	out := make([]map[string]any, 0, len(list))
 	for _, b := range list {
-		out = append(out, map[string]any{"id": b.id, "x": b.x})
+		out = append(out, map[string]any{"id": b.id, "x": b.x, "y": b.y})
 	}
 	return out
 }
@@ -261,6 +262,7 @@ func (m *foxes) left(street string) {
 func (m *foxes) ignite(cl *Client, frame json.RawMessage) {
 	var msg struct {
 		Baits []float64 `json:"baits"`
+		Y     *float64  `json:"y"`
 	}
 	if json.Unmarshal(frame, &msg) != nil {
 		return
@@ -274,7 +276,7 @@ func (m *foxes) ignite(cl *Client, frame json.RawMessage) {
 		m.h.ErrorLocked(cl, "slow_down", "Slow down a little.")
 		return
 	}
-	px, _ := cl.Pos()
+	px, py := cl.Pos()
 	if len(msg.Baits) != m.t.BaitDropCount {
 		return
 	}
@@ -300,9 +302,15 @@ func (m *foxes) ignite(cl *Client, frame json.RawMessage) {
 		m.refuse(cl, m.t.Text.Crowded)
 		return
 	}
+	// #1050: location.js dropFoxBaits creates the baits at pc.y - 1000. The lighter's own y (older
+	// games send none) when it is near where the server last saw them, else that spot.
+	by := py
+	if msg.Y != nil && !math.IsNaN(*msg.Y) && !math.IsInf(*msg.Y, 0) && math.Abs(*msg.Y-py) <= foxBaitReach {
+		by = *msg.Y
+	}
 	dropped := make([]*preserveBait, 0, len(msg.Baits))
 	for _, x := range msg.Baits {
-		b := &preserveBait{id: m.newID("b"), x: math.Round(x), by: cl.ID()}
+		b := &preserveBait{id: m.newID("b"), x: math.Round(x), y: math.Round(by), by: cl.ID()}
 		bait := b
 		b.expire = m.h.After(m.ms(m.t.BaitExpireMs), func() { m.removeBait(street, bait.id) })
 		p.baits = append(p.baits, b)
