@@ -9,8 +9,16 @@ import (
 // A multi-phase street job, its board street and its phase count.
 func multiPhaseJob(t *testing.T, r *projRig) (string, string, projJob) {
 	t.Helper()
-	for id, job := range r.m.t.Jobs {
-		if job.Kind == "street" && len(job.Phases) >= 2 && len(job.Offer) > 0 {
+	// The first, in order, still open (not an exempt road, not built from the start): ranging the map
+	// picked one at random, and a built one ends nothing.
+	ids := make([]string, 0, len(r.m.t.Jobs))
+	for id := range r.m.t.Jobs {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		job := r.m.t.Jobs[id]
+		if row := r.m.st.Jobs[id]; job.Kind == "street" && len(job.Phases) >= 2 && len(job.Offer) > 0 && !job.Exempt && !job.Built && (row == nil || row.Done == 0) {
 			return id, job.Offer[0], job
 		}
 	}
