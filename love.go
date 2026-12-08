@@ -31,7 +31,8 @@ package main
 //	{"t":"love","id":7,"on":true,"ms":41000}             to the rest of the street: player 7's heart shows (on false: goes)
 //	{"t":"love_state","street":"G…","hearts":[{"id":7,"ms":41000}]}   to a player joining a street where someone has it
 //
-// Ours: a touch is the Game of Crowns tag box (game-of-crowns.js CROWNS_TAG_DISTANCE 46 across plus
+// Ours: love never passes between two players where either blocks the other (buddies.go
+// blockedBetween, as following, gifts and trades); a touch is the Game of Crowns tag box (game-of-crowns.js CROWNS_TAG_DISTANCE 46 across plus
 // the 12 px a move can lag, CROWNS_TAG_REACH_Y 70 up or down), checked every 100 ms while anyone has
 // it; a fresh love_set at most once in 2 s; a page that resends (fresh false) a love the server saw
 // it give away within the last minute is told love_gave again instead.
@@ -235,6 +236,10 @@ func (m *love) touched(a *Client, now time.Time) *Client {
 	bestD := math.Inf(1)
 	for _, b := range m.h.StreetLocked(a.Street()) {
 		if b.ID() == a.ID() || !m.ready[b.ID()] || m.has(b.ID()) {
+			continue
+		}
+		// Either one blocks the other (buddies.go blockedBetween, as follows, gifts and trades): no touch.
+		if blockedBetween(m.h, a.ID(), b.ID()) {
 			continue
 		}
 		if t, ok := m.last[b.ID()]; ok && now.Sub(t) <= loveGetAfter {

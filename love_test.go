@@ -200,3 +200,24 @@ func TestLoveSkipsOlderPagesAndCatchesAResentGivenLove(t *testing.T) {
 		t.Fatal("a new quaff should count")
 	}
 }
+
+func TestLoveNeverPassesWhereEitherBlocksTheOther(t *testing.T) {
+	for _, blocker := range []int64{1, 2} {
+		r := newLoveRig(t)
+		blocked := 3 - blocker
+		r.hub.provided["buddies.ignoring"] = func(ignorer, other int64) bool { return ignorer == blocker && other == blocked }
+		ada := r.player(1, "Ada", "GLOVE", 100)
+		r.player(2, "Bo", "GLOVE", 100)
+		send(r.hub, ada, map[string]any{"t": "love_set", "ms": 60000, "fresh": true})
+		r.advance(5 * time.Second)
+		if r.mod.has(2) || !r.mod.has(1) {
+			t.Fatalf("love passed though player %d blocks player %d", blocker, blocked)
+		}
+		// A third player nobody blocks still takes it.
+		r.player(3, "Cy", "GLOVE", 110)
+		r.advance(200 * time.Millisecond)
+		if !r.mod.has(3) {
+			t.Fatal("Cy should take it")
+		}
+	}
+}
