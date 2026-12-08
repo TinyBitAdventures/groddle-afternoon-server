@@ -1,0 +1,386 @@
+{
+ "v": 1,
+ "epochMs": 1238562000000,
+ "dayMs": 14400000,
+ "yearMs": 4435200000,
+ "activeMs": 1209600000,
+ "members": {
+  "min": 2,
+  "max": 12
+ },
+ "giants": [
+  "alph",
+  "cosma",
+  "friendly",
+  "grendaline",
+  "humbaba",
+  "lem",
+  "mab",
+  "pot",
+  "spriggan",
+  "tii",
+  "zille"
+ ],
+ "acts": {
+  "mine": {
+   "pace": 60,
+   "burst": 60
+  },
+  "harvest": {
+   "pace": 60,
+   "burst": 60
+  },
+  "make": {
+   "pace": 60,
+   "burst": 60
+  },
+  "water_trees": {
+   "pace": 60,
+   "burst": 60
+  },
+  "pet_trees": {
+   "pace": 60,
+   "burst": 60
+  },
+  "pet_piggies": {
+   "pace": 60,
+   "burst": 60
+  },
+  "milk_butterflies": {
+   "pace": 60,
+   "burst": 60
+  },
+  "dig": {
+   "pace": 120,
+   "burst": 120
+  },
+  "donate": {
+   "pace": 30,
+   "burst": 30
+  }
+ },
+ "paceMs": 600000,
+ "pool": [
+  {
+   "id": "alph_make",
+   "giant": "alph",
+   "act": "make",
+   "per": 6,
+   "favor": 25,
+   "mood": 30,
+   "items": [
+    {
+     "c": "plank",
+     "n": 6
+    }
+   ]
+  },
+  {
+   "id": "alph_planks",
+   "giant": "alph",
+   "give": "plank",
+   "per": 10,
+   "favor": 25,
+   "mood": 30,
+   "items": [
+    {
+     "c": "board",
+     "n": 2
+    }
+   ]
+  },
+  {
+   "id": "cosma_bubbles",
+   "giant": "cosma",
+   "give": "plain_bubble",
+   "per": 15,
+   "favor": 25,
+   "mood": 30,
+   "items": [
+    {
+     "c": "plank",
+     "n": 4
+    },
+    {
+     "c": "board",
+     "n": 1
+    }
+   ]
+  },
+  {
+   "id": "cosma_butterflies",
+   "giant": "cosma",
+   "act": "milk_butterflies",
+   "per": 5,
+   "favor": 25,
+   "mood": 30,
+   "items": [
+    {
+     "c": "milk_butterfly",
+     "n": 4
+    }
+   ]
+  },
+  {
+   "id": "friendly_beer",
+   "giant": "friendly",
+   "give": "beer",
+   "per": 4,
+   "favor": 25,
+   "mood": 30,
+   "items": [
+    {
+     "c": "board",
+     "n": 2
+    }
+   ]
+  },
+  {
+   "id": "grendaline_water",
+   "giant": "grendaline",
+   "act": "water_trees",
+   "per": 10,
+   "favor": 25,
+   "mood": 30,
+   "items": [
+    {
+     "c": "plank",
+     "n": 6
+    }
+   ]
+  },
+  {
+   "id": "humbaba_piggies",
+   "giant": "humbaba",
+   "act": "pet_piggies",
+   "per": 6,
+   "favor": 25,
+   "mood": 30,
+   "items": [
+    {
+     "c": "meat",
+     "n": 4
+    }
+   ]
+  },
+  {
+   "id": "humbaba_meat",
+   "giant": "humbaba",
+   "give": "meat",
+   "per": 6,
+   "favor": 25,
+   "mood": 30,
+   "items": [
+    {
+     "c": "board",
+     "n": 2
+    }
+   ]
+  },
+  {
+   "id": "lem_paper",
+   "giant": "lem",
+   "give": "paper",
+   "per": 10,
+   "favor": 25,
+   "mood": 30,
+   "items": [
+    {
+     "c": "plank",
+     "n": 4
+    },
+    {
+     "c": "board",
+     "n": 1
+    }
+   ]
+  },
+  {
+   "id": "mab_harvest",
+   "giant": "mab",
+   "act": "harvest",
+   "per": 12,
+   "favor": 25,
+   "mood": 30,
+   "items": [
+    {
+     "c": "grain",
+     "n": 10
+    }
+   ]
+  },
+  {
+   "id": "mab_grain",
+   "giant": "mab",
+   "give": "grain",
+   "per": 15,
+   "favor": 25,
+   "mood": 30,
+   "items": [
+    {
+     "c": "plank",
+     "n": 6
+    }
+   ]
+  },
+  {
+   "id": "pot_eggs",
+   "giant": "pot",
+   "give": "egg_plain",
+   "per": 6,
+   "favor": 25,
+   "mood": 30,
+   "items": [
+    {
+     "c": "board",
+     "n": 2
+    }
+   ]
+  },
+  {
+   "id": "pot_cheese",
+   "giant": "pot",
+   "give": "cheese",
+   "per": 3,
+   "favor": 25,
+   "mood": 30,
+   "items": [
+    {
+     "c": "plank",
+     "n": 4
+    },
+    {
+     "c": "board",
+     "n": 1
+    }
+   ]
+  },
+  {
+   "id": "spriggan_pet",
+   "giant": "spriggan",
+   "act": "pet_trees",
+   "per": 10,
+   "favor": 25,
+   "mood": 30,
+   "items": [
+    {
+     "c": "plank",
+     "n": 6
+    }
+   ]
+  },
+  {
+   "id": "spriggan_cherries",
+   "giant": "spriggan",
+   "give": "cherry",
+   "per": 20,
+   "favor": 25,
+   "mood": 30,
+   "items": [
+    {
+     "c": "board",
+     "n": 2
+    }
+   ]
+  },
+  {
+   "id": "tii_shrines",
+   "giant": "tii",
+   "act": "donate",
+   "per": 3,
+   "favor": 25,
+   "mood": 30,
+   "items": [
+    {
+     "c": "pinch_of_salt",
+     "n": 6
+    }
+   ]
+  },
+  {
+   "id": "tii_salt",
+   "giant": "tii",
+   "give": "pinch_of_salt",
+   "per": 8,
+   "favor": 25,
+   "mood": 30,
+   "items": [
+    {
+     "c": "plank",
+     "n": 6
+    }
+   ]
+  },
+  {
+   "id": "zille_mine",
+   "giant": "zille",
+   "act": "mine",
+   "per": 40,
+   "favor": 25,
+   "mood": 30,
+   "items": [
+    {
+     "c": "grade_aa_earth_block",
+     "n": 1
+    }
+   ]
+  },
+  {
+   "id": "zille_dig",
+   "giant": "zille",
+   "act": "dig",
+   "per": 15,
+   "favor": 25,
+   "mood": 30,
+   "items": [
+    {
+     "c": "plank",
+     "n": 4
+    },
+    {
+     "c": "board",
+     "n": 1
+    }
+   ]
+  }
+ ],
+ "seed": {
+  "kinds": [
+   "trant_bean",
+   "trant_bubble",
+   "trant_egg",
+   "trant_fruit",
+   "trant_gas",
+   "trant_spice"
+  ],
+  "fruit": {
+   "trant_bean": "bean_plain",
+   "trant_bubble": "plain_bubble",
+   "trant_egg": "egg_plain",
+   "trant_fruit": "cherry",
+   "trant_gas": "general_vapour",
+   "trant_spice": "all_spice"
+  },
+  "labels": {
+   "trant_bean": "Bean Tree",
+   "trant_bubble": "Bubble Tree",
+   "trant_egg": "Egg Plant",
+   "trant_fruit": "Fruit Tree",
+   "trant_gas": "Gas Plant",
+   "trant_spice": "Spice Plant"
+  },
+  "ready": 4,
+  "tends": [
+   "water",
+   "fertilize",
+   "sing"
+  ],
+  "helpers": 2,
+  "stageMs": 72000000,
+  "share": {
+   "base": 20,
+   "per": 8,
+   "max": 60
+  }
+ }
+}

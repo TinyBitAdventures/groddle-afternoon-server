@@ -25,7 +25,7 @@ package main
 //
 // Server to client:
 //
-//	{"t":"hello","you":{"id":7,"name":"Ada"},"web":true,"off":false}
+//	{"t":"hello","you":{"id":7,"name":"Ada"},"web":true,"off":false,"halls":true}  halls: hall_features.go hallFeatures
 //	{"t":"web_status","channels":["global","help"],"groups":[12]}        after each web_watch
 //	{"t":"channel_said",…}  {"t":"reacted",…}  {"t":"thread_said",…}     as the game gets them, for each channel
 //	                                                 the reader may read (the groups token), never a line by a
@@ -160,7 +160,7 @@ func (h *Hub) ConnectWeb(c Claims) *Client {
 	h.off[c.Sub] = c.Off
 	h.inputAt[c.Sub] = h.now()
 	h.applyModClaimLocked(c.Sub, c.Mod, c.Iat) // moderation.go
-	h.queueLocked(cl, map[string]any{"t": "hello", "you": map[string]any{"id": cl.id, "name": cl.name}, "web": true, "off": c.Off})
+	h.queueLocked(cl, map[string]any{"t": "hello", "you": map[string]any{"id": cl.id, "name": cl.name}, "web": true, "off": c.Off, "halls": hallFeatures, "hallExtras": hallExtras && hallFeatures})
 	for _, fn := range h.onWeb {
 		fn(cl, "connect")
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"testing"
 	"time"
 )
@@ -254,7 +255,7 @@ func TestHallUpgradesWaitForTheHallAndEachOther(t *testing.T) {
 		t.Fatalf("data/projects.json mining: %+v", mining)
 	}
 	// Not owned: nothing goes in.
-	if why := r.m.hallUpgradeGate(garden); why != hallUpTextNoHall {
+	if why := r.m.hallUpgradeGate("hall692-garden", garden); why != hallUpTextNoHall {
 		t.Fatalf("unowned: %q", why)
 	}
 	hallMembers(r.projRig, map[int64]map[int64]bool{7: {hallGroup1: true}})
@@ -270,6 +271,11 @@ func TestHallUpgradesWaitForTheHallAndEachOther(t *testing.T) {
 	if _, why := r.m.gate(ada, "hall692-mining"); why != hallUpTextAfter {
 		t.Fatalf("mining first: %q", why)
 	}
+	// The garden waits for the founder or an officer to start it (the site's hall_up_start).
+	if _, why := r.m.gate(ada, "hall692-garden"); why != hallUpTextStart {
+		t.Fatalf("garden before its start: %q", why)
+	}
+	r.startUpgrade("garden", http.StatusOK)
 	if _, why := r.m.gate(ada, "hall692-garden"); why != "" {
 		t.Fatalf("garden: %q", why)
 	}
@@ -286,6 +292,10 @@ func TestHallUpgradesWaitForTheHallAndEachOther(t *testing.T) {
 	if got := r.m.upgradeOn(hallStreet692); got != "garden" {
 		t.Fatalf("the street's layout after the garden: %q", got)
 	}
+	if _, why := r.m.gate(ada, "hall692-mining"); why != hallUpTextStart {
+		t.Fatalf("mining after the garden, before its start: %q", why)
+	}
+	r.startUpgrade("mining", http.StatusOK)
 	if _, why := r.m.gate(ada, "hall692-mining"); why != "" {
 		t.Fatalf("mining after the garden: %q", why)
 	}
@@ -303,6 +313,84 @@ func TestHallUpgradesWaitForTheHallAndEachOther(t *testing.T) {
 	// Doon Way's hall is untouched.
 	if got := r.m.upgradeOn("GA947SLPDPB22IF"); got != "" {
 		t.Fatalf("697: %q", got)
+	}
+}
+
+// startUpgrade sends the site's hall_up_start for Archimedes Acres's hall's upgrade key, by its group.
+func (r *hallRoomRig) startUpgrade(key string, want int) map[string]string {
+	r.t.Helper()
+	b, _ := json.Marshal(map[string]any{"job": hallJob692, "key": key, "group": hallGroup1, "by": "Ada"})
+	code, ans := hallUpgradeStartService(r.hub, b)
+	if code != want {
+		r.t.Fatalf("hall_up_start %s: %d %v, want %d", key, code, ans, want)
+	}
+	out, _ := ans.(map[string]string)
+	return out
+}
+
+// The founder or an officer starts each upgrade (stage 1, Austin 2026-12-07): the site's signed call
+// opens it, the hall street hears the row's "begun", and a start survives a restart (projects-file).
+func TestHallUpgradeStartsBeforeItTakesAnything(t *testing.T) {
+	hallFeaturesFor(t)
+	r := newHallRoomRig(t)
+	// Not owned yet: refused with the gate's words.
+	if a := r.startUpgrade("garden", http.StatusConflict); a["message"] != hallUpTextNoHall {
+		t.Fatalf("unowned: %v", a)
+	}
+	hallMembers(r.projRig, map[int64]map[int64]bool{7: {hallGroup1: true}})
+	r.hall.members[hallGroup1] = map[int64]bool{7: true}
+	ada := r.player(7, "Ada", hallLot692)
+	r.ownHall692(ada)
+	r.do(ada, map[string]any{"t": "join", "street": hallStreet692, "x": 100, "y": -100})
+	drain(ada)
+	// Bad calls; another group; the mining area before the garden.
+	for _, body := range []string{`{}`, `{"job":"692","key":"pool","group":1,"by":"Ada"}`, `{"job":"692","key":"garden","group":0}`, `nope`} {
+		if code, _ := hallUpgradeStartService(r.hub, []byte(body)); code != http.StatusBadRequest {
+			t.Errorf("%s: %d", body, code)
+		}
+	}
+	b, _ := json.Marshal(map[string]any{"job": hallJob692, "key": "garden", "group": hallGroup1 + 99, "by": "Bo"})
+	if code, ans := hallUpgradeStartService(r.hub, b); code != http.StatusConflict || ans.(map[string]string)["message"] != hallUpTextNotOurs {
+		t.Fatalf("another group: %d %v", code, ans)
+	}
+	if a := r.startUpgrade("mining", http.StatusConflict); a["message"] != hallUpTextAfter {
+		t.Fatalf("mining first: %v", a)
+	}
+	// Started: the hall street hears the row begun, by whom.
+	if a := r.startUpgrade("garden", http.StatusOK); a["status"] != "started" || a["upgrade"] != "hall692-garden" {
+		t.Fatalf("start: %v", a)
+	}
+	var row map[string]any
+	for _, f := range kinds(drain(ada), "project_state") {
+		if f["job"] == "hall692-garden" {
+			row, _ = f["row"].(map[string]any)
+		}
+	}
+	if row == nil || row["begun"] != true || row["begunBy"] != "Ada" || row["begunAt"] == nil || row["started"].(float64) != 0 {
+		t.Fatalf("the begun row: %v", row)
+	}
+	// Twice is once.
+	if a := r.startUpgrade("garden", http.StatusOK); a["status"] != "already" {
+		t.Fatalf("again: %v", a)
+	}
+	// Kept in the projects state file.
+	r.hub.mu.Lock()
+	saved, err := json.Marshal(r.m.st)
+	r.hub.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back projState
+	if err := json.Unmarshal(saved, &back); err != nil || !hallUpgradeStarted(back.Jobs["hall692-garden"]) || back.Jobs["hall692-garden"].UpStart.By != "Ada" {
+		t.Fatalf("the start in the state file: %v %+v", err, back.Jobs["hall692-garden"])
+	}
+	// An upgrade from before starts were asked (given to already) counts as begun.
+	if !hallUpgradeStarted(&projRow{Started: 1}) || !hallUpgradeStarted(&projRow{Done: 1}) || hallUpgradeStarted(&projRow{}) || hallUpgradeStarted(nil) {
+		t.Fatal("old rows")
+	}
+	// A row of another kind carries no "begun".
+	if _, ok := r.m.rowJSON(hallJob692, nil, 0)["begun"]; ok {
+		t.Fatal("a hall row has begun")
 	}
 }
 

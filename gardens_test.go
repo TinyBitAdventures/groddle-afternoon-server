@@ -114,9 +114,9 @@ func TestGardenSnapshotOnlyOnTheTenPublicStreets(t *testing.T) {
 	if fmt.Sprint(beds["default"]) != "[4 2]" || fmt.Sprint(beds["herb"]) != "[3 2]" {
 		t.Fatalf("beds %v", beds)
 	}
-	// The ten public gardens, and the two built Group Halls' Community Gardens (shut until built: group_hall_rooms_test.go).
-	if len(gardenWorldData.streets) != 12 || len(gardenWorldData.upgraded) != 2 {
-		t.Fatalf("%d shared streets (%d hall gardens), want the ten public gardens and two halls'", len(gardenWorldData.streets), len(gardenWorldData.upgraded))
+	// The ten public gardens, and the ten built Group Halls' Community Gardens (shut until built: group_hall_rooms_test.go).
+	if len(gardenWorldData.streets) != 20 || len(gardenWorldData.upgraded) != 10 {
+		t.Fatalf("%d shared streets (%d hall gardens), want the ten public gardens and ten halls'", len(gardenWorldData.streets), len(gardenWorldData.upgraded))
 	}
 	// Doonboggle Trail (the tutorial's spinach) and any home are not shared.
 	for _, street := range []string{"GA94GCF7H3D30IM", "HOME_7", "LNOWHERE"} {

@@ -182,6 +182,9 @@ type hallSocial struct {
 	rates  map[string]*bucket
 	open   map[string]*hallOpen // job -> its open house
 	spoken map[string]time.Time // job -> its last Global line
+
+	path    string // group_hall_social_persist.go: the open houses' state file ("" memory only)
+	resumed bool   // the file's open houses have their end timers
 }
 
 func newHallSocial(h *Hub) Module {
@@ -193,6 +196,7 @@ func newHallSocial(h *Hub) Module {
 			}
 		}
 	}
+	m.initPersist() // group_hall_social_persist.go
 	return m
 }
 
@@ -210,6 +214,7 @@ func (m *hallSocial) Register(r *Registry) {
 	r.GateJoin(m.roomGate)
 	r.OnConnect(m.connected)
 	r.OnDisconnect(m.disconnected)
+	r.OnShutdown(func() { m.save() }) // group_hall_social_persist.go
 	r.Provide("hallsocial.self", m)
 	r.Provide("hallsocial.open", m.isOpen)
 }
@@ -330,6 +335,7 @@ func (m *hallSocial) everyone(msg any) {
 
 // connected tells a new socket which halls are open now.
 func (m *hallSocial) connected(cl *Client) {
+	m.resume() // group_hall_social_persist.go: a restart's open houses, once
 	if !hallFeatures {
 		return
 	}
@@ -361,11 +367,7 @@ func (m *hallSocial) setOpen(job string, group int64, name, by string, until tim
 	}
 	o = &hallOpen{Until: until, Group: group, Name: name, By: by}
 	m.open[job] = o
-	o.stop = m.h.After(until.Sub(now), func() {
-		if m.open[job] == o {
-			m.close(job)
-		}
-	})
+	m.armEnd(job, o)
 	said := false
 	if announce {
 		if last, ok := m.spoken[job]; !ok || now.Sub(last) >= hallAnnounceEvery {
@@ -377,6 +379,7 @@ func (m *hallSocial) setOpen(job string, group int64, name, by string, until tim
 		}
 	}
 	m.everyone(m.openFrame(job, o, said))
+	m.save() // group_hall_social_persist.go
 }
 
 // close ends a hall's open house: everyone is told, and every non-member is walked out.
@@ -389,6 +392,7 @@ func (m *hallSocial) close(job string) {
 	if o.stop != nil {
 		o.stop()
 	}
+	m.save() // group_hall_social_persist.go
 	m.everyone(m.openFrame(job, nil, false))
 	p := m.proj()
 	if p == nil {
@@ -494,7 +498,7 @@ type hallOpenCall struct {
 
 func hallOpenService(h *Hub, body []byte) (int, any) {
 	if !hallFeatures {
-		return hallFeaturesOff()
+		return hallFeaturesOffAnswer()
 	}
 	var c hallOpenCall
 	if json.Unmarshal(body, &c) != nil || c.Group <= 0 || !hallJobRe.MatchString(c.Job) || c.Until < 0 {
@@ -534,7 +538,7 @@ type hallNoteCall struct {
 
 func hallNoteService(h *Hub, body []byte) (int, any) {
 	if !hallFeatures {
-		return hallFeaturesOff()
+		return hallFeaturesOffAnswer()
 	}
 	var c hallNoteCall
 	if json.Unmarshal(body, &c) != nil || c.Group <= 0 || !hallJobRe.MatchString(c.Job) || (c.Kind != "decor" && c.Kind != "shop" && c.Kind != "cabinet" && c.Kind != "") {

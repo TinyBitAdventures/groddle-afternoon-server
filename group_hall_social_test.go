@@ -50,7 +50,19 @@ type hallSocialRig struct {
 }
 
 func newHallSocialRig(t *testing.T) *hallSocialRig {
+	return newHallSocialRigAt(t, "", time.Time{})
+}
+
+// newHallSocialRigAt is newHallSocialRig with the open houses on state file path ("" none) and its
+// clock at now (zero: the rig's own) from the start, so the file is read at that time.
+func newHallSocialRigAt(t *testing.T, path string, now time.Time) *hallSocialRig {
 	r := &hallSocialRig{t: t, now: time.Unix(1_700_000_000, 0), site: &fakeHallStore{}, lists: map[int64]map[int64]bool{hsMember: {hsGroup: true}}}
+	if !now.IsZero() {
+		r.now = now
+	}
+	savedFile := hallFileForTest
+	hallFileForTest = path
+	defer func() { hallFileForTest = savedFile }()
 	saved := modules
 	modules = []moduleFactory{
 		func(h *Hub) Module {
