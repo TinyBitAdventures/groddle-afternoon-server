@@ -578,6 +578,8 @@ func (m *projects) Register(r *Registry) {
 	r.Handle("project_home_drop", m.homeDrop)
 	// objects_upgrades.go: a street's built upgrade picks its layout.
 	r.Provide("projects.upgrade", m.upgradeOn)
+	// portals.go (I273): a door poured on a street still being built stays out of the chain.
+	r.Provide("projects.locked", func(street string) bool { return m.closedStreets()[gStreet(street)] })
 	// group_hall_streets.go (G1312): a finished hall's street lets in its group's members only.
 	r.GateJoin(m.hallGate)
 	r.Provide("projects.hallRecheck", m.hallRecheck)

@@ -30,7 +30,8 @@ package main
 //	                                                                    and to a player joining a street that has any
 //
 // Door is {"id","x","y","target":{"street","x","y"} (absent: no destination yet),"ms" (time left
-// before it goes; absent while it stays)}.
+// before it goes; absent while it stays),"locked" (true: poured on a street still being built, it
+// never links)}.
 //
 // Trust. The bottle is the site's ledger's (objects_uses.go; the site's LedgerUse.php knows the Door
 // Drink's three pours): the door goes into the chain only after one pour is used, the go-ahead
@@ -39,10 +40,15 @@ package main
 // door stands where the game put it only within portalSpotSlack of where this server last saw the
 // pourer (the signpost nudge moves it at most 200 px); further off it stands at the pourer's feet.
 //
-// Ours: one pour a player per 2 s (the pour itself takes 2.5 s); a door on a street closed by a street
-// project is still a door in the chain (initPortal skipped one on jobs_is_street_locked; the remake's
-// closed streets are each player's own, and the game refuses the trip into one). The chain and its
-// doors outlive a restart (-portals-file, realtime-portals.json beside -secret-file; off: memory only).
+// A street still being built (I273, #845; Austin 2026-12-07): items/portal.js initPortal 101-107 skipped
+// set_active_portal on a street locked by a street project (locations/inc_jobs.js jobs_is_street_locked
+// 723-735). The door stood with no destination, no other door led to it, and nothing deleted it, so no
+// door ever led to an unbuilt street. Here the same, asking the projects module (projects.locked,
+// closedStreets: the world's projects, not a player's kept roads); the door says so ("locked": true). A
+// door left active on such a street (state from before) is no destination for the next pour.
+//
+// Ours: one pour a player per 2 s (the pour itself takes 2.5 s). The chain and its doors outlive a
+// restart (-portals-file, realtime-portals.json beside -secret-file; off: memory only).
 
 import (
 	"encoding/json"
@@ -88,6 +94,7 @@ type portalDoor struct {
 	Made   int64       `json:"made"`           // Unix ms it was poured
 	Gone   int64       `json:"gone,omitempty"` // Unix ms it goes (0: it stays for now)
 	Target *portalSpot `json:"target,omitempty"`
+	Locked bool        `json:"locked,omitempty"` // I273: poured on a street still being built, outside the chain
 	stop   func() bool
 }
 
@@ -196,17 +203,30 @@ func (m *portals) pour(cl *Client, frame json.RawMessage) {
 
 // place is create_portal + set_active_portal: the new door leads to the door active before it, every
 // older door to the new one, and every door but those two goes 10 s after it was made. Each street
-// whose doors changed is told.
+// whose doors changed is told. A door on a street still being built stands outside the chain (I273).
 func (m *portals) place(street string, x, y float64) *portalDoor {
 	now := m.h.Now()
 	m.seq++
 	d := &portalDoor{ID: m.seq, Street: street, X: x, Y: y, Made: msOf(now)}
+	if m.streetLocked(street) {
+		d.Locked = true
+		m.doors[d.ID] = d
+		m.tell(street)
+		m.saveSoon()
+		return d
+	}
 	old := m.doors[m.active]
+	if old != nil && m.streetLocked(old.Street) {
+		old = nil
+	}
 	if old != nil {
 		d.Target = &portalSpot{Street: old.Street, X: old.X, Y: old.Y}
 	}
 	changed := map[string]bool{street: true}
 	for _, o := range m.doors {
+		if o.Locked {
+			continue
+		}
 		o.Target = &portalSpot{Street: street, X: x, Y: y}
 		changed[o.Street] = true
 		if o != old && o.Gone == 0 {
@@ -226,6 +246,12 @@ func (m *portals) place(street string, x, y float64) *portalDoor {
 	}
 	m.saveSoon()
 	return d
+}
+
+// streetLocked is jobs_is_street_locked: the projects module's word (false in a build without it).
+func (m *portals) streetLocked(street string) bool {
+	locked, _ := m.h.ProvidedLocked("projects.locked").(func(string) bool)
+	return locked != nil && locked(street)
 }
 
 // arm sets the timer of a door that goes (delete_portal).
@@ -283,6 +309,9 @@ func (m *portals) view(d *portalDoor, now time.Time) map[string]any {
 	if d.Target != nil {
 		v["target"] = map[string]any{"street": d.Target.Street, "x": d.Target.X, "y": d.Target.Y}
 	}
+	if d.Locked {
+		v["locked"] = true
+	}
 	if d.Gone > 0 {
 		v["ms"] = max(0, d.Gone-msOf(now))
 	}
@@ -333,7 +362,7 @@ func (m *portals) load() error {
 		if d == nil || d.ID <= 0 || !portalStreetOK(d.Street) || m.doors[d.ID] != nil {
 			continue
 		}
-		if d.Target != nil && !portalStreetOK(d.Target.Street) {
+		if d.Locked || (d.Target != nil && !portalStreetOK(d.Target.Street)) {
 			d.Target = nil
 		}
 		d.stop = nil
