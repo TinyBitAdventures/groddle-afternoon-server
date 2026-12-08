@@ -68,6 +68,7 @@ type patchTreeRec struct {
 type patchRec struct {
 	Class   string        `json:"class"`
 	Adopted bool          `json:"adopted,omitempty"`
+	Kept    bool          `json:"kept,omitempty"` // #1078: planted before the layout moved it; x, y are where it stays
 	X       float64       `json:"x,omitempty"`
 	Y       float64       `json:"y,omitempty"`
 	Kind    string        `json:"kind"`
@@ -86,6 +87,9 @@ type patchFile struct {
 	Streets map[string]map[string]*patchRec `json:"streets"`
 	Parked  map[string]map[string]*patchRec `json:"parked,omitempty"`
 	Grants  []patchGrant                    `json:"grants"`
+	// SoilFront: 1 when the file was written by a build whose layout moves soil plots off the front art
+	// (#1078). A file without it is from before: a planted plot the layout moved stays where it was ("was").
+	SoilFront int `json:"soilFront,omitempty"`
 	// Seeded: the payout's seed ids applied or refunded, and whose (patches_seed.go).
 	Seeded map[string]int64 `json:"seeded,omitempty"`
 }
@@ -93,8 +97,9 @@ type patchFile struct {
 var patchTrees = map[string]bool{"trant_bean": true, "trant_bubble": true, "trant_egg": true, "trant_fruit": true, "trant_gas": true, "trant_spice": true, "wood_tree": true}
 
 func (g *patches) record(p *pPlot) *patchRec {
-	r := &patchRec{Class: p.spot.class, Adopted: p.adopted, Kind: p.kind, Stage: p.stage, Since: p.since, Due: p.due, Dead: p.dead}
-	if p.adopted {
+	p.unkeep()
+	r := &patchRec{Class: p.spot.class, Adopted: p.adopted, Kept: p.kept, Kind: p.kind, Stage: p.stage, Since: p.since, Due: p.due, Dead: p.dead}
+	if p.adopted || p.kept {
 		r.X, r.Y = p.spot.x, p.spot.y
 	}
 	if s := p.seed; s != nil {
@@ -182,7 +187,7 @@ func (g *patches) load() error {
 	if err != nil || !ok {
 		return err
 	}
-	n, parked, bad, moved := 0, 0, 0, 0
+	n, parked, bad, moved, kept := 0, 0, 0, 0, 0
 	park := func(street, key string, r *patchRec) {
 		if g.parked[street] == nil {
 			g.parked[street] = map[string]*patchRec{}
@@ -222,6 +227,20 @@ func (g *patches) load() error {
 				log.Printf("patches %s: %s %s did not hold together; dropped", g.path, street, key)
 				continue
 			}
+			// #1078 (R57): a plot planted before the layout moved it off the front art stays where it was:
+			// a file from before the move (no soilFront) by the layout's "was", a later one by its own x, y.
+			if !r.Adopted && p.planted() {
+				home := spot
+				if r.Kept && f.SoilFront >= 1 {
+					p.spot, p.home, p.kept = &patchSpot{key: key, class: r.Class, x: r.X, y: r.Y}, home, true
+				} else if at, ok := g.w.streets[street].was[key]; ok && f.SoilFront < 1 {
+					p.spot, p.home, p.kept = &patchSpot{key: key, class: r.Class, x: at[0], y: at[1]}, home, true
+					log.Printf("patches %s: %s %s is planted; it stays at %.1f,%.1f (the layout moved its plot to %.1f,%.1f)", g.path, street, key, at[0], at[1], home.x, home.y)
+				}
+				if p.kept {
+					kept++
+				}
+			}
 			if g.plots[street] == nil {
 				g.plots[street] = map[string]*pPlot{}
 			}
@@ -247,7 +266,7 @@ func (g *patches) load() error {
 		}
 	}
 	g.seq, g.savedAt, g.resumed = f.Seq, f.Saved, false
-	log.Printf("patches %s: %d plots on %d streets, %d parked, %d dropped, %d moved with their trees, %d grants not yet saved", g.path, n, len(g.plots), parked, bad, moved, len(g.grants))
+	log.Printf("patches %s: %d plots on %d streets, %d parked, %d dropped, %d moved with their trees, %d planted kept where they were, %d grants not yet saved", g.path, n, len(g.plots), parked, bad, moved, kept, len(g.grants))
 	return nil
 }
 
@@ -256,7 +275,7 @@ func (g *patches) save() {
 		return
 	}
 	g.trimGrants()
-	f := patchFile{V: 1, Saved: g.nowMs(), Seq: g.seq, Streets: map[string]map[string]*patchRec{}, Grants: g.grants}
+	f := patchFile{V: 1, Saved: g.nowMs(), Seq: g.seq, Streets: map[string]map[string]*patchRec{}, Grants: g.grants, SoilFront: 1}
 	if f.Grants == nil {
 		f.Grants = []patchGrant{}
 	}

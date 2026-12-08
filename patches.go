@@ -232,6 +232,9 @@ type patchSpot struct {
 type patchStreet struct {
 	hub   int
 	spots map[string]*patchSpot
+	// was: where a plot the layout moved off the front art stood before (#1078, data/patches.json "was"),
+	// by key. A plot planted there before the move keeps that spot (R57; pPlot.kept).
+	was map[string][2]float64
 }
 
 type patchRules struct {
@@ -273,8 +276,9 @@ func loadPatchWorld(raw []byte) (*patchWorld, error) {
 		Pilot   []string   `json:"pilot"`
 		Rules   patchRules `json:"rules"`
 		Streets map[string]struct {
-			Hub   int     `json:"hub"`
-			Plots [][]any `json:"plots"`
+			Hub   int                   `json:"hub"`
+			Plots [][]any               `json:"plots"`
+			Was   map[string][2]float64 `json:"was"`
 		} `json:"streets"`
 	}
 	if err := json.Unmarshal(raw, &file); err != nil {
@@ -309,6 +313,15 @@ func loadPatchWorld(raw []byte) (*patchWorld, error) {
 				return nil, fmt.Errorf("%s: bad plot %v", tsid, p)
 			}
 			st.spots[key] = &patchSpot{key: key, class: class, x: x, y: y}
+		}
+		for key, at := range row.Was {
+			if st.spots[key] == nil {
+				return nil, fmt.Errorf("%s: was names %s, not in the layout", tsid, key)
+			}
+			if st.was == nil {
+				st.was = map[string][2]float64{}
+			}
+			st.was[key] = at
 		}
 		w.streets[tsid] = st
 	}
@@ -417,6 +430,11 @@ func (t *pTree) wood() bool { return t.class == "wood_tree" }
 type pPlot struct {
 	spot    *patchSpot
 	adopted bool // a tree:<i> plot: kept for good, its spot its own
+	// kept (#1078, R57: never move what players own): a layout plot planted before the layout moved it
+	// off the front art stays where it was (its own spot) while something grows in it; home is the
+	// layout's spot it goes to once it is unplanted again (unkeep).
+	kept    bool
+	home    *patchSpot
 	kind    string
 	stage   string
 	since   int64
@@ -436,6 +454,21 @@ func freshPatchPlot(spot *patchSpot) *pPlot {
 		p.stage, p.dead = "dead", spot.class
 	}
 	return p
+}
+
+// planted: a Seedling, a grown tree, or the dead tree one left (not a layout's own dead tree).
+func (p *pPlot) planted() bool {
+	return p.seed != nil || p.tree != nil || p.stage == "seedling" || p.stage == "tree" || (p.stage == "dead" && !deadTrants[p.spot.class])
+}
+
+// unkeep sends a kept plot nothing grows in any more (cleared, withered) to the layout's spot.
+func (p *pPlot) unkeep() {
+	if p.kept && !p.planted() {
+		if p.home != nil {
+			p.spot = p.home
+		}
+		p.kept, p.home = false, nil
+	}
 }
 
 func (p *pPlot) fresh() bool {
@@ -608,6 +641,12 @@ func (g *patches) allow(cl *Client) bool {
 // spotOf is the place a key names on a street: the layout's, or a tree:<i> plot's own (where its tree
 // stands now: followTree).
 func (g *patches) spotOf(street, key string) *patchSpot {
+	if p := g.plots[street][key]; p != nil && p.kept {
+		p.unkeep()
+		if p.kept {
+			return p.spot
+		}
+	}
 	if st := g.w.streets[street]; st != nil {
 		if s := st.spots[key]; s != nil {
 			return s
@@ -956,6 +995,7 @@ func (g *patches) resume() {
 
 // view is a plot as viewer reads it (0: nobody's own counts, only what everyone shares).
 func (g *patches) view(p *pPlot, now int64, viewer int64) map[string]any {
+	p.unkeep()
 	m := map[string]any{"class": p.spot.class, "kind": p.kind, "stage": p.stage}
 	if p.since > 0 {
 		m["since"] = p.since
@@ -969,7 +1009,7 @@ func (g *patches) view(p *pPlot, now int64, viewer int64) map[string]any {
 	if len(p.diggers) > 0 {
 		m["diggers"] = append([]int64(nil), p.diggers...)
 	}
-	if p.adopted {
+	if p.adopted || p.kept {
 		m["x"], m["y"] = p.spot.x, p.spot.y
 	}
 	if s := p.seed; s != nil {
