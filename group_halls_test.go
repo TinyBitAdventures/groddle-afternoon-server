@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -283,6 +284,36 @@ func TestHallClaimRunsOutAndEverythingIsLost(t *testing.T) {
 	r.do(a, map[string]any{"t": "project_sync"})
 	if len(kinds(drain(a), "project_expired")) != 0 {
 		t.Fatal("acked")
+	}
+}
+
+// hallux #6: everyone who gave to a hall that ran out hears it, not only its claimer.
+func TestHallClaimRunsOutTellsEveryContributor(t *testing.T) {
+	r, _ := newHallRig(t, "", time.Unix(1_700_000_000, 0))
+	a := r.player(1, "Ada", hallBoard)
+	b := r.player(2, "Bea", hallBoard)
+	r.led.currants[1] = 200
+	r.do(a, map[string]any{"t": "project_claim", "job": hallJob, "group": hallGroup1})
+	r.settle()
+	job := r.m.t.Jobs[hallJob]
+	cls, _ := r.m.t.class(job, 0)
+	r.led.items[1] = map[string]int64{cls.Reqs[0].C: 5}
+	r.led.items[2] = map[string]int64{cls.Reqs[0].C: 5}
+	r.now = r.now.Add(time.Second)
+	r.do(a, map[string]any{"t": "project_give", "job": hallJob, "req": cls.Reqs[0].ID, "n": 1})
+	r.do(b, map[string]any{"t": "project_give", "job": hallJob, "req": cls.Reqs[0].ID, "n": 1})
+	r.settle()
+	drain(a)
+	drain(b)
+	r.now = r.now.Add(181 * time.Minute)
+	r.m.expireHalls()
+	ea := kinds(drain(a), "project_expired")
+	eb := kinds(drain(b), "project_expired")
+	if len(ea) != 1 || ea[0]["text"] != projectTextExpired {
+		t.Fatalf("the claimer: %v", ea)
+	}
+	if len(eb) != 1 || !strings.Contains(eb[0]["text"].(string), "ran out of time") || eb[0]["id"] == ea[0]["id"] {
+		t.Fatalf("the other contributor: %v", eb)
 	}
 }
 
