@@ -271,7 +271,7 @@ func TestHallUpgradesWaitForTheHallAndEachOther(t *testing.T) {
 	if _, why := r.m.gate(ada, "hall692-mining"); why != hallUpTextAfter {
 		t.Fatalf("mining first: %q", why)
 	}
-	// The garden waits for the founder or an officer to start it (the site's hall_upgrade_start).
+	// The garden waits for the founder or an officer to start it (the site's hall_up_start).
 	if _, why := r.m.gate(ada, "hall692-garden"); why != hallUpTextStart {
 		t.Fatalf("garden before its start: %q", why)
 	}
@@ -316,13 +316,13 @@ func TestHallUpgradesWaitForTheHallAndEachOther(t *testing.T) {
 	}
 }
 
-// startUpgrade sends the site's hall_upgrade_start for Archimedes Acres's hall's upgrade key, by its group.
+// startUpgrade sends the site's hall_up_start for Archimedes Acres's hall's upgrade key, by its group.
 func (r *hallRoomRig) startUpgrade(key string, want int) map[string]string {
 	r.t.Helper()
 	b, _ := json.Marshal(map[string]any{"job": hallJob692, "key": key, "group": hallGroup1, "by": "Ada"})
 	code, ans := hallUpgradeStartService(r.hub, b)
 	if code != want {
-		r.t.Fatalf("hall_upgrade_start %s: %d %v, want %d", key, code, ans, want)
+		r.t.Fatalf("hall_up_start %s: %d %v, want %d", key, code, ans, want)
 	}
 	out, _ := ans.(map[string]string)
 	return out

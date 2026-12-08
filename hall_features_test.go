@@ -56,7 +56,7 @@ func TestHallFeaturesKillSwitch(t *testing.T) {
 			t.Errorf("hallShut(%s, %s) = %v, want %v", c.street, c.job, got, c.shut)
 		}
 	}
-	for _, call := range []string{"hall_open", "hall_note", "hall_upgrades", "hall_upgrade_start"} {
+	for _, call := range []string{"hall_open", "hall_note", "hall_upgrades", "hall_up_start"} {
 		if code, _ := serviceHandlers[call](nil, []byte(`{"job":"692","group":1}`)); code != http.StatusNotFound {
 			t.Errorf("%s answered %d while off", call, code)
 		}

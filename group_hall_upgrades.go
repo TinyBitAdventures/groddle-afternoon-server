@@ -18,7 +18,7 @@ import (
 //
 // Who decides: the group's founder (its administrator) or an officer starts
 // each upgrade (stage 1, Austin 2026-12-07), through the site, which checks the
-// role and sends the signed hall_upgrade_start below. Who may put things in once
+// role and sends the signed hall_up_start below. Who may put things in once
 // it is started: whoever stands on the hall street, which only the group's
 // members can (group_hall_streets.go hallGate). Each upgrade waits for the hall
 // to be owned, for the one before it and for its start (gate); one already
@@ -86,13 +86,13 @@ func (m *projects) hallUpgradeGate(id string, job projJob) string {
 // The founder or an officer starts a hall's next upgrade (the site checks the role). A signed site
 // call as hall_open, never a socket message:
 //
-//	hall_upgrade_start {"job":"692","key":"garden","group":12,"by":"Ada"}
+//	hall_up_start {"job":"692","key":"garden","group":12,"by":"Ada"}
 //	  200 {"status":"started","upgrade":"hall692-garden"} | {"status":"already","upgrade":…}
-//	  409 {"status":"refused","message":"…"}  the hall not owned by that group, or the upgrade before not built
+//	  409 {"status":"refused","why":"gate"|"group","text":"…","message":"…"}  the upgrade before not built, or the hall not that group's
 //	  400 bad call, unknown upgrade; 404 while the hall work is off
 //
 // Everyone on the hall street gets the upgrade's new row (project_state, its "begun").
-func init() { serviceHandlers["hall_upgrade_start"] = hallUpgradeStartService }
+func init() { serviceHandlers["hall_up_start"] = hallUpgradeStartService }
 
 func hallUpgradeStartService(h *Hub, body []byte) (int, any) {
 	if !hallFeatures {
@@ -123,10 +123,10 @@ func hallUpgradeStartService(h *Hub, body []byte) (int, any) {
 		return http.StatusBadRequest, adminBad
 	}
 	if why := m.hallUpgradeReady(job); why != "" {
-		return http.StatusConflict, map[string]string{"status": "refused", "message": why}
+		return http.StatusConflict, map[string]string{"status": "refused", "why": "gate", "message": why, "text": why}
 	}
 	if hr := m.st.Jobs[c.Job]; hr == nil || hr.Hall == nil || hr.Hall.Group.ID != c.Group {
-		return http.StatusConflict, map[string]string{"status": "refused", "message": hallUpTextNotOurs}
+		return http.StatusConflict, map[string]string{"status": "refused", "why": "group", "message": hallUpTextNotOurs, "text": hallUpTextNotOurs}
 	}
 	r := m.row(id)
 	if hallUpgradeStarted(r) {
