@@ -157,9 +157,9 @@ func (m *projects) expireHall(jobID string, r *projRow, orphan bool) {
 func (m *projects) hallGiveBack(g *projGive) {
 	b := hallBack{User: g.Player, Items: map[string]int64{}}
 	if k := g.goodsKey(); k == "$" {
-		b.Currants = g.N
+		b.Currants = g.gaveN()
 	} else {
-		b.Items[k] = g.N
+		b.Items[k] = g.gaveN()
 	}
 	log.Printf("group hall %s: %s's give %s came after its claim ran out: back by mail", g.Job, g.Name, g.ID)
 	id := "job-e-" + strings.TrimPrefix(g.ID, "job-g-")
