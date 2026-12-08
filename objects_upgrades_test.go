@@ -35,13 +35,13 @@ func TestUpgradedStreetsHaveTheirLayouts(t *testing.T) {
 		}
 	}
 	// Verdant Green and Middle Arbor's upgrades only change a shrine they already have: no new layout.
-	// The two built Group Halls' Mining Areas (group_hall_upgrades.go): their rocks.
-	for _, hall := range []string{"GA51318ODPB2UF7", "GA947SLPDPB22IF"} {
+	// The ten built Group Halls' Mining Areas (group_hall_upgrades.go): their rocks.
+	for _, hall := range []string{"GA51318ODPB2UF7", "GA947SLPDPB22IF", "GIF3E4IKDPB2SCK", "GIF3J2MNDPB26MK", "GIF3LGVODPB29DT", "GA51072NDPB2RPN", "GA9499BQDPB2P0S", "GA94CFMRDPB2VIC", "GA94E8ASDPB203T", "GA94AT3RDPB2U91"} {
 		if len(ups[hall]) != 1 || ups[hall]["mining"] == nil {
 			t.Fatalf("%s: %v", hall, ups[hall])
 		}
 	}
-	if ups["GCR10S7GVKJ1ABI"] != nil || ups["GCR101UN0NJ1QPQ"] != nil || len(ups) != 5 {
+	if ups["GCR10S7GVKJ1ABI"] != nil || ups["GCR101UN0NJ1QPQ"] != nil || len(ups) != 13 {
 		t.Fatalf("upgraded streets: %v", ups)
 	}
 	base, up := sharedWorld.streets[nightshade], ups[nightshade]["93"].spots

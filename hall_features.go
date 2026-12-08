@@ -2,7 +2,7 @@ package main
 
 // The group hall work (lanes doon1202, hall1203, hallsocial1203, hallbooks1203) landed for v0.91.0
 // held back, and is on since stage 1 (Austin 2026-12-07: "turn it all on"): Doon Way's hall street
-// (697), every hall's Community Machine Room (GHALLROOM...) and Hall Room (HALLCLUB_...), the hall
+// (697), the eight template halls' (689-691, 693-696, 698, lane hallstreets), every hall's Community Machine Room (GHALLROOM...) and Hall Room (HALLCLUB_...), the hall
 // upgrade projects, the open house, the shared cabinet, the members' shop and hall_upgrades.
 //
 // The kill switch stays: GRODDLE_HALL_FEATURES=0 in the service's environment turns the hall work
@@ -24,9 +24,10 @@ import (
 
 var hallFeatures = os.Getenv("GRODDLE_HALL_FEATURES") != "0"
 
-// hallStreetsHeld are the halls whose street the hall work opened (Doon Way, lane doon1202); the
+// hallStreetsHeld are the halls whose street the hall work opened (Doon Way, lane doon1202; the
+// eight laid from a template, lane hallstreets: the game's js/group-hall-template.js); the
 // others' gate is as it was.
-var hallStreetsHeld = map[string]bool{"697": true}
+var hallStreetsHeld = map[string]bool{"689": true, "690": true, "691": true, "693": true, "694": true, "695": true, "696": true, "697": true, "698": true}
 
 // hallShut: with the hall work off, street (a hall's street or one of its rooms, of hall job
 // jobID) takes nobody.

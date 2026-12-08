@@ -54,6 +54,7 @@ func TestHallStreetIsTheJobsTargetStreet(t *testing.T) {
 }
 
 func TestHallStreetLetsInMembersOnly(t *testing.T) {
+	hallFeaturesFor(t) // Addingfoot Trip's hall street is held with the hall work off (hall_features.go, lane hallstreets)
 	r, site := newHallRig(t, "", time.Unix(1_700_000_000, 0))
 	lists := map[int64]map[int64]bool{1: {hallGroup1: true}}
 	hallMembers(r, lists)
@@ -106,6 +107,7 @@ func TestHallStreetLetsInMembersOnly(t *testing.T) {
 }
 
 func TestHallStreetOfAPrivateGroupNamesNoGroup(t *testing.T) {
+	hallFeaturesFor(t) // Addingfoot Trip's hall street is held with the hall work off (hall_features.go, lane hallstreets)
 	r, site := newHallRig(t, "", time.Unix(1_700_000_000, 0))
 	site.private[hallGroup1] = true
 	hallMembers(r, map[int64]map[int64]bool{1: {hallGroup1: true}})
