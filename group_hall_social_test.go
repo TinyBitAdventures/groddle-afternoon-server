@@ -422,3 +422,26 @@ func TestHallNoteRoutesToTheRightStreets(t *testing.T) {
 		t.Fatalf("Activity line: %+v", h)
 	}
 }
+
+// A hall whose group ends (its last member left: it has no members, its grace begins) closes its open house.
+func TestHallOpenHouseEndsWithItsGroup(t *testing.T) {
+	hallFeaturesFor(t)
+	r := newHallSocialRig(t)
+	bo := r.at(hsOther, "Bo", hsLot)
+	drain(bo)
+	if code := r.service(hallOpenService, map[string]any{"group": hsGroup, "job": hsJob, "name": "Ada Pals", "until": r.now.Add(time.Hour).UnixMilli(), "by": "Ada", "announce": false}); code != http.StatusOK {
+		t.Fatalf("hall_open: %d", code)
+	}
+	drain(bo)
+	r.hub.mu.Lock()
+	r.p.st.Jobs[hsJob].Hall.Claim = "job-g-1"
+	orphaned := r.p.hallOrphaned(hsJob, "job-g-1", r.now.UnixMilli())
+	open := r.m.isOpen(hsJob)
+	r.hub.mu.Unlock()
+	if !orphaned || open {
+		t.Fatalf("orphaned %v, still open %v", orphaned, open)
+	}
+	if got := kinds(drain(bo), "hall_open"); len(got) != 1 || got[0]["until"].(float64) != 0 {
+		t.Fatalf("closed told: %v", got)
+	}
+}

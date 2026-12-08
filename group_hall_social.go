@@ -217,6 +217,7 @@ func (m *hallSocial) Register(r *Registry) {
 	r.OnShutdown(func() { m.save() }) // group_hall_social_persist.go
 	r.Provide("hallsocial.self", m)
 	r.Provide("hallsocial.open", m.isOpen)
+	r.Provide("hallsocial.close", m.close)
 }
 
 func (h *Hub) hallSocialOf() *hallSocial {

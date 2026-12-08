@@ -189,6 +189,10 @@ func (m *projects) hallOrphaned(jobID, claim string, at int64) bool {
 	m.save()
 	log.Printf("group hall %s: %s has no members: free at %s", jobID, r.Hall.Group.shown(), time.UnixMilli(at).Add(hallOrphanGrace).UTC().Format(time.RFC3339))
 	m.armOrphan(r.Hall)
+	// Its open house ends with its group: a hall with no members is open to nobody.
+	if closeOpen, _ := m.h.ProvidedLocked("hallsocial.close").(func(string)); closeOpen != nil {
+		closeOpen(jobID)
+	}
 	m.hallWalkOut(jobID)
 	m.broadcast(jobID)
 	return true
