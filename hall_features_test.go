@@ -33,7 +33,9 @@ func TestHallFeaturesAreOffByDefault(t *testing.T) {
 		{"GHALLROOM00697", "697", true},
 		{"HALLCLUB_692", "692", true},
 		{"GA51318ODPB2UF7", "692", false},
-		{"GCR10157DMK1L0G", "694", false},
+		{"GA9499BQDPB2P0S", "694", true}, // a template hall's street (lane hallstreets)
+		{"GHALLROOM00694", "694", true},
+		{"GCR10157DMK1L0G", "", false}, // its lot street
 	} {
 		if got := hallShut(c.street, c.job); got != c.shut {
 			t.Errorf("hallShut(%s, %s) = %v, want %v", c.street, c.job, got, c.shut)
