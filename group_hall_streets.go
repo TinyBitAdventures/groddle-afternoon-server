@@ -85,6 +85,9 @@ func (m *projects) hallRefusal(cl *Client, jobID string) string {
 	if r == nil || r.Hall == nil || !r.Hall.Owned {
 		return hallTextNotBuilt
 	}
+	if r.Hall.Orphan > 0 { // group_hall_rules.go: its group has ended
+		return hallTextNoMembers
+	}
 	if m.hallOpenNow(jobID) { // group_hall_social.go: an open house lets everyone in
 		return ""
 	}

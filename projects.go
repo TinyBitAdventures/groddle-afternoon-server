@@ -636,6 +636,9 @@ func (m *projects) load() error {
 	}
 	for id, g := range st.Gives {
 		row := st.Jobs[g.Job]
+		if row == nil && g.Claim != "" && projIDOK(id) {
+			continue // a hall's give whose claim ran out: asked again, and mailed back once taken (group_hall_rules.go)
+		}
 		if row == nil || row.Phase != g.Phase || !projIDOK(id) {
 			delete(st.Gives, id)
 			continue
@@ -776,6 +779,10 @@ func (m *projects) gate(cl *Client, jobID string) (projJob, string) {
 	// quest.js 1054-1086, JobDialog.as:383-385: a group hall takes nothing until it is claimed.
 	if job.Kind == "hall" && (r == nil || r.Hall == nil) {
 		return job, projectTextClaimFirst
+	}
+	// group_hall_rules.go: a hall whose group has ended takes nothing more.
+	if job.Kind == "hall" && r.Hall.Orphan > 0 {
+		return job, hallTextNoMembers
 	}
 	// A hall's upgrade (group_hall_upgrades.go): the hall owned, the upgrade before it built.
 	if job.Kind == "hallup" {
@@ -1082,13 +1089,19 @@ func (m *projects) release(g *projGive) {
 
 // counted: the ledger took it (or the client's word, ledger off). It goes in, the giver hears, the street sees.
 func (m *projects) counted(g *projGive) {
-	r := m.row(g.Job)
 	job, _ := m.job(g.Job)
-	if r.Phase == g.Phase && r.Done == 0 && (g.Claim == "" || (r.Hall != nil && r.Hall.Claim == g.Claim)) {
+	// group_hall_rules.go: a give the ledger took after its hall's claim ran out goes back by mail.
+	lost := g.Claim != "" && job.Kind == "hall"
+	if r := m.st.Jobs[g.Job]; lost && r != nil && r.Hall != nil && r.Hall.Claim == g.Claim {
+		lost = false
+	}
+	if lost {
+		m.hallGiveBack(g)
+	} else if r := m.row(g.Job); r.Phase == g.Phase && r.Done == 0 && (g.Claim == "" || (r.Hall != nil && r.Hall.Claim == g.Claim)) {
 		r.Got[g.Req] += g.N
 		m.contribute(r, g.Player, g.Name, g.Cost, g.Option)
-		if job.Kind == "tower" {
-			r.noteGave(g.Player, g.goodsKey(), g.N)
+		if job.Kind == "tower" || job.Kind == "hall" {
+			r.noteGave(g.Player, g.goodsKey(), g.N) // a hall's: mailed back if its claim runs out (group_hall_rules.go)
 		}
 	}
 	cls := ""
@@ -1539,6 +1552,7 @@ func (m *projects) settleIfComplete(jobID string, by ...int64) {
 		r.Ready = next
 		if r.Hall != nil {
 			r.Hall.Until = 0 // quest.js onJobTimeout 1359: only the claimed phase has the clock
+			r.Gave = nil     // group_hall_rules.go: what goes back by mail is the current phase's
 		}
 		m.featuredPhaseWait(jobID) // projects_featured.go: a waiting featured project steps aside (G1140)
 		if job.Kind == "season" {
