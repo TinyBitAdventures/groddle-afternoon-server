@@ -857,3 +857,48 @@ func TestGardenPumpkinSeedsPlantInEitherBed(t *testing.T) {
 		t.Fatalf("a pumpkin seed in the herb bed answered %v", ok)
 	}
 }
+
+// #1093: a wet plot on every public garden takes water again once an hour (rules.rewaterMs) of its
+// watering is gone, as a home bed does and Glitch did (GardenView.as 540-543); before that it is
+// "already wet", and a second watering starts the 72 minutes over.
+func TestGardenWetPlotTakesWaterAgainAfterAnHourOnEveryPublicGarden(t *testing.T) {
+	if gardenWorldData.rewaterMs != gardenWorldData.waterMs/12 {
+		t.Fatalf("rewaterMs %d, want a twelfth of the watering %d", gardenWorldData.rewaterMs, gardenWorldData.waterMs)
+	}
+	r := newGardenRig(t, false)
+	n := 0
+	for street, beds := range gardenWorldData.streets {
+		if gardenWorldData.upgraded[street] {
+			continue
+		}
+		for key, b := range beds {
+			n++
+			id := key + ":1-1"
+			cl := r.player(int64(100+n), fmt.Sprintf("P%d", n), street, b.x, b.y)
+			r.gact(cl, 1, id, "water", nil)
+			if ok := r.only(cl, "garden_ok"); plotOf(t, ok, id)["wet"] != true {
+				t.Fatalf("%s %s: dry plot answered %v", street, id, ok)
+			}
+			r.advance(time.Duration(gardenWorldData.rewaterMs-1000) * time.Millisecond)
+			r.gact(cl, 2, id, "water", nil)
+			if no := r.only(cl, "garden_no"); no["message"] != gardenWet {
+				t.Fatalf("%s %s: wet under an hour answered %v", street, id, no)
+			}
+			r.advance(2 * time.Second)
+			r.gact(cl, 3, id, "water", nil)
+			ok := r.only(cl, "garden_ok")
+			if p := r.g.plots[street][id]; !p.wet || p.wetAt != r.now.UnixMilli() {
+				t.Fatalf("%s %s: past an hour the watering did not start over: %+v %v", street, id, p, ok)
+			}
+			r.drain(cl)
+		}
+	}
+	if n < 10 {
+		t.Fatalf("only %d beds checked", n)
+	}
+	// A watering poured on the old 12-hour clock is never cut short.
+	p := &gPlot{state: "seeds", wet: true, wetAt: r.now.UnixMilli()}
+	if r.g.needsWater(p, r.now.UnixMilli()+gardenWorldData.waterMs) {
+		t.Fatal("an old 12-hour watering with hours left took water")
+	}
+}

@@ -3,7 +3,7 @@ package main
 // Shared public gardens (register G368): a street bed's plots are the same for
 // everyone on the street, as the original's public gardens were
 // (items/include/garden.js isPublic 1244-1247: a garden with no owner). Anyone
-// may plant a clean plot, water a dry one, Guano a growing one, pick a ripe one
+// may plant a clean plot, water a dry one (or a wet one an hour into its watering), Guano a growing one, pick a ripe one
 // and hoe a dirty one; the server keeps each plot's state, grows it and decides
 // every contested act. A home's beds stay the owner's (homes.go, the site's
 // HomeTending.php), and so do street Patches, the tutorial's spinach and
@@ -59,7 +59,8 @@ package main
 //   - Plant only a clean plot (339-384, 441-446), the seed fitting the bed. The site's ledger takes
 //     the seed first (groddle-afternoon-site LedgerUse.php, whole items, "n":1); the answer carries
 //     its "use", which the page applies once (its trade slice's applied list).
-//   - Water a dry plot, any state (the remake's G537); a can, as the ledger holds (objects_tools.go).
+//   - Water a dry plot, any state (the remake's G537), or a wet one once rules.rewaterMs of its watering
+//     is gone (#1093, GardenView.as 540-543, needsWater); a can, as the ledger holds (objects_tools.go).
 //     Water All is one message naming the plots the page's own rolls watered.
 //   - Pick a crop: refused for anyone but the planter for rules.lockMs after it ripened
 //     (952 pushEvent 0.0167 h, 1042-1046, 1229-1231; GardenView.as 481-486 refuses only in the
@@ -166,6 +167,7 @@ type gardenBed struct {
 type gardenWorld struct {
 	pace            int   // how many times faster than Glitch a garden runs (js/garden.js GARDEN_SPEEDUP)
 	waterMs, lockMs int64 // a watering at that pace; the planter's lock
+	rewaterMs       int64 // how much of a watering must be gone before a wet plot takes water again (one source hour)
 	legacyWaterMs   int64 // a watering poured before the pace (wetPace unset)
 	fertilize       float64
 	seeds           map[string]gardenSeed
@@ -179,6 +181,7 @@ func loadGardenWorld(raw []byte) (*gardenWorld, error) {
 		Rules struct {
 			Pace      int              `json:"pace"`
 			WaterMs   int64            `json:"waterMs"`
+			RewaterMs int64            `json:"rewaterMs"`
 			LockMs    int64            `json:"lockMs"`
 			Fertilize float64          `json:"fertilize"`
 			Seeds     map[string][]any `json:"seeds"`
@@ -194,7 +197,7 @@ func loadGardenWorld(raw []byte) (*gardenWorld, error) {
 	if err := json.Unmarshal(raw, &file); err != nil {
 		return nil, err
 	}
-	w := &gardenWorld{pace: file.Rules.Pace, waterMs: file.Rules.WaterMs, legacyWaterMs: file.Rules.Legacy.WaterMs, lockMs: file.Rules.LockMs, fertilize: file.Rules.Fertilize, seeds: map[string]gardenSeed{}, streets: map[string]map[string]*gardenBed{}, potions: map[string]gardenPotion{}, upgraded: map[string]bool{}}
+	w := &gardenWorld{pace: file.Rules.Pace, waterMs: file.Rules.WaterMs, rewaterMs: file.Rules.RewaterMs, legacyWaterMs: file.Rules.Legacy.WaterMs, lockMs: file.Rules.LockMs, fertilize: file.Rules.Fertilize, seeds: map[string]gardenSeed{}, streets: map[string]map[string]*gardenBed{}, potions: map[string]gardenPotion{}, upgraded: map[string]bool{}}
 	for _, tsid := range file.Upgraded {
 		w.upgraded[tsid] = true
 	}
@@ -204,7 +207,7 @@ func loadGardenWorld(raw []byte) (*gardenWorld, error) {
 		}
 		w.potions[id] = gardenPotion{action: r[0], noTarget: r[1]}
 	}
-	if w.pace <= 0 || w.waterMs <= 0 || w.legacyWaterMs <= 0 || w.lockMs <= 0 || w.fertilize <= 0 {
+	if w.pace <= 0 || w.waterMs <= 0 || w.rewaterMs <= 0 || w.rewaterMs >= w.waterMs || w.legacyWaterMs <= 0 || w.lockMs <= 0 || w.fertilize <= 0 {
 		return nil, fmt.Errorf("bad rules %+v", file.Rules)
 	}
 	for id, r := range file.Rules.Seeds {
@@ -343,6 +346,26 @@ func (g *gardens) waterOf(p *gPlot) int64 {
 func (g *gardens) sow(p *gPlot, seed string, mod float64, planter, now int64) {
 	p.state, p.seed, p.fert, p.mod, p.planter, p.ripeAt = "seeds", seed, false, mod, planter, 0
 	p.stageAt, p.banked, p.pace = now, 0, g.w.pace
+}
+
+// needsWater is js/garden.js plotNeedsWater (#1093): a dry plot takes water, and a wet one again once
+// it has lost rules.rewaterMs (one source hour, config_prod.js 41 garden_water_threshold) of its
+// watering, as Glitch's client offered it (GardenView.as 540-543) and its server took it (include/
+// garden.js 123-180 has no wet check); never when a new watering would leave it less than it has
+// (a watering poured on the old 12-hour clock). A dev water time keeps the same share.
+func (g *gardens) needsWater(p *gPlot, now int64) bool {
+	if p == nil {
+		return false
+	}
+	if !p.wet {
+		return true
+	}
+	rewater := g.w.rewaterMs
+	if g.waterMs != g.w.waterMs && g.w.waterMs > 0 {
+		rewater = g.waterMs * g.w.rewaterMs / g.w.waterMs
+	}
+	left := max(0, p.wetAt+g.waterOf(p)-now)
+	return left < min(g.waterOf(p), g.waterMs)-rewater
 }
 
 // wetNow waters a plot (js/garden.js wetPlot): a dry plot's stage clock restarts, the watering starts again.
@@ -932,10 +955,10 @@ func (g *gardens) water(rp *gardenReply) {
 	var changed []string
 	for _, id := range rp.ids {
 		p := g.plots[rp.street][id]
-		if p == nil || p.wet {
+		if !g.needsWater(p, now) {
 			continue
 		}
-		// js/garden.js wetPlot: a dry plot's clock restarts now; a watering lasts waterMs.
+		// js/garden.js wetPlot: a dry plot's clock restarts now; a watering lasts waterMs (a wet one's starts over).
 		g.wetNow(p, now)
 		changed = append(changed, id)
 	}
