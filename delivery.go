@@ -202,6 +202,7 @@ var deliveries = map[string]delivery{
 	"hall_decor":             {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"hall_given":             {deliverGame, "a step of a game under way, to those in it; a racer who drops has the module's grace to come back, and the end is owed (race_end) or acked (crown_reward, mayhem_reward)", ""},
 	"hall_lost":              {deliverGame, "a step of a game under way, to those in it; a racer who drops has the module's grace to come back, and the end is owed (race_end) or acked (crown_reward, mayhem_reward)", ""},
+	"hall_extra":             {deliverSite, "a nudge that a group's bank, hopper or crest changed; all three are kept at the site (src/HallExtras.php) and the page reads them again when it next opens them", ""},
 	"hall_open":              {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"hall_out":               {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"hall_pose":              {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
