@@ -361,6 +361,26 @@ func (m *projects) armHall(jobID string, hall *projHall) {
 	m.h.After(wait, func() { m.expireHalls() })
 }
 
+// projectTextExpiredGave (hallux #6, ours): the expiry's news for everyone else who gave to the hall.
+func projectTextExpiredGave(group string) string {
+	return "The Group Hall " + group + " was building ran out of time before it was finished. Everything put into it, yours too, is lost."
+}
+
+// hallContributors is everyone who put something into a hall's phases, first come first, but `claimer`.
+func hallContributors(r *projRow, claimer int64) []int64 {
+	seen := map[int64]bool{claimer: true}
+	var out []int64
+	for _, per := range r.Per {
+		for _, c := range per.Mine {
+			if c.ID > 0 && !seen[c.ID] {
+				seen[c.ID] = true
+				out = append(out, c.ID)
+			}
+		}
+	}
+	return out
+}
+
 // expireHalls resets every hall whose claimed phase ran out of time (onJobTimeout).
 func (m *projects) expireHalls() {
 	now := m.ms()
@@ -370,7 +390,13 @@ func (m *projects) expireHalls() {
 		}
 		hall := *r.Hall
 		delete(m.st.Jobs, jobID) // jobs_reset: everything put in is lost
-		m.owe(hall.By, "job-e-"+strings.TrimPrefix(hall.Claim, "job-g-"), map[string]any{"t": "project_expired", "id": "job-e-" + strings.TrimPrefix(hall.Claim, "job-g-"), "job": jobID, "text": projectTextExpired})
+		eid := "job-e-" + strings.TrimPrefix(hall.Claim, "job-g-")
+		m.owe(hall.By, eid, map[string]any{"t": "project_expired", "id": eid, "job": jobID, "text": projectTextExpired})
+		// hallux #6 (ours): the source told the claimer alone; everyone else who put something in hears it too.
+		for _, pid := range hallContributors(r, hall.By) {
+			id := eid + "-" + strconv.FormatInt(pid, 10)
+			m.owe(pid, id, map[string]any{"t": "project_expired", "id": id, "job": jobID, "text": projectTextExpiredGave(hall.Group.shown())})
+		}
 		log.Printf("group hall %s: %s's claim for %s expired", jobID, hall.ByName, hall.Group.shown())
 		if !m.trusted {
 			// Kept until the site answers (hallsConnected asks again).
