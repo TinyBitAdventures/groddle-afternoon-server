@@ -56,13 +56,13 @@ func TestHallFeaturesKillSwitch(t *testing.T) {
 			t.Errorf("hallShut(%s, %s) = %v, want %v", c.street, c.job, got, c.shut)
 		}
 	}
-	for _, call := range []string{"hall_open", "hall_note", "hall_upgrades"} {
+	for _, call := range []string{"hall_open", "hall_note", "hall_upgrades", "hall_upgrade_start"} {
 		if code, _ := serviceHandlers[call](nil, []byte(`{"job":"692","group":1}`)); code != http.StatusNotFound {
 			t.Errorf("%s answered %d while off", call, code)
 		}
 	}
 	r := newHallRoomRig(t)
-	if why := r.m.hallUpgradeGate(r.m.t.Jobs["hall692-garden"]); why != hallUpTextNoHall {
+	if why := r.m.hallUpgradeGate("hall692-garden", r.m.t.Jobs["hall692-garden"]); why != hallUpTextNoHall {
 		t.Errorf("the garden upgrade while off: %q", why)
 	}
 	if r.m.hallOpenNow("692") {

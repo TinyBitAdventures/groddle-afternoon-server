@@ -37,7 +37,8 @@ package main
 //	{"t":"error","code":"project","message":"…"}
 //
 // Row is {"phase","got":{rid:n},"held":{rid:n},"mine":{class:cost},"started","ready","done",
-// "option","votes":{option:cost},"top":[{"id","name","cost"}],"me":{"position","cost"},"count"}: mine is the
+// "option","votes":{option:cost},"top":[{"id","name","cost"}],"me":{"position","cost"},"count"}, and for a hall
+// upgrade (kind "hallup") "begun":bool, "begunBy":"Ada", "begunAt":ms (group_hall_upgrades.go): mine is the
 // reader's own contribution per phase class, top (the ten biggest), me (the reader's place) and count the
 // current phase's (the last one once done).
 //
@@ -309,8 +310,11 @@ type projRow struct {
 	// A Tower floor made since gives are recorded from its start: a cancel gives back Gave alone.
 	Recorded bool `json:"recorded,omitempty"`
 	// G1375 slice 3: a seasonal tree's helpers' own ornaments, in the order they first helped (glitchmas_tree.go treeHang).
-	Hung []treeOrnament   `json:"hung,omitempty"`
-	held map[string]int64 // asked of the ledger, not answered (from gives)
+	Hung []treeOrnament `json:"hung,omitempty"`
+	// A hall upgrade's start (kind "hallup", group_hall_upgrades.go): the founder or an officer
+	// started it (stage 1, Austin 2026-12-07); nil until then.
+	UpStart *hallUpStart     `json:"upStart,omitempty"`
+	held    map[string]int64 // asked of the ledger, not answered (from gives)
 }
 
 // projGive is an item or currant contribution the site has been asked to take out of a ledger.
@@ -773,7 +777,7 @@ func (m *projects) gate(cl *Client, jobID string) (projJob, string) {
 	}
 	// A hall's upgrade (group_hall_upgrades.go): the hall owned, the upgrade before it built.
 	if job.Kind == "hallup" {
-		if why := m.hallUpgradeGate(job); why != "" {
+		if why := m.hallUpgradeGate(jobID, job); why != "" {
 			return job, why
 		}
 	}
@@ -1622,6 +1626,9 @@ func (m *projects) rowJSON(jobID string, r *projRow, reader int64) map[string]an
 	out := map[string]any{"phase": 0, "got": map[string]int64{}, "held": map[string]int64{}, "mine": map[string]int64{}, "started": int64(0), "ready": int64(0), "done": int64(0), "option": "", "votes": map[string]int64{}, "top": []projContrib{}, "count": 0}
 	if job.Kind == "hall" {
 		out["hall"] = m.hallJSON(jobID, job, r)
+	}
+	if job.Kind == "hallup" {
+		hallUpgradeJSON(out, r) // group_hall_upgrades.go: begun, by whom, when
 	}
 	if job.Kind == "season" {
 		out["scale"] = seasonScaleOf(job) // glitchmas_tree.go: the game sizes its board from it

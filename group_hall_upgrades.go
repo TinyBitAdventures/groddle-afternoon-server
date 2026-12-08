@@ -16,18 +16,48 @@ import (
 // Garden's bed, shared by the members as a public garden's, gardens.go) and
 // then "mining" (four rocks, objects.go's upgrade layout).
 //
-// Who may put things in: whoever stands on the hall street, which only the
-// group's members can (group_hall_streets.go hallGate). Each upgrade waits for
-// the hall to be owned and for the one before it (gate). Once built, the
-// street's layout is the last upgrade's (upgradeOn), as a street upgrade's is.
+// Who decides: the group's founder (its administrator) or an officer starts
+// each upgrade (stage 1, Austin 2026-12-07), through the site, which checks the
+// role and sends the signed hall_upgrade_start below. Who may put things in once
+// it is started: whoever stands on the hall street, which only the group's
+// members can (group_hall_streets.go hallGate). Each upgrade waits for the hall
+// to be owned, for the one before it and for its start (gate); one already
+// partly built or built (before starts were asked) counts as started. Once
+// built, the street's layout is the last upgrade's (upgradeOn), as a street
+// upgrade's is.
 
 const (
-	hallUpTextNoHall = "This group hall isn't built yet."                        // ours, as hallTextNotBuilt
-	hallUpTextAfter  = "Your group has to finish the hall's last project first." // ours
+	hallUpTextNoHall  = "This group hall isn't built yet."                                   // ours, as hallTextNotBuilt
+	hallUpTextAfter   = "Your group has to finish the hall's last project first."            // ours
+	hallUpTextStart   = "Your group's founder or an officer starts the hall's next project." // ours
+	hallUpTextNotOurs = "That group doesn't own this hall."                                  // ours
 )
 
-// hallUpgradeGate is why a hall upgrade takes nothing yet ("" when it may).
-func (m *projects) hallUpgradeGate(job projJob) string {
+// hallUpStart is who started a hall upgrade (the site's word: the founder or an officer).
+type hallUpStart struct {
+	By    string `json:"by"`
+	At    int64  `json:"at"` // ms
+	Group int64  `json:"group"`
+}
+
+// hallUpgradeStarted: hall upgrade row r has begun (started through the site, or already given to or built).
+func hallUpgradeStarted(r *projRow) bool {
+	return r != nil && (r.UpStart != nil || r.Started > 0 || r.Done > 0 || len(r.Per) > 0)
+}
+
+// hallUpgradeJSON adds a hall upgrade row's "begun" (started by the founder or an officer, or already
+// given to or built) and, when started through the site, "begunBy" and "begunAt" (ms). The row's own
+// "started" stays the first contribution's ms, as for every project.
+func hallUpgradeJSON(out map[string]any, r *projRow) {
+	out["begun"] = hallUpgradeStarted(r)
+	if r != nil && r.UpStart != nil {
+		out["begunBy"], out["begunAt"] = r.UpStart.By, r.UpStart.At
+	}
+}
+
+// hallUpgradeReady is why hall upgrade id can't be started or built yet ("" when it can): the hall
+// owned, the upgrade before it built.
+func (m *projects) hallUpgradeReady(job projJob) string {
 	if !hallFeatures { // hall_features.go: the hall work held back
 		return hallUpTextNoHall
 	}
@@ -40,6 +70,72 @@ func (m *projects) hallUpgradeGate(job projJob) string {
 		}
 	}
 	return ""
+}
+
+// hallUpgradeGate is why hall upgrade id takes nothing yet ("" when it may): ready and started.
+func (m *projects) hallUpgradeGate(id string, job projJob) string {
+	if why := m.hallUpgradeReady(job); why != "" {
+		return why
+	}
+	if !hallUpgradeStarted(m.st.Jobs[id]) {
+		return hallUpTextStart
+	}
+	return ""
+}
+
+// The founder or an officer starts a hall's next upgrade (the site checks the role). A signed site
+// call as hall_open, never a socket message:
+//
+//	hall_upgrade_start {"job":"692","key":"garden","group":12,"by":"Ada"}
+//	  200 {"status":"started","upgrade":"hall692-garden"} | {"status":"already","upgrade":…}
+//	  409 {"status":"refused","message":"…"}  the hall not owned by that group, or the upgrade before not built
+//	  400 bad call, unknown upgrade; 404 while the hall work is off
+//
+// Everyone on the hall street gets the upgrade's new row (project_state, its "begun").
+func init() { serviceHandlers["hall_upgrade_start"] = hallUpgradeStartService }
+
+func hallUpgradeStartService(h *Hub, body []byte) (int, any) {
+	if !hallFeatures {
+		return hallFeaturesOffAnswer()
+	}
+	var c struct {
+		Job   string `json:"job"`
+		Key   string `json:"key"`
+		Group int64  `json:"group"`
+		By    string `json:"by"`
+	}
+	if json.Unmarshal(body, &c) != nil || !hallJobRe.MatchString(c.Job) || c.Group <= 0 || c.Key == "" || len(c.Key) > 16 {
+		return http.StatusBadRequest, adminBad
+	}
+	by := renameName(c.By)
+	if by == "" {
+		by = unnamedPlayer
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	m, _ := h.provided["projects.self"].(*projects)
+	if m == nil {
+		return http.StatusServiceUnavailable, adminBad
+	}
+	id := "hall" + c.Job + "-" + c.Key
+	job, ok := m.t.Jobs[id]
+	if !ok || job.Kind != "hallup" || job.Hall != c.Job {
+		return http.StatusBadRequest, adminBad
+	}
+	if why := m.hallUpgradeReady(job); why != "" {
+		return http.StatusConflict, map[string]string{"status": "refused", "message": why}
+	}
+	if hr := m.st.Jobs[c.Job]; hr == nil || hr.Hall == nil || hr.Hall.Group.ID != c.Group {
+		return http.StatusConflict, map[string]string{"status": "refused", "message": hallUpTextNotOurs}
+	}
+	r := m.row(id)
+	if hallUpgradeStarted(r) {
+		return http.StatusOK, map[string]string{"status": "already", "upgrade": id}
+	}
+	r.UpStart = &hallUpStart{By: by, At: m.ms(), Group: c.Group}
+	m.save()
+	m.broadcast(id)
+	return http.StatusOK, map[string]string{"status": "started", "upgrade": id}
 }
 
 // hallUpgradeLevel is how many upgrades stand under (and including) hall upgrade id.
