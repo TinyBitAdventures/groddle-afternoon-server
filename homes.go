@@ -60,7 +60,7 @@ package main
 //	{"t":"home_let_in","owner":{"id":7,"name":"Ada"},"at":"house|apartment|treehouse","text":"Ada has let you into their house.","inside":"…"}   (the treehouse's: "…into their treehouse.")
 //	{"t":"home_inside","owner":7,"inside":"…"}                      summoned into the house (G668): the proof for this arrival
 //	{"t":"home_answered","owner":7,"allow":false}                   no answer, or no (the source says nothing)
-//	{"t":"home_refused","owner":7,"why":"offline|away|asked|blocked|private","text":"…"}
+//	{"t":"home_refused","owner":7,"why":"offline|away|asked|blocked|private|knocks|door","text":"…"}   knocks: homeKnocksMax knocks reached this owner, resting homeKnockRest
 //	{"t":"home_entered","id":9,"name":"Bo","text":"Bo just entered your house."}   to the owner, a key-holder came in (the treehouse's: "…your treehouse.")
 //	{"t":"home_key","from":{"id":7,"name":"Ada"},"at":"house|apartment","on":true,"text":"Ada sent you a key to their house! (Keys can be found at your Magic Rock.)"}
 //	{"t":"home_out","owner":7,"at":"house|apartment|treehouse","why":"revoked|owner_left|gone"}   you are out of that place (gone: the apartment or treehouse was given up)
@@ -118,6 +118,8 @@ const (
 	homePassEvery     = 2 * time.Second
 	homeKnockBurst    = 4
 	homeKnockEvery    = 5 * time.Second
+	homeKnocksMax     = 2         // ours (Austin 2026-12-08): knocks one visitor's reach one owner...
+	homeKnockRest     = time.Hour // ...before the visitor waits this long from the last of them
 	homeTellBurst     = 10
 	homeTellEvery     = 3 * time.Second
 
@@ -135,6 +137,7 @@ const (
 	homeTextBlocking     = " is blocking you."                                                           // inc_houses.js:453 "<Name> is blocking you."
 	homeTextLocked       = "That house is locked."                                                       // ours
 	homeTextNoDoor       = "Knock at their door."                                                        // ours: a knock not standing at the owner's door
+	homeTextKnockedTwice = "You've knocked twice. Try again later."                                      // ours (Austin 2026-12-08): homeKnocksMax reached
 )
 
 // homesSecretForTest is the secret in tests (the flag is not parsed there).
@@ -168,6 +171,7 @@ type homes struct {
 	authed map[int64]map[int64]map[string]bool // owner -> visitor -> places let into (house_auth: placeHouse, placeApartment, placeTreehouse), while the owner is online
 	asked  map[int64]map[int64]func() bool     // owner -> visitors knocking now (house_auth_req) -> stop the wait
 	askAt  map[[2]int64]string                 // {owner, visitor} -> the door knocked on, read from where the knocker stood
+	knocks map[[2]int64]*knockCount            // {owner, visitor} -> knocks that reached the owner lately (homeKnocksMax)
 	called map[int64]map[int64]time.Time       // visitor -> owner -> until: summoned into the owner's house, one arrival (G668)
 	left   map[int64]string                    // a player's last street, while it was a floor of a house (joined: a walk between floors)
 	spent  *proofJournal                       // proofs used until they expire (proofs.go: kept across a restart)
@@ -185,7 +189,7 @@ func newHomes(h *Hub) Module {
 		secret, _ = readSecret(path)
 	}
 	return &homes{h: h, secret: secret, passes: map[int64]map[int64]*homePass{}, authed: map[int64]map[int64]map[string]bool{},
-		asked: map[int64]map[int64]func() bool{}, askAt: map[[2]int64]string{}, called: map[int64]map[int64]time.Time{}, left: map[int64]string{}, spent: sharedProofs(), rates: map[string]*bucket{}}
+		asked: map[int64]map[int64]func() bool{}, askAt: map[[2]int64]string{}, knocks: map[[2]int64]*knockCount{}, called: map[int64]map[int64]time.Time{}, left: map[int64]string{}, spent: sharedProofs(), rates: map[string]*bucket{}}
 }
 
 func (m *homes) Register(r *Registry) {
@@ -772,6 +776,55 @@ func (m *homes) refuse(cl *Client, owner int64, why, text string) {
 	m.h.SendLocked(cl, map[string]any{"t": "home_refused", "owner": owner, "why": why, "text": text})
 }
 
+// knockCount is one visitor's knocks that reached one owner within homeKnockRest, and the end of the
+// rest they earned (zero while under homeKnocksMax).
+type knockCount struct {
+	at    []time.Time
+	until time.Time
+}
+
+// knockResting is the knock limit (ours, Austin 2026-12-08: "Can we add a limit on door knocks. Maybe 2
+// knocks then a message to ask them to try again later (like a hour cooldown?)"). Glitch had none: a
+// visitor could ask again as soon as the last request was answered or ran out (inc_houses.js
+// houses_auth_request 126-128 refuses only while one is waiting, "request already sent?"; houses_auth_req
+// 164 drops it on dismiss and on the 20 s timeout). Here homeKnocksMax knocks that reach one owner
+// (house, apartment and treehouse doors together) start a rest of homeKnockRest from the last; a yes
+// clears it. In memory, like the knocks themselves (a restart forgets it).
+func (m *homes) knockResting(owner, visitor int64) bool {
+	now := m.h.Now()
+	if len(m.knocks) > 4096 {
+		for k, c := range m.knocks {
+			if !now.Before(c.until) && (len(c.at) == 0 || now.Sub(c.at[len(c.at)-1]) >= homeKnockRest) {
+				delete(m.knocks, k)
+			}
+		}
+	}
+	c := m.knocks[[2]int64{owner, visitor}]
+	return c != nil && now.Before(c.until)
+}
+
+// knockCounted records a knock that reached the owner; the homeKnocksMax-th within homeKnockRest starts the rest.
+func (m *homes) knockCounted(owner, visitor int64) {
+	now := m.h.Now()
+	key := [2]int64{owner, visitor}
+	c := m.knocks[key]
+	if c == nil {
+		c = &knockCount{}
+		m.knocks[key] = c
+	}
+	keep := c.at[:0]
+	for _, t := range c.at {
+		if now.Sub(t) < homeKnockRest {
+			keep = append(keep, t)
+		}
+	}
+	c.at = append(keep, now)
+	if len(c.at) >= homeKnocksMax {
+		c.until = now.Add(homeKnockRest)
+		c.at = c.at[:0]
+	}
+}
+
 // knock is houses_familiar_knock 446-495 and houses_auth_request 119-152.
 func (m *homes) knock(cl *Client, frame json.RawMessage) {
 	if !m.allow("knock", cl, homeKnockBurst, homeKnockEvery) {
@@ -814,6 +867,10 @@ func (m *homes) knock(cl *Client, frame json.RawMessage) {
 		m.h.SendLocked(cl, open)
 		return
 	}
+	if m.knockResting(o, cl.ID()) {
+		m.refuse(cl, o, "knocks", homeTextKnockedTwice)
+		return
+	}
 	if owner == nil {
 		m.refuse(cl, o, "offline", "The owner of this location ("+name+") is currently offline") // inc_houses.js:434
 		return
@@ -849,6 +906,7 @@ func (m *homes) knock(cl *Client, frame json.RawMessage) {
 	if place == placeTreehouse {
 		knocking = homeTextKnockingTree
 	}
+	m.knockCounted(o, visitor)
 	m.h.SendLocked(owner, map[string]any{"t": "home_knocked", "id": visitor, "name": cl.Name(), "at": place, "text": cl.Name() + knocking})
 	m.h.SendLocked(cl, map[string]any{"t": "home_knock_sent", "owner": o, "text": homeTextSent})
 }
@@ -880,6 +938,8 @@ func (m *homes) answer(cl *Client, frame json.RawMessage) {
 	if place == "" {
 		return
 	}
+	// Let in: the knock limit starts over (ours, knockResting).
+	delete(m.knocks, [2]int64{cl.ID(), msg.ID})
 	if m.authed[cl.ID()] == nil {
 		m.authed[cl.ID()] = map[int64]map[string]bool{}
 	}
