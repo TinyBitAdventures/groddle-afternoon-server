@@ -35,6 +35,9 @@ type Claims struct {
 	// quoin multiplier counts for no more than that level could have bought (quoins.go quoinMultCeiling).
 	// 0 or absent (a ticket from a site before it) leaves the multiplier at the source's cap.
 	Lvl int `json:"lvl,omitempty"`
+	// Adm: the login is a site administrator (manage_options; RealtimeTicket.php). Only the birthday
+	// party's radio lock reads it (birthday.go mayLock).
+	Adm bool `json:"adm,omitempty"`
 }
 
 // login is the claims' login id: Acct, or the character's own id when the ticket names none.

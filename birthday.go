@@ -24,6 +24,18 @@ package main
 //     made from the event, the player and the class), and the gift arrives as an admin_give (the
 //     console's give path: settled in the ledger, applied once by op, caught up on the next load).
 //
+// Austin's additions (2026-12-07, lane bdayfun):
+//   - The cake: everyone gets one slice, once (bday_cake). A slice is the site's grant through
+//     the ledger (POST groddle/v1/ledger/event-cake, its op from the event and the player) of one
+//     bdayCakeClass, arriving as an admin_give like a gift. The cake is cut for everyone who has
+//     been in the room, never fewer than bdayCakeMin slices, so it shrinks as slices go and never
+//     runs out before a guest has had theirs.
+//   - The party radio: any guest in the room switches it (bday_radio: on or off, and a pick from
+//     the Vine Radio's list: a region's library or a theme track); everyone in the room hears the
+//     same, from the same point (at, on this server's clock). A guest waits bdayRadioEvery between
+//     changes. The birthday player (the event's name) and administrators (the ticket's adm claim)
+//     can lock it (bday_radio_lock); locked, only they change it.
+//
 // Site to server (signed, teleport.go serviceHandlers):
 //
 //	birthday_start {"name":"Flask","message":"…","gifts":[{"c":"pumpkin_pie","n":1}],"by":"Austin","minutes":10}
@@ -36,15 +48,24 @@ package main
 //	{"t":"bday_leave"}
 //	{"t":"bday_gift","c":"pumpkin_pie"}
 //	{"t":"bday_sync"}                 a page that kept an event in its save asks how it stands
+//	{"t":"bday_cake"}                 a slice of the cake (once)
+//	{"t":"bday_radio","on":true,"pick":"region:56"}   the party radio: play a pick (or the last one), or "on":false to stop
+//	{"t":"bday_radio_lock","locked":true}             the birthday player or an administrator
 //	{"t":"bday_dev","expire_in":20}   QA only, GRODDLE_BDAY_DEV=1
 //
 // Server to client:
 //
-//	{"t":"bday_event","event":View|null,"capture":true,"left":false,"taken":["…"],"why":"started|connect|left|ended|warning"}
+//	{"t":"bday_event","event":View|null,"capture":true,"left":false,"taken":["…"],"slice":false,"may_lock":false,"why":"started|connect|left|ended|warning|cake|joined"}
 //	{"t":"bday_gift_refused","c":"…","why":"taken|gift|room|left|over|slow|ledger","text":"…"}
+//	{"t":"bday_cake_refused","why":"taken|room|left|over|slow|ledger","text":"…"}
+//	{"t":"bday_radio","radio":Radio}                    to everyone in the room when it changes
+//	{"t":"bday_radio_refused","why":"locked|slow|pick|room|left|over|lock","text":"…","wait_ms":4000}
 //	{"t":"admin_give","op":"admin-give-<16 hex>","items":[{"c":"…","n":1}],"currants":0,"text":"You took …"}
 //
-// View is {"id","street":"PARTY_<ID>","name","message","gifts":[{c,n}],"by","minutes","left_ms","warned":[300,60]}.
+// View is {"id","street":"PARTY_<ID>","name","message","gifts":[{c,n}],"by","minutes","left_ms","warned":[300,60],
+// "cake":{"c","slices","left"},"radio":Radio}.
+// Radio is {"on","pick","by","at","now","locked","locked_by"}: at is when the pick started on this server's
+// clock (ms; 0 never), now this server's clock as the message goes.
 
 import (
 	"crypto/rand"
@@ -72,12 +93,23 @@ const (
 	bdayGiftEach   = 5
 
 	ledgerRouteEventGift = "/groddle/v1/ledger/event-gift"
+	ledgerRouteEventCake = "/groddle/v1/ledger/event-cake"
+
+	// The cake: a slice is one Pumpkin Pie (Tiny Speck's own food; the site's AdminBirthday::CAKE_CLASS,
+	// the game's BDAY_CAKE.c), never fewer than bdayCakeMin slices.
+	bdayCakeClass = "pumpkin_pie"
+	bdayCakeMin   = 12
+	// The party radio: the least gap between one guest's two changes.
+	bdayRadioEvery = 10 * time.Second
 
 	bdayTextWarning5 = "The party ends in 5 minutes."
 	bdayTextWarning1 = "The party ends in 1 minute."
 	bdayTextLeft     = "You've already left the party. We hope you had a lovely time!"
 	bdayTextTaken    = "You already took one. Leave some joy for the others!"
 	bdayTextLedger   = "That did not go through. Try again in a moment."
+	bdayTextSlice    = "You've had your slice. Leave some cake for the others!"
+	bdayTextSlow     = "Give the radio a moment before you change it again."
+	bdayTextNoLock   = "Only the birthday Glitch or an administrator can lock the radio."
 )
 
 var (
@@ -85,6 +117,9 @@ var (
 	bdayFileForTest string
 	bdayWarnings    = []time.Duration{5 * time.Minute, time.Minute}
 	bdayClassRe     = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
+	// bdayPickRe: a Vine Radio pick the party radio plays (the game's js/vine-radio.js cleanPick, less
+	// 'blocks' and 'where', which are a player's own): a region's library or a theme track.
+	bdayPickRe = regexp.MustCompile(`^(region:[0-9]{1,6}|track:[A-Za-z0-9_.-]{1,80})$`)
 )
 
 type bdayGift struct {
@@ -105,6 +140,20 @@ type bdayEvent struct {
 	// Left: who went out (never captured again); Taken: each player's gifts.
 	Left  map[int64]bool            `json:"left"`
 	Taken map[int64]map[string]bool `json:"taken"`
+	// Joined: everyone who has been in the room (the cake is cut for them); Cake: who had a slice.
+	Joined map[int64]bool `json:"joined"`
+	Cake   map[int64]bool `json:"cake"`
+	Radio  bdayRadio      `json:"radio"`
+}
+
+// bdayRadio is the party radio: what plays (Pick, kept when stopped), since when, and its lock.
+type bdayRadio struct {
+	On       bool      `json:"on"`
+	Pick     string    `json:"pick"`
+	By       string    `json:"by"`
+	At       time.Time `json:"at"`
+	Locked   bool      `json:"locked"`
+	LockedBy string    `json:"locked_by"`
 }
 
 // bdayLedger is the site's ledger as the gifts table uses it (httpLedger; tests fake it).
@@ -119,7 +168,9 @@ type birthday struct {
 	timers  []func() bool
 	pending map[int64]map[string]bool
 	asks    map[int64]*bucket
-	ledger  bdayLedger // nil: the server's word (-trade-ledger off)
+	slicing map[int64]bool      // a slice asked of the ledger, not yet answered
+	tuned   map[int64]time.Time // each guest's last radio change
+	ledger  bdayLedger          // nil: the server's word (-trade-ledger off)
 	spawn   func(func())
 	dev     bool
 }
@@ -132,7 +183,7 @@ func init() {
 }
 
 func newBirthday(h *Hub) Module {
-	m := &birthday{h: h, pending: map[int64]map[string]bool{}, asks: map[int64]*bucket{}, spawn: func(fn func()) { go fn() }, dev: os.Getenv("GRODDLE_BDAY_DEV") == "1"}
+	m := &birthday{h: h, pending: map[int64]map[string]bool{}, asks: map[int64]*bucket{}, slicing: map[int64]bool{}, tuned: map[int64]time.Time{}, spawn: func(fn func()) { go fn() }, dev: os.Getenv("GRODDLE_BDAY_DEV") == "1"}
 	m.path = statePath(bdayFileForTest, bdayFileFlag, "realtime-birthday.json")
 	if !testing.Testing() {
 		if site, _ := newLedgerFromFlags(); site != nil {
@@ -163,6 +214,10 @@ func (m *birthday) Register(r *Registry) {
 	r.Handle("bday_gift", m.gift)
 	// bday_sync: a page that kept an event in its save asks how it stands (none: it ended meanwhile).
 	r.Handle("bday_sync", func(cl *Client, _ json.RawMessage) { m.tell(cl, "sync") })
+	r.Handle("bday_cake", m.slice)
+	r.Handle("bday_radio", m.radio)
+	r.Handle("bday_radio_lock", m.radioLock)
+	r.OnJoin(m.joined)
 	if m.dev {
 		r.Handle("bday_dev", m.devExpire)
 	}
@@ -179,6 +234,12 @@ func (m *birthday) fill() {
 	}
 	if m.ev.Taken == nil {
 		m.ev.Taken = map[int64]map[string]bool{}
+	}
+	if m.ev.Joined == nil {
+		m.ev.Joined = map[int64]bool{}
+	}
+	if m.ev.Cake == nil {
+		m.ev.Cake = map[int64]bool{}
 	}
 }
 
@@ -246,7 +307,38 @@ func (m *birthday) view() map[string]any {
 		warned = []int{}
 	}
 	return map[string]any{"id": ev.ID, "street": ev.Street, "name": ev.Name, "message": ev.Message, "gifts": ev.Gifts,
-		"by": ev.By, "minutes": ev.Minutes, "left_ms": left.Milliseconds(), "warned": warned}
+		"by": ev.By, "minutes": ev.Minutes, "left_ms": left.Milliseconds(), "warned": warned, "cake": m.cakeView(), "radio": m.radioView()}
+}
+
+// slices is how many the cake is cut into: one for everyone who has been in the room (or had a
+// slice), never fewer than bdayCakeMin.
+func (m *birthday) slices() int {
+	n := len(m.ev.Joined)
+	for id := range m.ev.Cake {
+		if !m.ev.Joined[id] {
+			n++
+		}
+	}
+	return max(bdayCakeMin, n)
+}
+
+func (m *birthday) cakeView() map[string]any {
+	n := m.slices()
+	return map[string]any{"c": bdayCakeClass, "slices": n, "left": max(0, n-len(m.ev.Cake))}
+}
+
+func (m *birthday) radioView() map[string]any {
+	r := m.ev.Radio
+	at := int64(0)
+	if !r.At.IsZero() {
+		at = r.At.UnixMilli()
+	}
+	return map[string]any{"on": r.On, "pick": r.Pick, "by": r.By, "at": at, "now": m.h.Now().UnixMilli(), "locked": r.Locked, "locked_by": r.LockedBy}
+}
+
+// mayLock: the birthday player (the event's name, any case) or an administrator (the ticket's adm).
+func (m *birthday) mayLock(cl *Client) bool {
+	return cl.adm || (m.ev != nil && strings.EqualFold(strings.TrimSpace(cl.Name()), m.ev.Name))
 }
 
 // tell is bday_event to one player: the event as they stand in it (captured unless they left).
@@ -262,7 +354,14 @@ func (m *birthday) tell(cl *Client, why string) {
 	}
 	sort.Strings(taken)
 	left := m.ev.Left[id]
-	m.h.SendLocked(cl, map[string]any{"t": "bday_event", "event": m.view(), "capture": !left, "left": left, "taken": taken, "why": why})
+	m.h.SendLocked(cl, map[string]any{"t": "bday_event", "event": m.view(), "capture": !left, "left": left, "taken": taken, "slice": m.ev.Cake[id], "may_lock": m.mayLock(cl), "why": why})
+}
+
+// tellRoom is bday_event to everyone in the room (not captured again: they are in).
+func (m *birthday) tellRoom(why string) {
+	for _, cl := range m.h.StreetLocked(m.ev.Street) {
+		m.tell(cl, why)
+	}
 }
 
 func (m *birthday) tellAll(why string) int {
@@ -341,7 +440,7 @@ func (m *birthday) warn(secs int) {
 		text = bdayTextWarning1
 	}
 	for _, cl := range m.h.StreetLocked(m.ev.Street) {
-		m.h.SendLocked(cl, map[string]any{"t": "bday_event", "event": m.view(), "capture": false, "left": false, "taken": m.takenOf(cl.ID()), "why": "warning", "text": text})
+		m.h.SendLocked(cl, map[string]any{"t": "bday_event", "event": m.view(), "capture": false, "left": false, "taken": m.takenOf(cl.ID()), "slice": m.ev.Cake[cl.ID()], "may_lock": m.mayLock(cl), "why": "warning", "text": text})
 	}
 }
 
@@ -504,6 +603,206 @@ func (m *birthday) gift(cl *Client, frame json.RawMessage) {
 		a := site.call(ledgerRouteEventGift, map[string]any{"op": op, "id": id, "event": ev.ID, "c": c, "n": n})
 		m.h.After(0, func() { done(a) })
 	})
+}
+
+// joined: a guest in the room has a slice of the cake kept for them (the cake grows past
+// bdayCakeMin guests, so it never runs out before everyone has had one).
+func (m *birthday) joined(cl *Client) {
+	if m.ev == nil || cl.Street() != m.ev.Street || m.ev.Joined[cl.ID()] {
+		return
+	}
+	before := m.slices()
+	m.ev.Joined[cl.ID()] = true
+	m.save()
+	if m.slices() != before {
+		m.tellRoom("joined")
+	}
+}
+
+func (m *birthday) refuseCake(cl *Client, why, text string) {
+	m.h.SendLocked(cl, map[string]any{"t": "bday_cake_refused", "why": why, "text": text})
+}
+
+// bdayCakeOp is a slice's ledger op: one per event and player, so the site gives it once.
+func bdayCakeOp(event string, id int64) string {
+	sum := sha256.Sum256([]byte("groddle-birthday-cake/1|" + event + "|" + strconv.FormatInt(id, 10)))
+	return "admin-give-" + hex.EncodeToString(sum[:8])
+}
+
+// slice: a guest in the room takes their one slice of the cake (through the site's ledger).
+func (m *birthday) slice(cl *Client, _ json.RawMessage) {
+	id := cl.ID()
+	ev := m.ev
+	switch {
+	case ev == nil:
+		m.refuseCake(cl, "over", "")
+		return
+	case ev.Left[id]:
+		m.refuseCake(cl, "left", bdayTextLeft)
+		return
+	case cl.Street() != ev.Street:
+		m.refuseCake(cl, "room", "")
+		return
+	case ev.Cake[id] || m.slicing[id]:
+		m.refuseCake(cl, "taken", bdayTextSlice)
+		return
+	}
+	b := m.asks[id]
+	if b == nil {
+		b = &bucket{}
+		m.asks[id] = b
+	}
+	if !b.take(m.h.Now(), 6, time.Second) {
+		m.refuseCake(cl, "slow", "")
+		return
+	}
+	m.slicing[id] = true
+	op := bdayCakeOp(ev.ID, id)
+	done := func(a ledgerAnswer) {
+		delete(m.slicing, id)
+		if a.Status != "settled" {
+			if to := m.h.ClientLocked(id); to != nil {
+				m.refuseCake(to, "ledger", bdayTextLedger)
+			}
+			return
+		}
+		if m.ev == ev {
+			ev.Cake[id] = true
+			m.save()
+		}
+		if to := m.h.ClientLocked(id); to != nil {
+			m.h.SendLocked(to, map[string]any{"t": "admin_give", "op": op, "items": []map[string]any{{"c": bdayCakeClass, "n": 1}}, "currants": 0,
+				"text": "You took a slice of " + ev.Name + "'s birthday cake."})
+		}
+		if m.ev == ev {
+			m.tellRoom("cake")
+			// One who stepped out before the ledger answered still hears they have had theirs.
+			if to := m.h.ClientLocked(id); to != nil && to.Street() != ev.Street {
+				m.tell(to, "cake")
+			}
+		}
+	}
+	if m.ledger == nil {
+		done(ledgerAnswer{Status: "settled"})
+		return
+	}
+	site := m.ledger
+	m.spawn(func() {
+		a := site.call(ledgerRouteEventCake, map[string]any{"op": op, "id": id, "event": ev.ID, "c": bdayCakeClass, "n": 1})
+		m.h.After(0, func() { done(a) })
+	})
+}
+
+func (m *birthday) refuseRadio(cl *Client, why, text string, wait time.Duration) {
+	msg := map[string]any{"t": "bday_radio_refused", "why": why, "text": text}
+	if wait > 0 {
+		msg["wait_ms"] = wait.Milliseconds()
+	}
+	m.h.SendLocked(cl, msg)
+}
+
+// radioAllowed: in the room, the event going, not left; and when locked, only who may lock it.
+func (m *birthday) radioAllowed(cl *Client) bool {
+	ev := m.ev
+	switch {
+	case ev == nil:
+		m.refuseRadio(cl, "over", "", 0)
+		return false
+	case ev.Left[cl.ID()]:
+		m.refuseRadio(cl, "left", bdayTextLeft, 0)
+		return false
+	case cl.Street() != ev.Street:
+		m.refuseRadio(cl, "room", "", 0)
+		return false
+	}
+	return true
+}
+
+func (m *birthday) sendRadio() {
+	msg := map[string]any{"t": "bday_radio", "radio": m.radioView()}
+	for _, cl := range m.h.StreetLocked(m.ev.Street) {
+		m.h.SendLocked(cl, msg)
+	}
+}
+
+// radio: a guest plays a pick (or the last one) or stops it, for everyone in the room.
+func (m *birthday) radio(cl *Client, frame json.RawMessage) {
+	var msg struct {
+		On   *bool  `json:"on"`
+		Pick string `json:"pick"`
+	}
+	if json.Unmarshal(frame, &msg) != nil || msg.On == nil {
+		m.h.ErrorLocked(cl, "bad_bday_radio", "Say on or off")
+		return
+	}
+	if !m.radioAllowed(cl) {
+		return
+	}
+	r := &m.ev.Radio
+	keeper := m.mayLock(cl)
+	if r.Locked && !keeper {
+		m.refuseRadio(cl, "locked", r.LockedBy+" locked the radio.", 0)
+		return
+	}
+	pick := r.Pick
+	if *msg.On && msg.Pick != "" {
+		if !bdayPickRe.MatchString(msg.Pick) {
+			m.refuseRadio(cl, "pick", "", 0)
+			return
+		}
+		pick = msg.Pick
+	}
+	if *msg.On && pick == "" {
+		m.refuseRadio(cl, "pick", "", 0)
+		return
+	}
+	if r.On == *msg.On && (!*msg.On || pick == r.Pick) {
+		// Already so: nothing changes, nobody waits.
+		m.h.SendLocked(cl, map[string]any{"t": "bday_radio", "radio": m.radioView()})
+		return
+	}
+	now := m.h.Now()
+	// The birthday Glitch and administrators keep the radio: no wait for them.
+	if last, ok := m.tuned[cl.ID()]; ok && !keeper && now.Sub(last) < bdayRadioEvery {
+		m.refuseRadio(cl, "slow", bdayTextSlow, bdayRadioEvery-now.Sub(last))
+		return
+	}
+	m.tuned[cl.ID()] = now
+	r.On = *msg.On
+	if r.On {
+		// A new pick, or the radio on again: it starts from the top for everyone in the room.
+		r.At = now
+	}
+	r.Pick = pick
+	r.By = cl.Name()
+	m.save()
+	m.sendRadio()
+}
+
+// radioLock: the birthday player or an administrator locks (or unlocks) the radio.
+func (m *birthday) radioLock(cl *Client, frame json.RawMessage) {
+	var msg struct {
+		Locked *bool `json:"locked"`
+	}
+	if json.Unmarshal(frame, &msg) != nil || msg.Locked == nil {
+		m.h.ErrorLocked(cl, "bad_bday_radio", "Say locked or not")
+		return
+	}
+	if !m.radioAllowed(cl) {
+		return
+	}
+	if !m.mayLock(cl) {
+		m.refuseRadio(cl, "lock", bdayTextNoLock, 0)
+		return
+	}
+	r := &m.ev.Radio
+	r.Locked = *msg.Locked
+	r.LockedBy = ""
+	if r.Locked {
+		r.LockedBy = cl.Name()
+	}
+	m.save()
+	m.sendRadio()
 }
 
 func (m *birthday) devExpire(cl *Client, frame json.RawMessage) {
