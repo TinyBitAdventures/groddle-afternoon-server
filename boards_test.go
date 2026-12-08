@@ -229,10 +229,10 @@ func TestTheBoardsDataNamesEveryBoardAndItsOpeningNotices(t *testing.T) {
 	if d.Capacity != 10 || d.Title != 150 || d.Body != 1000 {
 		t.Fatalf("bag_notice_board.js onCreate 155, note.js 246-247: %+v", d)
 	}
-	if len(d.Boards) != 10 {
-		t.Fatalf("7 archived boards, the Forest machine room and the two built Group Halls' rooms: %d", len(d.Boards))
+	if len(d.Boards) != 18 {
+		t.Fatalf("7 archived boards, the Forest machine room and the ten built Group Halls' rooms: %d", len(d.Boards))
 	}
-	for _, room := range []string{"GHALLROOM00692", "GHALLROOM00697"} {
+	for _, room := range []string{"GHALLROOM00689", "GHALLROOM00690", "GHALLROOM00691", "GHALLROOM00692", "GHALLROOM00693", "GHALLROOM00694", "GHALLROOM00695", "GHALLROOM00696", "GHALLROOM00697", "GHALLROOM00698"} {
 		if b, ok := d.Boards[room]; !ok || len(b.Seeds) != 0 {
 			t.Fatalf("%s: a board that opens empty (ours): %+v", room, b)
 		}
