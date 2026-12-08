@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"math"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -573,12 +574,19 @@ func TestProjectCooldownAfterAStreetIsBuilt(t *testing.T) {
 	r := newProjRig(t, "", newFakeProjectLedger(), time.Unix(1_700_000_000, 0))
 	r.m.ledger = nil
 	r.m.trusted = true
-	// A board street offering two street-building jobs.
+	// The first board street, in order, offering two street-building jobs still open (not an exempt
+	// road, not built from the start): ranging the map picked one at random, and a built one is finished.
 	var street, first, second string
-	for s, ids := range r.m.offer {
+	boards := make([]string, 0, len(r.m.offer))
+	for s := range r.m.offer {
+		boards = append(boards, s)
+	}
+	sort.Strings(boards)
+	for _, s := range boards {
 		var streets []string
-		for _, id := range ids {
-			if r.m.t.Jobs[id].Kind == "street" {
+		for _, id := range r.m.offer[s] {
+			job := r.m.t.Jobs[id]
+			if row := r.m.st.Jobs[id]; job.Kind == "street" && !job.Exempt && (row == nil || row.Done == 0) {
 				streets = append(streets, id)
 			}
 		}
