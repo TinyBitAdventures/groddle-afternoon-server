@@ -138,6 +138,7 @@ const (
 	quarterBortola = "GQRME1100BLOCK1" // Mien Evoke Quarter, 1100 block, in Bortola (Austin 2026-11-28)
 	quarterAlakol  = "GQRII1100BLOCK1" // Isalan Interval Quarter, 1100 block, in Alakol (Austin 2026-12-04)
 	quarterAlakol2 = "GQRII1200BLOCK1" // Isalan Interval Quarter, 1200 block (Austin 2026-12-07)
+	quarterAlakol3 = "GQRII1300BLOCK1" // Isalan Interval Quarter, 1300 block (Austin 2026-12-08)
 )
 
 func newQuarterRig(t *testing.T, site *fakeQuarterSite) *quarterRig {
@@ -683,6 +684,61 @@ func TestTheAlakolQuarters1200BlockTakesClaimsOnItsSevenLots(t *testing.T) {
 	r.claim(bo, 1290)
 	if got := pick(t, drain(bo), "quarter_claimed"); got["why"] != "have" {
 		t.Fatalf("Bo's lot on the 1100 block refuses one on the 1200: %v", got)
+	}
+	if len(site.claims) != asked {
+		t.Fatalf("refused here without asking the site")
+	}
+}
+
+// Isalan Interval Quarter's 1300 block (Austin 2026-12-08: "Yes I'd like another block added to Isalan
+// Interval Quarter for the next release (7 new properties).") is one more entry in the data: its seven lots,
+// numbered by their place along the block as the other blocks' are, take claims; a lot held on the 1100 or
+// 1200 block refuses one here without asking the site (pols_canBuy has_other, one lot across every block).
+func TestTheAlakolQuarters1300BlockTakesClaimsOnItsSevenLots(t *testing.T) {
+	d := parseQuarterData(quartersJSON)
+	b, ok := d.Streets[quarterAlakol3]
+	want := []int{1310, 1323, 1335, 1352, 1365, 1377, 1390}
+	if !ok || b.Label != "Isalan Interval Quarter, 1300 block" || b.Kind != "lot" || len(b.Lots) != len(want) {
+		t.Fatalf("Isalan Interval Quarter's 1300 block, seven lots: %+v", b)
+	}
+	for i, lot := range want {
+		if b.Lots[i] != lot {
+			t.Fatalf("lot %d is %d, want %d", i, b.Lots[i], lot)
+		}
+	}
+	// The 1100 and 1200 blocks keep their lots.
+	if b1, b2 := d.Streets[quarterAlakol], d.Streets[quarterAlakol2]; len(b1.Lots) != 7 || len(b2.Lots) != 7 || b2.Lots[0] != 1210 {
+		t.Fatalf("the other blocks: %+v %+v", b1, b2)
+	}
+	site := newFakeQuarterSite()
+	r := newQuarterRig(t, site)
+	ada, bo := r.connect(7, "Ada"), r.connect(9, "Bo")
+	r.at(ada, quarterAlakol3)
+	drain(ada)
+	r.claim(ada, 1235)
+	if got := pick(t, drain(ada), "quarter_claimed"); got["why"] != "lot" {
+		t.Fatalf("1235 is the 1200 block's, not the 1300's: %v", got)
+	}
+	r.claim(ada, 1335)
+	if got := pick(t, drain(ada), "quarter_claimed"); got["status"] != "settled" {
+		t.Fatalf("Ada has 1335 Isalan Interval Quarter: %v", got)
+	}
+	owner := r.hub.provided["quarter.owner"].(func(string, int) int64)
+	if owner(quarterAlakol3, 1335) != 7 || owner(quarterAlakol2, 1335) != 0 {
+		t.Fatalf("1335's owner: %d", owner(quarterAlakol3, 1335))
+	}
+	r.at(bo, quarterAlakol2)
+	drain(bo)
+	r.claim(bo, 1252)
+	if got := pick(t, drain(bo), "quarter_claimed"); got["status"] != "settled" {
+		t.Fatalf("Bo has 1252 on the 1200 block: %v", got)
+	}
+	r.at(bo, quarterAlakol3)
+	drain(bo)
+	asked := len(site.claims)
+	r.claim(bo, 1390)
+	if got := pick(t, drain(bo), "quarter_claimed"); got["why"] != "have" {
+		t.Fatalf("Bo's lot on the 1200 block refuses one on the 1300: %v", got)
 	}
 	if len(site.claims) != asked {
 		t.Fatalf("refused here without asking the site")
