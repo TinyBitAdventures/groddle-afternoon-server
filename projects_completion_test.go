@@ -1,6 +1,7 @@
 package main
 
 import (
+	"sort"
 	"testing"
 	"time"
 )
@@ -184,11 +185,19 @@ func TestProjectRestHoldsAStartedProject(t *testing.T) {
 	r := newProjRig(t, "", newFakeProjectLedger(), time.Unix(1_700_000_000, 0))
 	r.m.ledger = nil
 	r.m.trusted = true
+	// The first street, in order, offering two street jobs still open (not an exempt road, not built
+	// from the start): ranging the map picked one at random, and a built one says it is finished.
 	var street, second string
-	for s, ids := range r.m.offer {
+	streets := make([]string, 0, len(r.m.offer))
+	for s := range r.m.offer {
+		streets = append(streets, s)
+	}
+	sort.Strings(streets)
+	for _, s := range streets {
 		n := 0
-		for _, id := range ids {
-			if r.m.t.Jobs[id].Kind == "street" {
+		for _, id := range r.m.offer[s] {
+			job := r.m.t.Jobs[id]
+			if row := r.m.st.Jobs[id]; job.Kind == "street" && !job.Exempt && (row == nil || row.Done == 0) {
 				n++
 				if n == 2 {
 					street, second = s, id
