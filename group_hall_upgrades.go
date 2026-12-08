@@ -61,7 +61,7 @@ func (m *projects) hallUpgradeReady(job projJob) string {
 	if !hallFeatures { // hall_features.go: the hall work held back
 		return hallUpTextNoHall
 	}
-	if r := m.st.Jobs[job.Hall]; r == nil || r.Hall == nil || !r.Hall.Owned {
+	if r := m.st.Jobs[job.Hall]; r == nil || r.Hall == nil || !r.Hall.Owned || r.Hall.Orphan > 0 {
 		return hallUpTextNoHall
 	}
 	if job.After != "" {

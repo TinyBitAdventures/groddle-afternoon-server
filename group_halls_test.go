@@ -20,10 +20,13 @@ type fakeHallSite struct {
 	seen    map[string]hallAnswer
 	calls   []string
 	silent  bool
+	// hallrules (group_hall_rules.go): claim -> when its group ended (unix s); what each expire or back mailed, once per op and id.
+	orphans map[string]int64
+	mailed  map[string][]hallBack
 }
 
 func newFakeHallSite(led *fakeProjectLedger) *fakeHallSite {
-	return &fakeHallSite{led: led, members: map[int64]map[int64]bool{}, names: map[int64]string{}, private: map[int64]bool{}, owns: map[int64]string{}, seen: map[string]hallAnswer{}}
+	return &fakeHallSite{led: led, members: map[int64]map[int64]bool{}, names: map[int64]string{}, private: map[int64]bool{}, owns: map[int64]string{}, seen: map[string]hallAnswer{}, orphans: map[string]int64{}, mailed: map[string][]hallBack{}}
 }
 
 func (f *fakeHallSite) hall(a hallAsk) hallAnswer {
@@ -55,6 +58,19 @@ func (f *fakeHallSite) hall(a hallAsk) hallAnswer {
 			ans = hallAnswer{Status: "refused", Why: "owns"}
 		} else {
 			f.owns[a.Group] = a.ID
+			ans.Orphan = f.orphans[a.ID]
+		}
+	case "check":
+		// Asked again at every start: not kept in seen.
+		return hallAnswer{Status: "settled", Orphan: f.orphans[a.ID]}
+	case "expire", "back":
+		f.mailed[a.Op+":"+a.ID] = a.Back
+	case "release":
+		if f.orphans[a.ID] == 0 {
+			ans = hallAnswer{Status: "refused", Why: "members"}
+		} else {
+			delete(f.owns, a.Group)
+			f.mailed["release:"+a.ID] = nil
 		}
 	}
 	f.seen[a.Op+":"+a.ID] = ans
@@ -247,7 +263,7 @@ func TestHallFinishedBelongsToTheGroup(t *testing.T) {
 	}
 }
 
-func TestHallClaimRunsOutAndEverythingIsLost(t *testing.T) {
+func TestHallClaimRunsOutAndEverythingGoesBack(t *testing.T) {
 	r, site := newHallRig(t, "", time.Unix(1_700_000_000, 0))
 	a := r.player(1, "Ada", hallBoard)
 	r.led.currants[1] = 200
@@ -264,7 +280,7 @@ func TestHallClaimRunsOutAndEverythingIsLost(t *testing.T) {
 	r.do(a, map[string]any{"t": "project_give", "job": hallJob, "req": cls.Reqs[0].ID, "n": 1})
 	msgs := drain(a)
 	exp := kinds(msgs, "project_expired")
-	if len(exp) != 1 || exp[0]["text"] != projectTextExpired || r.m.st.Jobs[hallJob] != nil {
+	if len(exp) != 1 || exp[0]["text"] != projectTextExpired+" "+projectTextExpiredBack || r.m.st.Jobs[hallJob] != nil {
 		t.Fatalf("expired: %v (row %+v)", msgs, r.m.st.Jobs[hallJob])
 	}
 	if got := errorsOf(msgs); len(got) != 1 || got[0] != projectTextClaimFirst {
@@ -309,10 +325,10 @@ func TestHallClaimRunsOutTellsEveryContributor(t *testing.T) {
 	r.m.expireHalls()
 	ea := kinds(drain(a), "project_expired")
 	eb := kinds(drain(b), "project_expired")
-	if len(ea) != 1 || ea[0]["text"] != projectTextExpired {
+	if len(ea) != 1 || !strings.HasPrefix(ea[0]["text"].(string), projectTextExpired) {
 		t.Fatalf("the claimer: %v", ea)
 	}
-	if len(eb) != 1 || !strings.Contains(eb[0]["text"].(string), "ran out of time") || eb[0]["id"] == ea[0]["id"] {
+	if len(eb) != 1 || !strings.Contains(eb[0]["text"].(string), "ran out of time") || !strings.Contains(eb[0]["text"].(string), "back to you by mail") || eb[0]["id"] == ea[0]["id"] {
 		t.Fatalf("the other contributor: %v", eb)
 	}
 }

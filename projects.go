@@ -86,8 +86,9 @@ package main
 // written to -projects-file after every change (a temp file, fsync, rename):
 // a restart neither loses nor doubles a contribution or a reward.
 //
-// Departures: Hire a hand is solo only; an exempt or grandfathered road is the
-// player's own (the save's).
+// Departures: Hire a hand is solo only, but for a group hall's work
+// (group_hall_hire.go, ours: Glitch had no hire); an exempt or
+// grandfathered road is the player's own (the save's).
 //
 // Restorations (kind "restore", lane HOMES3): a worn-out cultivation's
 // project on a home street or in a back yard is shared by everyone the owner
@@ -331,16 +332,26 @@ type projGive struct {
 	Cost     int64  `json:"cost"`
 	Option   string `json:"option,omitempty"`
 	Claim    string `json:"claim,omitempty"` // a group hall's claim it was given under: it counts only while that claim stands
-	busy     bool
-	tries    int
+	// A hired hand (group_hall_hire.go, ours): N units of a work requirement, paid Cost currants.
+	Hire  bool `json:"hire,omitempty"`
+	busy  bool
+	tries int
 }
 
 // goodsKey is the class a give put in, "$" for currants (projRow.Gave).
 func (g *projGive) goodsKey() string {
-	if g.Currants {
+	if g.Currants || g.Hire {
 		return "$"
 	}
 	return g.Item
+}
+
+// gaveN is how many of goodsKey a give put in: a hired hand's currants, else N.
+func (g *projGive) gaveN() int64 {
+	if g.Hire {
+		return g.Cost
+	}
+	return g.N
 }
 
 // noteGave records n of a class (or "$") put in by a player (projRow.Gave).
@@ -358,6 +369,9 @@ func (r *projRow) noteGave(player int64, key string, n int64) {
 }
 
 func (g *projGive) goods() tradeGoods {
+	if g.Hire {
+		return tradeGoods{Items: []tradeItem{}, Currants: g.Cost}
+	}
 	if g.Currants {
 		return tradeGoods{Items: []tradeItem{}, Currants: g.N}
 	}
@@ -578,6 +592,7 @@ func (m *projects) Register(r *Registry) {
 	r.Handle("project_ack", m.ack)
 	r.Handle("project_sync", m.sync)
 	r.Handle("project_claim", m.claim)
+	r.Handle("project_hire", m.hire) // group_hall_hire.go: Hire a hand for a hall's work (ours)
 	r.Handle("project_home", m.homeJob)
 	r.Handle("project_home_drop", m.homeDrop)
 	// objects_upgrades.go: a street's built upgrade picks its layout.
@@ -636,6 +651,9 @@ func (m *projects) load() error {
 	}
 	for id, g := range st.Gives {
 		row := st.Jobs[g.Job]
+		if row == nil && g.Claim != "" && projIDOK(id) {
+			continue // a hall's give whose claim ran out: asked again, and mailed back once taken (group_hall_rules.go)
+		}
 		if row == nil || row.Phase != g.Phase || !projIDOK(id) {
 			delete(st.Gives, id)
 			continue
@@ -776,6 +794,10 @@ func (m *projects) gate(cl *Client, jobID string) (projJob, string) {
 	// quest.js 1054-1086, JobDialog.as:383-385: a group hall takes nothing until it is claimed.
 	if job.Kind == "hall" && (r == nil || r.Hall == nil) {
 		return job, projectTextClaimFirst
+	}
+	// group_hall_rules.go: a hall whose group has ended takes nothing more.
+	if job.Kind == "hall" && r.Hall.Orphan > 0 {
+		return job, hallTextNoMembers
 	}
 	// A hall's upgrade (group_hall_upgrades.go): the hall owned, the upgrade before it built.
 	if job.Kind == "hallup" {
@@ -1050,7 +1072,9 @@ func (m *projects) gaveAnswer(g *projGive, a ledgerAnswer) {
 		m.save()
 		log.Printf("project %s: give %s refused by the ledger (%d %s%s)", g.Job, g.ID, g.N, g.Item, map[bool]string{true: "currants"}[g.Currants])
 		if cl := m.h.ClientLocked(g.Player); cl != nil {
-			if g.Currants {
+			if g.Hire {
+				m.refuse(cl, projectTextHireCurrants(g.Cost))
+			} else if g.Currants {
 				m.refuse(cl, projectTextNotTaken)
 			} else {
 				m.refuse(cl, projectTextNoItem)
@@ -1082,13 +1106,19 @@ func (m *projects) release(g *projGive) {
 
 // counted: the ledger took it (or the client's word, ledger off). It goes in, the giver hears, the street sees.
 func (m *projects) counted(g *projGive) {
-	r := m.row(g.Job)
 	job, _ := m.job(g.Job)
-	if r.Phase == g.Phase && r.Done == 0 && (g.Claim == "" || (r.Hall != nil && r.Hall.Claim == g.Claim)) {
+	// group_hall_rules.go: a give the ledger took after its hall's claim ran out goes back by mail.
+	lost := g.Claim != "" && job.Kind == "hall"
+	if r := m.st.Jobs[g.Job]; lost && r != nil && r.Hall != nil && r.Hall.Claim == g.Claim {
+		lost = false
+	}
+	if lost {
+		m.hallGiveBack(g)
+	} else if r := m.row(g.Job); r.Phase == g.Phase && r.Done == 0 && (g.Claim == "" || (r.Hall != nil && r.Hall.Claim == g.Claim)) {
 		r.Got[g.Req] += g.N
 		m.contribute(r, g.Player, g.Name, g.Cost, g.Option)
-		if job.Kind == "tower" {
-			r.noteGave(g.Player, g.goodsKey(), g.N)
+		if job.Kind == "tower" || job.Kind == "hall" {
+			r.noteGave(g.Player, g.goodsKey(), g.gaveN()) // a hall's: mailed back if its claim runs out (group_hall_rules.go)
 		}
 	}
 	cls := ""
@@ -1096,7 +1126,9 @@ func (m *projects) counted(g *projGive) {
 		cls = job.Phases[g.Phase].C
 	}
 	msg := map[string]any{"t": "project_given", "id": g.ID, "job": g.Job, "req": g.Req, "cls": cls, "phase": g.Phase, "cost": g.Cost, "items": map[string]int64{}, "currants": int64(0)}
-	if g.Currants {
+	if g.Hire {
+		msg["currants"], msg["hire"], msg["units"] = g.Cost, true, g.N
+	} else if g.Currants {
 		msg["currants"] = g.N
 	} else {
 		msg["items"] = map[string]int64{g.Item: g.N}
@@ -1539,6 +1571,7 @@ func (m *projects) settleIfComplete(jobID string, by ...int64) {
 		r.Ready = next
 		if r.Hall != nil {
 			r.Hall.Until = 0 // quest.js onJobTimeout 1359: only the claimed phase has the clock
+			r.Gave = nil     // group_hall_rules.go: what goes back by mail is the current phase's
 		}
 		m.featuredPhaseWait(jobID) // projects_featured.go: a waiting featured project steps aside (G1140)
 		if job.Kind == "season" {

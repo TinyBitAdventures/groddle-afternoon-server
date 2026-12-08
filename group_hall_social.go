@@ -257,7 +257,7 @@ func (m *projects) hallOfGroup(group int64) (string, projJob) {
 	for _, id := range ids {
 		r := m.st.Jobs[id]
 		job, ok := m.t.Jobs[id]
-		if !ok || job.Kind != "hall" || r == nil || r.Hall == nil || !r.Hall.Owned || r.Hall.Group.ID != group {
+		if !ok || job.Kind != "hall" || r == nil || r.Hall == nil || !r.Hall.Owned || r.Hall.Orphan > 0 || r.Hall.Group.ID != group {
 			continue
 		}
 		return id, job
@@ -300,6 +300,9 @@ func (m *hallSocial) roomGate(cl *Client, street string) (bool, string, string) 
 	r := p.st.Jobs[job]
 	if t, ok := p.t.Jobs[job]; !ok || t.Kind != "hall" || r == nil || r.Hall == nil || !r.Hall.Owned {
 		return false, "hall_members", hallTextNotBuilt
+	}
+	if r.Hall.Orphan > 0 { // group_hall_rules.go: its group has ended
+		return false, "hall_members", hallTextNoMembers
 	}
 	if m.isOpen(job) || p.hallMember(cl.ID(), r.Hall.Group.ID) {
 		return true, "", ""

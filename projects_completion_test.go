@@ -1,6 +1,7 @@
 package main
 
 import (
+	"sort"
 	"testing"
 	"time"
 )
@@ -8,8 +9,16 @@ import (
 // A multi-phase street job, its board street and its phase count.
 func multiPhaseJob(t *testing.T, r *projRig) (string, string, projJob) {
 	t.Helper()
-	for id, job := range r.m.t.Jobs {
-		if job.Kind == "street" && len(job.Phases) >= 2 && len(job.Offer) > 0 {
+	// The first, in order, still open (not an exempt road, not built from the start): ranging the map
+	// picked one at random, and a built one ends nothing.
+	ids := make([]string, 0, len(r.m.t.Jobs))
+	for id := range r.m.t.Jobs {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		job := r.m.t.Jobs[id]
+		if row := r.m.st.Jobs[id]; job.Kind == "street" && len(job.Phases) >= 2 && len(job.Offer) > 0 && !job.Exempt && !job.Built && (row == nil || row.Done == 0) {
 			return id, job.Offer[0], job
 		}
 	}
@@ -184,11 +193,19 @@ func TestProjectRestHoldsAStartedProject(t *testing.T) {
 	r := newProjRig(t, "", newFakeProjectLedger(), time.Unix(1_700_000_000, 0))
 	r.m.ledger = nil
 	r.m.trusted = true
+	// The first street, in order, offering two street jobs still open (not an exempt road, not built
+	// from the start): ranging the map picked one at random, and a built one says it is finished.
 	var street, second string
-	for s, ids := range r.m.offer {
+	streets := make([]string, 0, len(r.m.offer))
+	for s := range r.m.offer {
+		streets = append(streets, s)
+	}
+	sort.Strings(streets)
+	for _, s := range streets {
 		n := 0
-		for _, id := range ids {
-			if r.m.t.Jobs[id].Kind == "street" {
+		for _, id := range r.m.offer[s] {
+			job := r.m.t.Jobs[id]
+			if row := r.m.st.Jobs[id]; job.Kind == "street" && !job.Exempt && (row == nil || row.Done == 0) {
 				n++
 				if n == 2 {
 					street, second = s, id

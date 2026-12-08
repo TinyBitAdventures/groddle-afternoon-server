@@ -16,10 +16,12 @@ package main
 //     without a group behind it and never twice (the call's id is recorded).
 //   - The claimed phase has `duration` minutes (job_timeout, 180). When the
 //     clock runs out first, the claimer hears "Oops! The project <b>Build a
-//     Group-owned Location</b> has expired!" and the job resets: everything
-//     put in is lost, the claim's currants too (onJobTimeout 1356-1380, the
-//     type 3 description at getDesc 188). Later phases inherit the claim and
-//     have no clock (1055-1059, 1080-1086).
+//     Group-owned Location</b> has expired!" and the job resets (onJobTimeout
+//     1356-1380, the type 3 description at getDesc 188). Glitch kept
+//     everything put in, the claim's currants too; ours (Austin 2026-12-08,
+//     hallrules): every contributor gets what they gave back by mail, the
+//     claimer the claim's currants with it (group_hall_rules.go). Later phases
+//     inherit the claim and have no clock (1055-1059, 1080-1086).
 //   - Anyone may contribute once it is claimed: nothing in the source checks
 //     the group (a non-member's dialog offers "Get some group info",
 //     JobIntroUI.as:261-262).
@@ -106,17 +108,21 @@ type projHall struct {
 	Group  hallGroup `json:"group"`
 	Until  int64     `json:"until,omitempty"` // ms: the claimed phase's end (0 once it is done)
 	Owned  bool      `json:"owned,omitempty"`
+	Orphan int64     `json:"orphan,omitempty"` // ms: its group's last member left then (group_hall_rules.go)
 }
 
-// hallAsk is a call to the site waiting for its answer: claim (the currants, the group), own (at the end), expire.
+// hallAsk is a call to the site waiting for its answer: claim (the currants, the group), own (at the end),
+// expire (with what goes back by mail), back (a give counted after its claim ran out), check (is the
+// hall's group gone?), release (a hall with no members, its grace over): group_hall_rules.go.
 type hallAsk struct {
-	Op       string `json:"op"`
-	ID       string `json:"id"` // the claim's id: one call of each op per claim
-	Job      string `json:"job"`
-	Player   int64  `json:"player"`
-	Name     string `json:"name"`
-	Group    int64  `json:"group"`
-	Currants int64  `json:"currants,omitempty"`
+	Op       string     `json:"op"`
+	ID       string     `json:"id"` // the claim's id (a give's for back): one call of each op per id
+	Job      string     `json:"job"`
+	Player   int64      `json:"player"`
+	Name     string     `json:"name"`
+	Group    int64      `json:"group"`
+	Currants int64      `json:"currants,omitempty"`
+	Back     []hallBack `json:"back,omitempty"` // expire, back: what each contributor gets back by mail
 	busy     bool
 	tries    int
 }
@@ -125,8 +131,9 @@ func (a *hallAsk) key() string { return a.Op + ":" + a.ID }
 
 type hallAnswer struct {
 	Status string     `json:"status"`        // settled | refused ("" no answer)
-	Why    string     `json:"why,omitempty"` // member | owns | currants | gone
+	Why    string     `json:"why,omitempty"` // member | owns | currants | gone | members
 	Group  *hallGroup `json:"group,omitempty"`
+	Orphan int64      `json:"orphan,omitempty"` // unix s: the hall's group ended then (check, own; group_hall_rules.go)
 }
 
 // hallSite is the site's group halls (httpLedger). Calls block; the module makes them off the hub lock.
@@ -135,7 +142,11 @@ type hallSite interface {
 }
 
 func (l *httpLedger) hall(a hallAsk) hallAnswer {
-	body, _ := json.Marshal(map[string]any{"op": a.Op, "id": a.ID, "job": a.Job, "user": a.Player, "group": a.Group, "currants": a.Currants})
+	call := map[string]any{"op": a.Op, "id": a.ID, "job": a.Job, "user": a.Player, "group": a.Group, "currants": a.Currants}
+	if len(a.Back) > 0 {
+		call["back"] = a.Back
+	}
+	body, _ := json.Marshal(call)
 	for try := 0; try < ledgerTries; try++ {
 		if try > 0 {
 			l.pause(time.Duration(try) * ledgerPauseStep)
@@ -285,6 +296,10 @@ func (m *projects) hallAnswered(a *hallAsk, ans hallAnswer) {
 		m.claimed(a, ans)
 	case "own":
 		m.owned(a, ans)
+	case "check":
+		m.checked(a, ans) // group_hall_rules.go
+	case "release":
+		m.released(a, ans) // group_hall_rules.go
 	default:
 		m.save()
 	}
@@ -318,6 +333,8 @@ func (m *projects) claimed(a *hallAsk, ans hallAnswer) {
 		log.Printf("group hall %s: claim %s settled for a hall already claimed", a.Job, a.ID)
 	} else {
 		r.Hall = &projHall{Claim: a.ID, By: a.Player, ByName: a.Name, Group: *ans.Group}
+		// hallrules: the claim's currants are the claimer's contribution, mailed back if the clock runs out.
+		r.noteGave(a.Player, "$", a.Currants)
 		if job.Minutes > 0 && r.Phase == 0 {
 			r.Hall.Until = m.ms() + job.Minutes*60_000
 			m.armHall(a.Job, r.Hall)
@@ -354,16 +371,13 @@ func (m *projects) armHalls() {
 	for _, a := range due {
 		m.armHall(a.id, a.hall)
 	}
+	m.armOrphans() // group_hall_rules.go: a hall with no members frees its lot after its grace
+	m.checkHalls() // and asks the site whether a hall's group ended while this server was away
 }
 
 func (m *projects) armHall(jobID string, hall *projHall) {
 	wait := time.Duration(max(0, hall.Until-m.ms())) * time.Millisecond
 	m.h.After(wait, func() { m.expireHalls() })
-}
-
-// projectTextExpiredGave (hallux #6, ours): the expiry's news for everyone else who gave to the hall.
-func projectTextExpiredGave(group string) string {
-	return "The Group Hall " + group + " was building ran out of time before it was finished. Everything put into it, yours too, is lost."
 }
 
 // hallContributors is everyone who put something into a hall's phases, first come first, but `claimer`.
@@ -388,28 +402,7 @@ func (m *projects) expireHalls() {
 		if r.Hall == nil || r.Hall.Until <= 0 || now < r.Hall.Until || r.Done > 0 {
 			continue
 		}
-		hall := *r.Hall
-		delete(m.st.Jobs, jobID) // jobs_reset: everything put in is lost
-		eid := "job-e-" + strings.TrimPrefix(hall.Claim, "job-g-")
-		m.owe(hall.By, eid, map[string]any{"t": "project_expired", "id": eid, "job": jobID, "text": projectTextExpired})
-		// hallux #6 (ours): the source told the claimer alone; everyone else who put something in hears it too.
-		for _, pid := range hallContributors(r, hall.By) {
-			id := eid + "-" + strconv.FormatInt(pid, 10)
-			m.owe(pid, id, map[string]any{"t": "project_expired", "id": id, "job": jobID, "text": projectTextExpiredGave(hall.Group.shown())})
-		}
-		log.Printf("group hall %s: %s's claim for %s expired", jobID, hall.ByName, hall.Group.shown())
-		if !m.trusted {
-			// Kept until the site answers (hallsConnected asks again).
-			a := &hallAsk{Op: "expire", ID: hall.Claim, Job: jobID, Player: hall.By, Name: hall.ByName, Group: hall.Group.ID}
-			m.st.Halls[a.key()] = a
-			m.save()
-			if m.halls != nil {
-				m.askHall(a)
-			}
-		} else {
-			m.save()
-		}
-		m.broadcast(jobID)
+		m.expireHall(jobID, r, false)
 	}
 }
 
@@ -454,6 +447,9 @@ func (m *projects) owned(a *hallAsk, ans hallAnswer) {
 	}
 	r.Hall.Owned = true
 	m.save()
+	if ans.Orphan > 0 {
+		m.hallOrphaned(a.Job, a.ID, ans.Orphan*1000) // group_hall_rules.go: its group ended while it was being built
+	}
 	now := m.ms()
 	m.toAll(map[string]any{"t": "project_built", "now": now, "job": a.Job, "at": r.Done, "option": "", "rest": map[string]int64{}, "hall": map[string]any{"group": map[string]any{"id": r.Hall.Group.ID, "name": r.Hall.Group.shown()}}})
 	log.Printf("group hall %s done: %s owns it", a.Job, r.Hall.Group.shown())
@@ -483,5 +479,8 @@ func (m *projects) hallJSON(jobID string, job projJob, r *projRow) map[string]an
 	out["claimed"], out["owned"], out["until"] = true, h.Owned, h.Until
 	out["by"] = map[string]any{"id": h.By, "name": h.ByName}
 	out["group"] = map[string]any{"id": h.Group.ID, "name": h.Group.shown()}
+	if h.Orphan > 0 { // group_hall_rules.go: no members since then; the lot is free again at frees
+		out["orphan"], out["frees"] = h.Orphan, h.Orphan+hallOrphanGrace.Milliseconds()
+	}
 	return out
 }
