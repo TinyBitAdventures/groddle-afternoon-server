@@ -14,16 +14,33 @@ func hallFeaturesFor(t testing.TB) {
 	t.Cleanup(func() { hallFeatures = was })
 }
 
-// Off (the default), the hall work answers as v0.61.0 did: Doon Way's street and every hall room
-// refuse a join, the upgrades take nothing, the open house and the site's hall calls are not there,
-// and Archimedes Acres's street still lets its members in.
-func TestHallFeaturesAreOffByDefault(t *testing.T) {
-	if os.Getenv("GRODDLE_HALL_FEATURES") == "" && hallFeatures {
-		t.Fatal("hallFeatures is on by default")
-	}
+// hallFeaturesOff turns the hall work off for one test (the kill switch, GRODDLE_HALL_FEATURES=0).
+func hallFeaturesOff(t testing.TB) {
+	t.Helper()
 	was := hallFeatures
 	hallFeatures = false
 	t.Cleanup(func() { hallFeatures = was })
+}
+
+// Stage 1 (Austin 2026-12-07): the hall work is on unless GRODDLE_HALL_FEATURES=0.
+func TestHallFeaturesAreOnByDefault(t *testing.T) {
+	if os.Getenv("GRODDLE_HALL_FEATURES") == "" && !hallFeatures {
+		t.Fatal("hallFeatures is off by default")
+	}
+	if os.Getenv("GRODDLE_HALL_FEATURES") == "0" && hallFeatures {
+		t.Fatal("GRODDLE_HALL_FEATURES=0 left the hall work on")
+	}
+	hallFeaturesFor(t)
+	if hallShut("GA947SLPDPB22IF", "697") || hallShut("GHALLROOM00692", "692") || hallShut("HALLCLUB_692", "692") {
+		t.Error("a hall place is shut with the hall work on")
+	}
+}
+
+// Off (the kill switch), the hall work answers as v0.61.0 did: Doon Way's street and every hall room
+// refuse a join, the upgrades take nothing, the open house and the site's hall calls are not there,
+// and Archimedes Acres's street still lets its members in.
+func TestHallFeaturesKillSwitch(t *testing.T) {
+	hallFeaturesOff(t)
 	for _, c := range []struct {
 		street, job string
 		shut        bool
@@ -53,5 +70,22 @@ func TestHallFeaturesAreOffByDefault(t *testing.T) {
 	}
 	if ok, _, why := (&hallSocial{}).roomGate(nil, "HALLCLUB_692"); ok || why != hallTextNotBuilt {
 		t.Errorf("the Hall Room's gate while off: %v %q", ok, why)
+	}
+}
+
+// The hello frame says whether the hall work is on, so the game follows the kill switch.
+func TestHelloCarriesTheHallSwitch(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		if on {
+			hallFeaturesFor(t)
+		} else {
+			hallFeaturesOff(t)
+		}
+		url := startServer(t)
+		p := dial(t, url)
+		p.send(map[string]any{"t": "auth", "ticket": altTicket(t, 9, 0, "Ada", "")})
+		if h := p.next("hello"); h["halls"] != on {
+			t.Errorf("hello halls = %v, want %v", h["halls"], on)
+		}
 	}
 }

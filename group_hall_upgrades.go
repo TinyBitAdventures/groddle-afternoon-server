@@ -74,7 +74,7 @@ type hallUpgradeDone struct {
 
 func hallUpgradesService(h *Hub, body []byte) (int, any) {
 	if !hallFeatures {
-		return hallFeaturesOff()
+		return hallFeaturesOffAnswer()
 	}
 	var c struct {
 		Job string `json:"job"`

@@ -494,7 +494,7 @@ type hallOpenCall struct {
 
 func hallOpenService(h *Hub, body []byte) (int, any) {
 	if !hallFeatures {
-		return hallFeaturesOff()
+		return hallFeaturesOffAnswer()
 	}
 	var c hallOpenCall
 	if json.Unmarshal(body, &c) != nil || c.Group <= 0 || !hallJobRe.MatchString(c.Job) || c.Until < 0 {
@@ -534,7 +534,7 @@ type hallNoteCall struct {
 
 func hallNoteService(h *Hub, body []byte) (int, any) {
 	if !hallFeatures {
-		return hallFeaturesOff()
+		return hallFeaturesOffAnswer()
 	}
 	var c hallNoteCall
 	if json.Unmarshal(body, &c) != nil || c.Group <= 0 || !hallJobRe.MatchString(c.Job) || (c.Kind != "decor" && c.Kind != "shop" && c.Kind != "cabinet" && c.Kind != "") {

@@ -1,16 +1,20 @@
 package main
 
-// The group hall work landed for v0.91.0 and held back (Austin 2026-12-02: more feedback on the
-// Ideas board first). While hallFeatures is off the server answers as v0.61.0 did for players:
-// Doon Way's hall street (697), every
-// hall's Community Machine Room (GHALLROOM...) and Hall Room (HALLCLUB_...) refuse a join (the
-// other halls' streets, Archimedes Acres's among them, let their members in as before); the
-// hall upgrade projects take nothing; the open house, the shared cabinet and the members' shop
-// answer nothing (their messages ignored, the site's hall_open and hall_note calls 404); and
-// hall_upgrades lists nothing. The data files keep the hall work (they are the game's builders'),
-// so turning it on needs no rebuild. GRODDLE_HALL_FEATURES=1 turns it on (local QA); tests turn
-// it on where they test the features (hallFeaturesFor). The game (js/group-hall-lot.js
-// HALL_FEATURES) and the site (src/HallFeatures.php) keep their own switch, all three off.
+// The group hall work (lanes doon1202, hall1203, hallsocial1203, hallbooks1203) landed for v0.91.0
+// held back, and is on since stage 1 (Austin 2026-12-07: "turn it all on"): Doon Way's hall street
+// (697), every hall's Community Machine Room (GHALLROOM...) and Hall Room (HALLCLUB_...), the hall
+// upgrade projects, the open house, the shared cabinet, the members' shop and hall_upgrades.
+//
+// The kill switch stays: GRODDLE_HALL_FEATURES=0 in the service's environment turns the hall work
+// off, and the server then answers as v0.61.0 did for players: Doon Way's street and every hall room
+// refuse a join (the other halls' streets, Archimedes Acres's among them, let their members in as
+// before); the hall upgrade projects take nothing; the open house, the shared cabinet and the
+// members' shop answer nothing (their messages ignored, the site's hall_open, hall_note and
+// hall_upgrade_start calls 404); and hall_upgrades lists nothing. The hello frame carries
+// "halls": hallFeatures, so the game (js/group-hall-lot.js HALL_FEATURES) turns its own hall work off
+// with it. The data files keep the hall work (they are the game's builders'), so switching needs no
+// rebuild. The site (src/HallFeatures.php) keeps its own switch. Tests turn it off where they test
+// the switch (hallFeaturesOff) and on where they test the features (hallFeaturesFor).
 
 import (
 	"net/http"
@@ -18,7 +22,7 @@ import (
 	"strings"
 )
 
-var hallFeatures = os.Getenv("GRODDLE_HALL_FEATURES") == "1"
+var hallFeatures = os.Getenv("GRODDLE_HALL_FEATURES") != "0"
 
 // hallStreetsHeld are the halls whose street the hall work opened (Doon Way, lane doon1202); the
 // others' gate is as it was.
@@ -36,7 +40,7 @@ func hallShut(street, jobID string) bool {
 	return hallStreetsHeld[jobID]
 }
 
-// hallFeaturesOff is a service call's answer while the hall work is off: no such call.
-func hallFeaturesOff() (int, any) {
+// hallFeaturesOffAnswer is a service call's answer while the hall work is off: no such call.
+func hallFeaturesOffAnswer() (int, any) {
 	return http.StatusNotFound, map[string]string{"status": "unknown"}
 }
