@@ -4,12 +4,12 @@ package main
 // hallon): Doon Way's hall street (697), the eight template halls' (689-691, 693-696, 698, lane
 // hallstreets), every hall's Community Machine Room (GHALLROOM...) and Hall
 // Room (HALLCLUB_...), the hall upgrade projects, the open house, the shared cabinet, the members'
-// shop and hall_upgrades. Held back for v0.91.0 (Austin 2026-12-02), on for stage 1 (2026-12-07)
-// and held back again (Austin 2026-12-08: the halls stay in development and do not turn on in the
-// next release).
+// shop and hall_upgrades. Held back for v0.91.0 (Austin 2026-12-02), on for stage 1 (2026-12-07),
+// held back again (2026-12-08 morning), and released in v0.100.0 (Austin 2026-12-08: "Let's also land
+// the Group Halls into this release").
 //
-// Off by default: GRODDLE_HALL_FEATURES=1 in the service's environment turns it on (groddle.localhost,
-// for online testing). Off, the server answers as v0.61.0 did for players: Doon Way's street and every
+// On by default since v0.100.0: GRODDLE_HALL_FEATURES=0 in the service's environment is the kill
+// switch (hallSwitch). Off, the server answers as v0.61.0 did for players: Doon Way's street and every
 // hall room refuse a join (the other halls' streets, Archimedes Acres's among them, let their members
 // in as before); the hall upgrade projects take nothing; the open house, the shared cabinet and the
 // members' shop answer nothing (their messages ignored, the site's hall_open, hall_note and
@@ -25,7 +25,10 @@ import (
 	"strings"
 )
 
-var hallFeatures = os.Getenv("GRODDLE_HALL_FEATURES") == "1"
+// hallSwitch: a hall switch is on unless its variable is "0" (released in v0.100.0; "0" is the kill switch).
+func hallSwitch(name string) bool { return os.Getenv(name) != "0" }
+
+var hallFeatures = hallSwitch("GRODDLE_HALL_FEATURES")
 
 // hallStreetsHeld are the halls whose street the hall work opened (Doon Way, lane doon1202; the
 // eight laid from a template, lane hallstreets: the game's js/group-hall-template.js); the

@@ -14,7 +14,7 @@ func hallFeaturesFor(t testing.TB) {
 	t.Cleanup(func() { hallFeatures = was })
 }
 
-// hallFeaturesOff turns the hall work off for one test (as by default, without GRODDLE_HALL_FEATURES=1).
+// hallFeaturesOff turns the hall work off for one test (as GRODDLE_HALL_FEATURES=0 does).
 func hallFeaturesOff(t testing.TB) {
 	t.Helper()
 	was := hallFeatures
@@ -22,13 +22,22 @@ func hallFeaturesOff(t testing.TB) {
 	t.Cleanup(func() { hallFeatures = was })
 }
 
-// Austin 2026-12-08: the hall work is off unless GRODDLE_HALL_FEATURES=1.
-func TestHallFeaturesAreOffByDefault(t *testing.T) {
-	if os.Getenv("GRODDLE_HALL_FEATURES") != "1" && hallFeatures {
-		t.Fatal("hallFeatures is on without GRODDLE_HALL_FEATURES=1")
+// Austin 2026-12-08: the Group Halls are released in v0.100.0; GRODDLE_HALL_FEATURES=0 is the kill switch.
+func TestHallFeaturesAreOnByDefault(t *testing.T) {
+	if os.Getenv("GRODDLE_HALL_FEATURES") != "0" && !hallFeatures {
+		t.Fatal("hallFeatures is off without GRODDLE_HALL_FEATURES=0")
 	}
-	if os.Getenv("GRODDLE_HALL_FEATURES") == "1" && !hallFeatures {
-		t.Fatal("GRODDLE_HALL_FEATURES=1 left the hall work off")
+	if os.Getenv("GRODDLE_HALL_FEATURES") == "0" && hallFeatures {
+		t.Fatal("GRODDLE_HALL_FEATURES=0 left the hall work on")
+	}
+	for _, c := range []struct {
+		v    string
+		want bool
+	}{{"", true}, {"1", true}, {"0", false}} {
+		t.Setenv("GRODDLE_HALL_SWITCH_TEST", c.v)
+		if got := hallSwitch("GRODDLE_HALL_SWITCH_TEST"); got != c.want {
+			t.Errorf("hallSwitch with %q = %v, want %v", c.v, got, c.want)
+		}
 	}
 	hallFeaturesFor(t)
 	if hallShut("GA947SLPDPB22IF", "697") || hallShut("GHALLROOM00692", "692") || hallShut("HALLCLUB_692", "692") {

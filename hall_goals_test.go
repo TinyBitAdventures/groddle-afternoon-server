@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"sync"
@@ -170,11 +171,14 @@ func (r *hallGoalsRig) setReq(id string, target int64) {
 
 func said(msgs []map[string]any) []map[string]any { return kinds(msgs, "hall_goal_said") }
 
-func TestHallGoalsOffByDefault(t *testing.T) {
+func TestHallGoalsOnByDefaultAndOff(t *testing.T) {
 	hallFeaturesFor(t)
-	if hallGoalsOn {
-		t.Fatal("the hall goals are off unless GRODDLE_HALL_GOALS=1")
+	if !hallGoalsOn && os.Getenv("GRODDLE_HALL_GOALS") != "0" {
+		t.Fatal("the hall goals are on unless GRODDLE_HALL_GOALS=0")
 	}
+	was := hallGoalsOn
+	hallGoalsOn = false
+	t.Cleanup(func() { hallGoalsOn = was })
 	r := newHallGoalsRig(t, "")
 	ada := r.at(hgAda, "Ada", hgHall)
 	if got := r.goals(ada); got["on"] != false {

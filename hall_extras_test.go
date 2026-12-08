@@ -15,11 +15,11 @@ func hallExtrasFor(t testing.TB, on bool) {
 	t.Cleanup(func() { hallExtras = was })
 }
 
-// Stage 3 is off unless GRODDLE_HALL_EXTRAS=1 (Austin: in development with previews).
-func TestHallExtrasOffByDefault(t *testing.T) {
+// Stage 3 is on unless GRODDLE_HALL_EXTRAS=0 (released in v0.100.0), and answers nothing while off.
+func TestHallExtrasOnByDefault(t *testing.T) {
 	hallFeaturesFor(t)
-	if hallExtras && os.Getenv("GRODDLE_HALL_EXTRAS") != "1" {
-		t.Fatal("hallExtras is on without GRODDLE_HALL_EXTRAS=1")
+	if !hallExtras && os.Getenv("GRODDLE_HALL_EXTRAS") != "0" {
+		t.Fatal("hallExtras is off without GRODDLE_HALL_EXTRAS=0")
 	}
 	hallExtrasFor(t, false)
 	if code, _ := hallExtraService(nil, []byte(`{"group":12,"kind":"bank","text":"x"}`)); code != http.StatusNotFound {

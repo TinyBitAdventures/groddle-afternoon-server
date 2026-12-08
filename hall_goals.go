@@ -23,8 +23,8 @@ package main
 //     share of its fruit by mail, more for more tending. What it grows into is the server's and stays
 //     out of every answer until it is ready.
 //
-// Everything is off unless GRODDLE_HALL_GOALS=1 (Austin: in development with previews) and the hall
-// work is on (hall_features.go).
+// On by default since v0.100.0 (Austin 2026-12-08: the Group Halls land in this release) while the
+// hall work is on (hall_features.go); GRODDLE_HALL_GOALS=0 is its kill switch.
 //
 // Client to server:
 //
@@ -59,7 +59,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -70,8 +69,8 @@ import (
 //go:embed data/hall-goals.json
 var hallGoalsJSON []byte
 
-// hallGoalsOn: the hall goals are switched on (GRODDLE_HALL_GOALS=1); off by default.
-var hallGoalsOn = os.Getenv("GRODDLE_HALL_GOALS") == "1"
+// hallGoalsOn: the hall goals are switched on; on unless GRODDLE_HALL_GOALS=0.
+var hallGoalsOn = hallSwitch("GRODDLE_HALL_GOALS")
 
 var hallGoalsFileFlag = flag.String("hall-goals-file", "", "file that keeps the group halls' weekly requests and mystery seeds (default: realtime-hall-goals.json beside -secret-file; off: memory only)")
 

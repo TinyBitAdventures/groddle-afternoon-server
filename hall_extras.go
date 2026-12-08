@@ -14,18 +14,18 @@ package main
 //	  {"t":"hall_extra","group":12,"kind":"bank"}                to every game socket whose signed list holds the group,
 //	        so an open bank, hopper or crest is read again
 //
-// Off by default (Austin: in development with previews): GRODDLE_HALL_EXTRAS=1 in the service's
-// environment turns it on; the hello frame carries "hallExtras" so the game shows stage 3 only then.
-// The site keeps its own switch (GRODDLE_HALL_EXTRAS in wp-config), off by default too.
+// On by default since v0.100.0 (Austin 2026-12-08: the Group Halls land in this release):
+// GRODDLE_HALL_EXTRAS=0 in the service's environment is its kill switch; the hello frame carries
+// "hallExtras" so the game shows stage 3 only while it is on. The site keeps its own switch
+// (GRODDLE_HALL_EXTRAS defined false in wp-config turns it off there).
 
 import (
 	"encoding/json"
 	"net/http"
-	"os"
 	"sort"
 )
 
-var hallExtras = os.Getenv("GRODDLE_HALL_EXTRAS") == "1"
+var hallExtras = hallSwitch("GRODDLE_HALL_EXTRAS")
 
 func init() { serviceHandlers["hall_extra"] = hallExtraService }
 
