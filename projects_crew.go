@@ -19,8 +19,11 @@ package main
 //
 //	{"t":"project_work_start","job":"62","req":"r138","tool":"hatchet"}   client: my run of work began
 //	{"t":"project_work_stop"}                                              client: it ended
-//	{"t":"project_working","id":7,"tool":"hatchet"}                       to the street but the worker ("" when it stopped)
-//	{"t":"project_workers","list":[{"id":7,"tool":"hatchet"}]}           to a player joining a street where someone works
+//	{"t":"project_working","id":7,"tool":"hatchet","job":"62"}            to the street but the worker ("" when it stopped)
+//	{"t":"project_workers","list":[{"id":7,"tool":"hatchet","job":"62"}]} to a player joining a street where someone works
+//
+// The job rides along so the game can draw a group hall's build with the hall's own thought icon
+// in the bubble (job 13 E, the hall work's art) instead of the tool.
 //
 // A start counts only where a unit of work would (projects.go gate: the
 // board's street, the project open; an open work requirement with work left).
@@ -103,8 +106,8 @@ func (m *projects) crewStart(cl *Client, frame json.RawMessage) {
 	}
 	id, now := cl.ID(), m.h.Now()
 	w := m.crew[id]
-	if w != nil && w.street == cl.Street() && w.tool == f.Tool {
-		w.job, w.last = f.Job, now // the same bubble: nothing new for the street
+	if w != nil && w.street == cl.Street() && w.tool == f.Tool && w.job == f.Job {
+		w.last = now // the same bubble: nothing new for the street
 		return
 	}
 	if w == nil {
@@ -113,7 +116,7 @@ func (m *projects) crewStart(cl *Client, frame json.RawMessage) {
 		m.crewWatch(id, w, projectCrewIdle)
 	}
 	w.street, w.job, w.tool, w.last = cl.Street(), f.Job, f.Tool, now
-	m.h.BroadcastStreetLocked(w.street, map[string]any{"t": "project_working", "id": id, "tool": w.tool}, id)
+	m.h.BroadcastStreetLocked(w.street, map[string]any{"t": "project_working", "id": id, "tool": w.tool, "job": w.job}, id)
 }
 
 // crewUnit: a unit of the player's counted (projects.go work), so the bubble stays.
@@ -156,7 +159,7 @@ func (m *projects) crewJoined(cl *Client) {
 	var list []map[string]any
 	for id, w := range m.crew {
 		if id != cl.ID() && w.street == cl.Street() {
-			list = append(list, map[string]any{"id": id, "tool": w.tool})
+			list = append(list, map[string]any{"id": id, "tool": w.tool, "job": w.job})
 		}
 	}
 	if len(list) == 0 {
