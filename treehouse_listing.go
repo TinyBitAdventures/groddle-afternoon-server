@@ -7,7 +7,8 @@ package main
 // 318-430). The game runs the same rule in a solo world (js/treehouse-listing.js treehouseListing):
 //
 //   - a Groddle day D = floor((unixMs - gameEpochMs) / gameDayMs) (objects.go: 4 real hours);
-//   - every treehouse lot (every block of kind treehouse, every lot) in order, street then lot;
+//   - every treehouse lot (every block of kind treehouse, every lot) in order, street then lot, but none of a block
+//     closed with its parent street (quarter.go closedBlock: Fairgower Lane is street project 43);
 //   - "listed" (for sale): every lot nobody holds;
 //   - "sold": every lot claimed during day D (the Groddle Gazette prints today's sales); one held from before
 //     is in neither.
@@ -70,7 +71,8 @@ func treehouseListing(day int64, spots []treehouseSpot, claimedDay func(treehous
 func (m *quarter) treehouseSpots() []treehouseSpot {
 	out := []treehouseSpot{}
 	for street, b := range m.data.Streets {
-		if m.kindOf(street) != quarterKindTreehouse {
+		// A block closed with its parent street (closedBlock, Austin 2026-12-09) lists no lot.
+		if m.kindOf(street) != quarterKindTreehouse || m.closedBlock(street) {
 			continue
 		}
 		for _, lot := range b.Lots {
