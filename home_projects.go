@@ -68,7 +68,7 @@ package main
 // Server to client (beside projects.go's):
 //
 //	{"t":"project_reward",…,"owner":7,"yard":"street","philanthropic":true}
-//	{"t":"home_restored","id":"job-h-h7-c-1","job":"h7-c-1","proto":"proto_metal_rock","yard":"street"}   to the owner (ack it)
+//	{"t":"home_restored","id":"job-h-h7-c-1","job":"h7-c-1","proto":"proto_metal_rock","yard":"street","end":"rock_metal_2","by":7}   to the owner (ack it; by: who finished it)
 //	{"t":"home_tower_floor","id":"job-h-t7-3","job":"t7-3","floor":3}   to the owner (ack it): the floor is built
 //	{"t":"home_tower_cancelled","id":"job-h-c-…","job":"t7-3","floor":3}   to the owner (ack it): the floor is cancelled
 //	{"t":"project_refund","id":"job-r-x…","job":"t7-3","owner":7,"floor":3,"items":{"beam":4},"currants":0}   to each giver (ack it): in the ledger already
@@ -568,10 +568,14 @@ func (m *projects) homeReward(msg map[string]any, job projJob, player int64, sha
 // doJobEffects 1871-1890), owner online or not: the site writes it to the owner's home and everyone
 // there reads the home again (home_restored_site.go); the owner's game still applies it on its own
 // save. The end item is chosen here once (choose_one), so the site, the visitors and the owner agree.
-func (m *projects) homeRestored(jobID string, job projJob) {
+//
+// #860: "by" names the player whose contribution finished it (0 when not known), so the owner's game
+// knows whether they are its restorer (quest.js doJobEffects 1897-1904: the finisher, pc) even when
+// home_restored reaches it before its own project_reward.
+func (m *projects) homeRestored(jobID string, job projJob, by int64) {
 	end := m.restoredEnd(job.Proto)
 	log.Printf("project %s done: %d's %s restored as %s", jobID, job.Owner, job.Proto, end)
-	m.owe(job.Owner, homeRestoredPre+jobID, map[string]any{"t": "home_restored", "id": homeRestoredPre + jobID, "job": jobID, "proto": job.Proto, "yard": job.Yard, "end": end})
+	m.owe(job.Owner, homeRestoredPre+jobID, map[string]any{"t": "home_restored", "id": homeRestoredPre + jobID, "job": jobID, "proto": job.Proto, "yard": job.Yard, "end": end, "by": by})
 	m.writeHome(&homeWrite{Owner: job.Owner, Job: jobID, Kind: "restore", Proto: job.Proto, Yard: job.Yard, End: end})
 }
 

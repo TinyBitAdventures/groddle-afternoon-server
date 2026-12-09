@@ -105,6 +105,10 @@ func TestRestorationIsSharedOnTheHomeStreet(t *testing.T) {
 	if len(restored) != 1 || restored[0]["job"] != homeJob || restored[0]["proto"] != "proto_metal_rock" {
 		t.Fatalf("home_restored: %v", restored)
 	}
+	// #860: Ada's work finished it: home_restored names her, so her game keeps her its restorer.
+	if restored[0]["by"] != float64(7) || adaReward["finisher"] != true {
+		t.Fatalf("home_restored by %v, Ada finisher %v", restored[0]["by"], adaReward["finisher"])
+	}
 	// Nobody else hears of it as a built street.
 	if b := kinds(drain(away), "project_built"); len(b) != 0 {
 		t.Fatalf("project_built went out: %v", b)
@@ -153,6 +157,42 @@ func TestOwnerAloneStillRestoresAndIsNotPhilanthropic(t *testing.T) {
 	r.do(owner, map[string]any{"t": "project_sync"})
 	if len(kinds(drain(owner), "home_restored")) != 0 {
 		t.Fatal("home_restored sent after its ack")
+	}
+}
+
+// #860: someone else's contribution finishing the owner's restoration is named too: the owner is not its restorer.
+func TestHomeRestoredNamesWhoFinishedIt(t *testing.T) {
+	led := newFakeProjectLedger()
+	led.items[9] = map[string]int64{"plain_crystal": 2, "krazy_salts": 3}
+	r := newHomeProjRig(t, "", led, time.Unix(1_700_000_000, 0))
+	owner := r.player(7, "Ada", "HOME_7")
+	bo := r.player(9, "Bo", "HOME_7")
+	r.do(owner, map[string]any{"t": "project_home", "token": restoreToken(7, 7, homeJob, "proto_metal_rock", "street", 1, r.now)})
+	r.do(bo, map[string]any{"t": "project_give", "job": homeJob, "req": "r1682", "n": 2})
+	r.settle()
+	r.now = r.now.Add(time.Second)
+	r.do(bo, map[string]any{"t": "project_give", "job": homeJob, "req": "r1684", "n": 3})
+	r.settle()
+	// Ada works 19 of the 20 units; Bo's is the last.
+	for i := 0; i < 20; i++ {
+		r.now = r.now.Add(1500 * time.Millisecond)
+		who := owner
+		if i == 19 {
+			who = bo
+		}
+		r.do(who, map[string]any{"t": "project_work", "job": homeJob, "req": "r1683"})
+	}
+	r.settle()
+	if row := r.m.st.Jobs[homeJob]; row == nil || row.Done == 0 {
+		t.Fatalf("not finished: %+v", row)
+	}
+	msgs := drain(owner)
+	restored := kinds(msgs, "home_restored")
+	if len(restored) != 1 || restored[0]["by"] != float64(9) {
+		t.Fatalf("home_restored: %v", restored)
+	}
+	if rw := kinds(msgs, "project_reward"); len(rw) != 1 || rw[0]["finisher"] != false {
+		t.Fatalf("Ada's reward: %v", rw)
 	}
 }
 

@@ -1520,7 +1520,11 @@ func (m *projects) settleIfComplete(jobID string, by ...int64) {
 		m.hallBuilt(jobID, r)
 	} else if final && job.Kind == "restore" {
 		r.Done = now
-		m.homeRestored(jobID, job)
+		var finisher int64
+		if len(by) > 0 {
+			finisher = by[0]
+		}
+		m.homeRestored(jobID, job, finisher)
 	} else if final && job.Kind == "tower" {
 		r.Done = now
 		m.towerBuilt(jobID, job) // home_projects.go, G795
