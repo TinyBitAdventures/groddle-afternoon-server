@@ -105,8 +105,9 @@ func fakeKind(street string) string {
 	if k := treehouseFixture().Streets[street].Kind; k != "" {
 		return k
 	}
-	if parseQuarterData(quartersJSON).Streets[street].Kind == "apartment" {
-		return "apartment"
+	// Lane treeq: the embedded data's own kind (Pasha's Place, Fairgower Lane and Tii Street Treehouses are treehouses).
+	if k := parseQuarterData(quartersJSON).Streets[street].Kind; k != "" {
+		return k
 	}
 	return "lot"
 }
