@@ -456,3 +456,22 @@ func TestPartyPackClasses(t *testing.T) {
 		}
 	}
 }
+
+// Austin 2026-12-09: the Toy Vendor sells the full Winter Wingding pack at Glitchmas (the game's
+// js/seasons.js SEASONAL_STOCK). A bought one opens the Winter Wingding space for an hour, spent
+// from the ledger like any other full pack (party_pack activate(), party_id "glitchmas").
+func TestABoughtWinterWingdingPackOpensWinterWingdingForAnHour(t *testing.T) {
+	r := newSpaceRig(t)
+	a, b, _ := r.threesome()
+	r.open(a, "party_pack_winter_wingding")
+	if len(r.ledger.spent) != 1 || !strings.HasSuffix(r.ledger.spent[0], ":1:party_pack_winter_wingding") {
+		t.Fatalf("the ledger spent %v", r.ledger.spent)
+	}
+	s := spaceOf(t, drain(b))
+	if s["template"] != "glitchmas" || s["label"] != "Winter Wingding" || s["left"] != float64(time.Hour.Milliseconds()) {
+		t.Fatalf("space %v", s)
+	}
+	if !strings.HasPrefix(fmt.Sprint(s["street"]), "PARTY_") {
+		t.Fatalf("street %v", s["street"])
+	}
+}
