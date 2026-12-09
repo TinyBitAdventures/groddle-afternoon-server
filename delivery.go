@@ -387,6 +387,8 @@ var deliveries = map[string]delivery{
 	"radiate_felt":           {deliverGame, "a step of a game under way, to those in it; a racer who drops has the module's grace to come back, and the end is owed (race_end) or acked (crown_reward, mayhem_reward)", ""},
 	"radiate_pulse":          {deliverGame, "a step of a game under way, to those in it; a racer who drops has the module's grace to come back, and the end is owed (race_end) or acked (crown_reward, mayhem_reward)", ""},
 	"radiate_started":        {deliverAnswer, "the answer to this socket's own request, decided in the same moment in the hub: a page that lost its socket asks again (or the act did nothing)", ""},
+	"rare_stock":             {deliverAnswer, "how many of the rare vendor's counted rows are left, the answer to a sync (the page asks again when store 25 opens) and to his street after a sale", ""},
+	"rare_stock_took":        {deliverAnswer, "the answer to this socket's own take; a page that lost it is refused after its wait and may ask again (a sale counted for a lost answer stays counted)", ""},
 	"rare_vendor":            {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"reacted":                {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"renamed":                {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},

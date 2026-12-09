@@ -128,6 +128,8 @@ type ledgerAnswer struct {
 	Spent bool `json:"spent,omitempty"`
 	// ledger/has (objects_tools.go): which of the asked classes the player holds.
 	Has []string `json:"has,omitempty"`
+	// ledger/has with "currants" (rare_stock.go): whether the player holds at least that many.
+	Currants *bool `json:"currants,omitempty"`
 }
 
 // ledgerSite is the site's ledger. Calls block; trade.go makes them off the hub lock.
