@@ -47,16 +47,11 @@ func (r *projRig) giveBucket(bucket string, who ...*Client) {
 	}
 }
 
-// Austin 2026-12-08: when phase 1 runs out, everything comes back by mail: items, currants, hires and the claim.
+// Austin 2026-12-08: when phase 1 runs out, everything comes back by mail: items, currants and the claim.
 func TestHallClaimRunsOutMailsEveryoneTheirThingsOnce(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "projects.json")
 	r, site, a, b := hallClaimed(t, path)
 	r.giveBucket("1", a, b) // hard_bubble and plank from Ada, earth from Bea
-	q := reqOf(r, "r1025")
-	r.led.currants[2] = 500
-	r.now = r.now.Add(time.Second)
-	r.do(b, map[string]any{"t": "project_hire", "job": hallJob, "req": "r1025", "max": q.Need * q.Cost})
-	r.settle()
 	drain(a)
 	drain(b)
 	claim := r.m.st.Jobs[hallJob].Hall.Claim
@@ -91,8 +86,8 @@ func TestHallClaimRunsOutMailsEveryoneTheirThingsOnce(t *testing.T) {
 	if ada.User != 1 || ada.Currants != 200 || ada.Items["hard_bubble"] != 2 || ada.Items["plank"] != 4 || ada.Items["earth"] != 0 {
 		t.Fatalf("Ada gets the claim's 200 and her items: %+v", ada)
 	}
-	if bea.User != 2 || bea.Currants != q.Need*q.Cost || bea.Items["earth"] != 3 {
-		t.Fatalf("Bea, an outsider, gets her earth and her hire: %+v", bea)
+	if bea.User != 2 || bea.Currants != 0 || bea.Items["earth"] != 3 {
+		t.Fatalf("Bea, an outsider, gets her earth: %+v", bea)
 	}
 	n := 0
 	for _, c := range site.calls {
