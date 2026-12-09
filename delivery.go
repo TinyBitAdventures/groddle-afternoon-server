@@ -397,6 +397,8 @@ var deliveries = map[string]delivery{
 	"said":                   {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"sdb_bought":             {deliverSite, "settled in the site's ledger under its op; the page applies it once by op, and what the save has not applied comes back from the site (Ledger.php pending, catchUp on load)", ""},
 	"sdb_sold":               {deliverSite, "settled in the site's ledger under its op; the page applies it once by op, and what the save has not applied comes back from the site (Ledger.php pending, catchUp on load)", ""},
+	"seated":                 {deliverStreet, "what a street shows; the seats list on the next join draws every seat again", ""},
+	"seats":                  {deliverStreet, "what a street shows; sent again on every join to the street", ""},
 	"sound":                  {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"spice_back":             {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"spice_got":              {deliverOwed, "the spice stack picked up: the ledger has it, the pack must too", ""},
