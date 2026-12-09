@@ -111,6 +111,10 @@ type quarterBlockData struct {
 	Label string `json:"label"`
 	Kind  string `json:"kind"` // lot | apartment | treehouse (homes.go knows the door of a knock by it, quarter.heldOn)
 	Lots  []int  `json:"lots"`
+	// A treehouse block's parent street (its QUARTER signpost's), its label and the quarter's: closedBlock.
+	Parent       string `json:"parent,omitempty"`
+	ParentLabel  string `json:"parentLabel,omitempty"`
+	QuarterLabel string `json:"quarterLabel,omitempty"`
 }
 
 func parseQuarterData(raw []byte) quarterData {
@@ -441,6 +445,26 @@ func (m *quarter) allow(cl *Client) bool {
 	return true
 }
 
+// closedBlock: Austin 2026-12-09 ("Fairgower Lane can start closed, then be unlocked after a street project (like
+// live)"): a treehouse block whose parent street is a street project not built (Fairgower Lane, job 43; the
+// projects module's projects.locked, the open-road rule) is closed with it: none of its lots is listed and a claim
+// there is refused, as the game offers none (js/treehouse.js closedTreehouseQuarters). Glitch locked every way onto
+// a street still being built (locations/inc_jobs.js jobs_modify_connections). False without a projects module.
+func (m *quarter) closedBlock(street string) bool {
+	b := m.data.Streets[street]
+	if b.Kind != quarterKindTreehouse || b.Parent == "" || m.h == nil {
+		return false
+	}
+	locked, _ := m.h.ProvidedLocked("projects.locked").(func(string) bool)
+	return locked != nil && locked(b.Parent)
+}
+
+// closedText is the game's TREEHOUSE_TEXT.closedRoad for a closed block (ours).
+func (m *quarter) closedText(street string) string {
+	b := m.data.Streets[street]
+	return fmt.Sprintf("The road to %s is still under construction, so %s are not open yet. They open when the road is built.", b.ParentLabel, b.QuarterLabel)
+}
+
 func quarterText(why string) string {
 	switch why {
 	case "taken":
@@ -481,6 +505,9 @@ func (m *quarter) judgeClaim(id int64, street string, lot int) string {
 	if !m.isBlock(street) || !m.hasLot(street, lot) {
 		return "lot"
 	}
+	if m.closedBlock(street) {
+		return "closed"
+	}
 	if h := m.lots[street][lot]; h != nil && h.owner != id {
 		return "taken" // inc_pols.js 24-29 'owned'
 	}
@@ -518,6 +545,9 @@ func (m *quarter) claimFrame(cl *Client, frame json.RawMessage) {
 		text := ""
 		if why == "have" {
 			text = quarterHaveText(m.kindOf(street))
+		}
+		if why == "closed" {
+			text = m.closedText(street)
 		}
 		m.answer(cl, "quarter_claimed", "", msg.Lot, "refused", why, text)
 		return
