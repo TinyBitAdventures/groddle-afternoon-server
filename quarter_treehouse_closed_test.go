@@ -44,3 +44,58 @@ func TestAClosedParentStreetClosesItsTreehouseBlock(t *testing.T) {
 		t.Fatalf("bought once the road is built: %v", got)
 	}
 }
+
+// Austin 2026-12-09: the Quarters keep the same rule (one closedBlock): Mien Evoke is street project 300 and Isalan
+// Interval 284 (both built on live). While its parent street is closed a Quarter's block refuses a claim with the
+// road words, before the site is asked; once built it sells as before. A Quarter with no project parent never closes.
+func TestAClosedParentStreetClosesItsQuarterBlocks(t *testing.T) {
+	cases := []struct{ block, parent, parentLabel, quarterLabel string }{
+		{quarterBortola, "GHVLCNLR783251B", "Mien Evoke", "Mien Evoke Quarter"},
+		{quarterAlakol, "GCR137T2HK123RR", "Isalan Interval", "Isalan Interval Quarter"},
+		{quarterAlakol2, "GCR137T2HK123RR", "Isalan Interval", "Isalan Interval Quarter"},
+	}
+	for _, c := range cases {
+		t.Run(c.block, func(t *testing.T) {
+			b := parseQuarterData(quartersJSON).Streets[c.block]
+			if b.Parent != c.parent || b.ParentLabel != c.parentLabel || b.QuarterLabel != c.quarterLabel {
+				t.Fatalf("the block knows its parent street: %+v", b)
+			}
+			site := newFakeQuarterSite()
+			closed := true
+			r := newQuarterRigWith(t, site, nil)
+			r.hub.provided["projects.locked"] = func(street string) bool { return closed && street == c.parent }
+			lot := b.Lots[0]
+			ada := r.connect(7, "Ada")
+			r.at(ada, c.block)
+			drain(ada)
+			r.claim(ada, lot)
+			got := pick(t, drain(ada), "quarter_claimed")
+			want := "The road to " + c.parentLabel + " is still under construction, so " + c.quarterLabel + " is not open yet. It opens when the road is built."
+			if got["status"] != "refused" || got["why"] != "closed" || got["text"] != want {
+				t.Fatalf("a claim on the closed block: %v", got)
+			}
+			if len(site.claims) != 0 {
+				t.Fatalf("the site is not asked: %+v", site.claims)
+			}
+			// Another Quarter's block, its parent not a closed project, sells while this one is closed.
+			r.at(ada, quarterBlock)
+			drain(ada)
+			r.claim(ada, 1105)
+			if got := pick(t, drain(ada), "quarter_claimed"); got["status"] != "settled" {
+				t.Fatalf("Marylpole Mount Quarter stays open: %v", got)
+			}
+		})
+	}
+	// Built: the claim goes to the site.
+	site := newFakeQuarterSite()
+	closed := false
+	r := newQuarterRigWith(t, site, nil)
+	r.hub.provided["projects.locked"] = func(street string) bool { return closed }
+	ada := r.connect(7, "Ada")
+	r.at(ada, quarterBortola)
+	drain(ada)
+	r.claim(ada, 1105)
+	if got := pick(t, drain(ada), "quarter_claimed"); got["status"] != "settled" {
+		t.Fatalf("bought once the road is built: %v", got)
+	}
+}

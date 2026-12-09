@@ -111,7 +111,7 @@ type quarterBlockData struct {
 	Label string `json:"label"`
 	Kind  string `json:"kind"` // lot | apartment | treehouse (homes.go knows the door of a knock by it, quarter.heldOn)
 	Lots  []int  `json:"lots"`
-	// A treehouse block's parent street (its QUARTER signpost's), its label and the quarter's: closedBlock.
+	// The block's parent street (its QUARTER signpost's), its label and the quarter's: closedBlock.
 	Parent       string `json:"parent,omitempty"`
 	ParentLabel  string `json:"parentLabel,omitempty"`
 	QuarterLabel string `json:"quarterLabel,omitempty"`
@@ -445,24 +445,29 @@ func (m *quarter) allow(cl *Client) bool {
 	return true
 }
 
-// closedBlock: Austin 2026-12-09 ("Fairgower Lane can start closed, then be unlocked after a street project (like
-// live)"): a treehouse block whose parent street is a street project not built (Fairgower Lane, job 43; the
-// projects module's projects.locked, the open-road rule) is closed with it: none of its lots is listed and a claim
-// there is refused, as the game offers none (js/treehouse.js closedTreehouseQuarters). Glitch locked every way onto
-// a street still being built (locations/inc_jobs.js jobs_modify_connections). False without a projects module.
+// closedBlock: Austin 2026-12-09, a home quarter closes with its parent street's project. A block (a treehouse
+// quarter's or a Quarter's, one rule) whose parent street is a street project not built (Fairgower Lane job 43,
+// Isalan Interval 284, Mien Evoke 300; the projects module's projects.locked, the open-road rule) is closed with
+// it: none of its lots is listed and a claim there is refused, as the game offers none (js/home-quarter-road.js).
+// Glitch locked every way onto a street still being built (locations/inc_jobs.js jobs_modify_connections). Giving
+// up a home there is never refused. False without a projects module.
 func (m *quarter) closedBlock(street string) bool {
 	b := m.data.Streets[street]
-	if b.Kind != quarterKindTreehouse || b.Parent == "" || m.h == nil {
+	if b.Parent == "" || m.h == nil {
 		return false
 	}
 	locked, _ := m.h.ProvidedLocked("projects.locked").(func(string) bool)
 	return locked != nil && locked(b.Parent)
 }
 
-// closedText is the game's TREEHOUSE_TEXT.closedRoad for a closed block (ours).
+// closedText is the game's closedRoadText (js/home-quarter-road.js) for a closed block (ours): a treehouse
+// quarter's name is plural ("Fairgower Lane Treehouses are"), a Quarter's singular ("Mien Evoke Quarter is").
 func (m *quarter) closedText(street string) string {
 	b := m.data.Streets[street]
-	return fmt.Sprintf("The road to %s is still under construction, so %s are not open yet. They open when the road is built.", b.ParentLabel, b.QuarterLabel)
+	if b.Kind == quarterKindTreehouse {
+		return fmt.Sprintf("The road to %s is still under construction, so %s are not open yet. They open when the road is built.", b.ParentLabel, b.QuarterLabel)
+	}
+	return fmt.Sprintf("The road to %s is still under construction, so %s is not open yet. It opens when the road is built.", b.ParentLabel, b.QuarterLabel)
 }
 
 func quarterText(why string) string {
