@@ -263,6 +263,12 @@ func (m *parties) registerSpaces(r *Registry) {
 	r.Provide("party.summonCheck", m.summonCheck)
 	r.Provide("party.summonJoin", m.summonJoin)
 	r.Provide("party.summonIn", func(from, to int64) bool { return m.of[from] != nil && m.of[from] == m.of[to] })
+	// streetgate.go: a Party Space's template street, only for a member of a party with that space running.
+	r.Provide("party.templateRunning", func(id int64, street string) bool {
+		m.resume()
+		p := m.of[id]
+		return p != nil && p.space != nil && partyTemplates[p.space.template].street == street
+	})
 }
 
 // summonCheck is whether from, standing in their party's space, may summon to into it:

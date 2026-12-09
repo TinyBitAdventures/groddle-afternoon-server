@@ -170,6 +170,7 @@ func (h *Hub) Teleport(id int64, street string, x, y *float64) bool {
 		msg["y"] = coord(y)
 	}
 	h.leaveLocked(cl)
+	cl.tpTo = street // streetgate.go: an administrator's teleport is never refused
 	h.queueLocked(cl, msg)
 	return true
 }

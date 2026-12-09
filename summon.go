@@ -17,7 +17,7 @@ package main
 //
 // Client to server:
 //
-//	{"t":"summon","id":8}                                  Summon <name> (the summoner's game has checked its own side)
+//	{"t":"summon","id":8,"token":"…"}                      Summon <name>; token: the site's word on the save's Teleportation (groddle/v1/teleportation)
 //	{"t":"summon","id":8,"greeter":true}                   a greeter summoning another greeter, free (greeters.go)
 //	{"t":"summon_answer","from":7,"accept":true}           the target's Yes (No: false; "timeout":true when the prompt ran out)
 //	{"t":"summon_answer","from":7,"accept":false,"why":"dead"}   the target's game refusing without a prompt: dead, busy, contraband
@@ -95,16 +95,32 @@ package main
 // summoner's game answers without paying. Every place rule stands as for any
 // summons.
 //
+// Teleportation V and the day's two are the server's (lane tphard, Austin 2026-12-09), not the
+// summoner's game's word: the summons carries the site's token over the save's rank
+// (groddle-afternoon-site src/Teleportation.php: base64url(JSON) "." base64url(HMAC-SHA256(secret,
+// the first part)), JSON {"k":"teleportation","sub":7,"r":0-5,"iat","exp"}), and only rank 5 may
+// summon (teleportation_get_max_summons 969-976: [0, 0] below it, which can_summon 811-816 refuses).
+// A summons that went (summon_go) spends one of the two a game day (633-636); the next game day
+// gives them back (teleportation_reset_counters 32-39). A greeters' summons needs neither and
+// spends none (main.js 3878-3883; teleportation_summon 630 skips can_summon, 633 the count). The
+// day's count lives in memory: a restart forgets it. Without the realtime secret (a development
+// server) the game's word stands, as before.
+//
 // Ours: the request rate, summonMaxHeld, summonPayWait (the summoner's game
 // has that long to pay), a target in another party or a full party refused
 // up front for a Party Space (the source sent the prompt and failed on Yes),
 // and the server's refusal words for a target's own why.
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
+	"flag"
 	"log"
 	"strconv"
 	"strings"
+	"testing"
 	"time"
 )
 
@@ -154,14 +170,30 @@ type summonReq struct {
 }
 
 type summons struct {
-	h     *Hub
-	by    map[int64]*summonReq           // summoner -> their one open summons
-	held  map[int64]map[int64]*summonReq // target -> summoner -> summons
-	rates map[int64]*bucket
+	h      *Hub
+	secret []byte                         // the site's realtime secret: its Teleportation tokens
+	by     map[int64]*summonReq           // summoner -> their one open summons
+	held   map[int64]map[int64]*summonReq // target -> summoner -> summons
+	rates  map[int64]*bucket
+	today  map[int64]summonDay // summoner -> the summonses that went this game day
+}
+
+// summonDay is a summoner's count on one game day.
+type summonDay struct {
+	day int64
+	n   int
 }
 
 func newSummons(h *Hub) Module {
-	return &summons{h: h, by: map[int64]*summonReq{}, held: map[int64]map[int64]*summonReq{}, rates: map[int64]*bucket{}}
+	secret := summonSecretForTest
+	if !testing.Testing() {
+		path := ""
+		if f := flag.Lookup("secret-file"); f != nil {
+			path = expandHome(f.Value.String())
+		}
+		secret, _ = readSecret(path)
+	}
+	return &summons{h: h, secret: secret, by: map[int64]*summonReq{}, held: map[int64]map[int64]*summonReq{}, rates: map[int64]*bucket{}, today: map[int64]summonDay{}}
 }
 
 func (m *summons) Register(r *Registry) {
@@ -179,6 +211,9 @@ func (m *summons) Register(r *Registry) {
 			m.declined(q)
 		}
 		delete(m.rates, id)
+		if d, ok := m.today[id]; ok && d.day != summonDayOf(m.h.Now()) {
+			delete(m.today, id) // a past day's count is nothing (a reconnect today keeps today's)
+		}
 	})
 }
 
@@ -316,8 +351,9 @@ func (m *summons) target(cl *Client, id int64) (to *Client, why, text string) {
 // ask is main.js doPcMenu 'summon' 3878-3935.
 func (m *summons) ask(cl *Client, frame json.RawMessage) {
 	var msg struct {
-		ID      int64 `json:"id"`
-		Greeter bool  `json:"greeter"`
+		ID      int64  `json:"id"`
+		Greeter bool   `json:"greeter"`
+		Token   string `json:"token"`
 	}
 	if json.Unmarshal(frame, &msg) != nil || msg.ID <= 0 {
 		m.h.ErrorLocked(cl, "bad_summon", "No player specified")
@@ -354,6 +390,9 @@ func (m *summons) ask(cl *Client, frame json.RawMessage) {
 			m.refuse(cl, msg.ID, name, "them", summonTextThem)
 			return
 		}
+	} else if why, text := m.allowance(cl.ID(), msg.Token); why != "" {
+		m.refuse(cl, msg.ID, name, why, text)
+		return
 	}
 	why, text, party := m.place(cl, to)
 	if why != "" {
@@ -493,6 +532,9 @@ func (m *summons) paid(cl *Client, frame json.RawMessage) {
 		return
 	}
 	q.party = party
+	if !q.greeter {
+		m.spend(q.from) // 633-636: one of the day's two, whatever the place
+	}
 	// 673: pc.removeFollowers(); and the target's own follow ends, as a teleport ends it (player.js:671).
 	if fn, ok := m.h.ProvidedLocked("follow.summoned").(func(int64)); ok {
 		fn(q.to)
@@ -529,3 +571,73 @@ func (m *summons) paid(cl *Client, frame json.RawMessage) {
 	log.Printf("summon: %d summoned %d to %s", q.from, q.to, street)
 	m.h.SendLocked(to, map[string]any{"t": "summon_go", "from": from, "street": street, "x": x + summonSpotDX, "y": y, "party": false})
 }
+
+// summonSecretForTest is the secret in tests (the flag is not parsed there).
+var summonSecretForTest []byte
+
+// summonDayOf is the game day at now (four real hours from the Glitch epoch, js/game-day.js).
+func summonDayOf(now time.Time) int64 { return (now.Unix() - summonDayEpoch) / summonDaySeconds }
+
+// allowance is the summoner's side the server keeps (can_summon 811-816): Teleportation V from the
+// site's token over the save, and one of the day's two left. "" when they may; else why and the words.
+func (m *summons) allowance(from int64, token string) (why, text string) {
+	if len(m.secret) == 0 {
+		return "", "" // a development server without the site's secret: the game's word, as before
+	}
+	if rank, ok := m.rank(token, from); !ok || rank < 5 {
+		return "skill", summonTextSkill
+	}
+	if d := m.today[from]; d.day == summonDayOf(m.h.Now()) && d.n >= summonsPerDay {
+		return "today", summonTextToday
+	}
+	return "", ""
+}
+
+// spend counts a summons that went against its summoner's day (with the secret only, as allowance).
+func (m *summons) spend(from int64) {
+	if len(m.secret) == 0 {
+		return
+	}
+	day := summonDayOf(m.h.Now())
+	d := m.today[from]
+	if d.day != day {
+		d = summonDay{day: day}
+	}
+	d.n++
+	m.today[from] = d
+}
+
+// rank is the Teleportation rank a site token names for owner (k "teleportation", signed, not
+// expired); false for anything else.
+func (m *summons) rank(token string, owner int64) (int, bool) {
+	body, sig, ok := strings.Cut(token, ".")
+	if !ok || body == "" || sig == "" {
+		return 0, false
+	}
+	want := hmac.New(sha256.New, m.secret)
+	want.Write([]byte(body))
+	got, err := base64.RawURLEncoding.DecodeString(sig)
+	if err != nil || !hmac.Equal(got, want.Sum(nil)) {
+		return 0, false
+	}
+	var c struct {
+		K   string `json:"k"`
+		Sub int64  `json:"sub"`
+		R   int    `json:"r"`
+		Exp int64  `json:"exp"`
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(body)
+	if err != nil || json.Unmarshal(raw, &c) != nil || c.K != "teleportation" || c.Sub != owner || c.R < 0 || c.R > 5 || c.Exp < m.h.Now().Unix() {
+		return 0, false
+	}
+	return c.R, true
+}
+
+const (
+	summonsPerDay    = 2          // teleportation_get_max_summons 969-976: [2, -1] with teleportation_5 (no tokens here)
+	summonDayEpoch   = 1238562000 // the Glitch epoch (js/game-day.js GAME_EPOCH_MS)
+	summonDaySeconds = 14400      // a game day: four real hours (GAME_DAY_MS)
+
+	summonTextToday = "You cannot summon anymore today."                                    // inc_teleportation.js:812
+	summonTextSkill = "Your skills have not reached the server yet. Try again in a moment." // ours, as radiance.go radNoWatch
+)

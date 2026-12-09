@@ -156,6 +156,7 @@ type Client struct {
 
 	street string
 	player Player
+	tpTo   string // the street an administrator's teleport sent this player to, for its one join (teleport.go, streetgate.go)
 
 	moveWindow time.Time
 	moveCount  int
