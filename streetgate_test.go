@@ -190,3 +190,20 @@ func TestStreetGateLogsAtALowRate(t *testing.T) {
 		t.Fatalf("a minute on, the next line (with the count) and the count starts again: %+v", n)
 	}
 }
+
+// v0.70.1: the game's home scene keys were refused as unknown on v0.70.0, so a player going between
+// house, treehouse and apartment was put back on Hechey Track ("Your teleportation target is unavailable.").
+func TestStreetGateTakesTheHomeSceneKeys(t *testing.T) {
+	r := newGateRig(t)
+	ada := r.connect(1, "Ada")
+	for _, s := range []string{"RH_HOME_INT", "RH_HOME_EXT", "RH_HOME_APT", "RH_HOME_TREE", "RH_HOME_TOWER", "RH_HOME_TOWER_2", "RH_HOME_FLOOR_1"} {
+		if gateRefused(t, r, ada, s) {
+			t.Fatalf("a home scene key was refused: %s", s)
+		}
+	}
+	for _, s := range []string{"RH_HOME_", "RH_HOME_int", "RH_HOMEX"} {
+		if !gateRefused(t, r, ada, s) {
+			t.Fatalf("a malformed home key was let through: %s", s)
+		}
+	}
+}
