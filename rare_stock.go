@@ -14,7 +14,7 @@ package main
 // world's, kept here. The game's js/rare-stock.js holds the same rows; solo counts its own 99.
 //
 // A take holds its units at once, under the hub lock, so two buyers can never both get the 99th;
-// the ledger is then asked (off the lock) whether the buyer holds the price (ledger/has with
+// the ledger is then asked (off the lock) whether the buyer holds the price (at its best haggled 90%) (ledger/has with
 // "currants", groddle-afternoon-site src/LedgerUse.php), so a page cannot empty the stock without
 // the currants to pay. Yes: the sale is counted and written to the state file (synced) before the
 // page is told, and the page then buys as from any vendor (the save shows the yeti and the
@@ -56,6 +56,8 @@ const (
 	rareStockTextSlow  = "Slow down a little."
 	rareStockTextBank  = "The vendor can't check your currants just now. Try again in a moment."
 	rareStockReqMax    = 40
+	// rareStockBestHaggle: the percent of the price the best haggling pays.
+	rareStockBestHaggle = 90
 )
 
 var rareStockFileFlag = flag.String("rare-stock-file", "", "file that keeps how many of the Extremely Rare Items Vendor's limited rows the world has bought (default: realtime-rare-stock.json beside -secret-file; off: memory only)")
@@ -216,7 +218,9 @@ func (m *rareStock) take(cl *Client, frame json.RawMessage) {
 		settle(true, true)
 		return
 	}
-	cost := row.cost * int64(n)
+	// The least the page may charge: the best haggled price (the Harry the Haggler cards take up to
+	// 10% off, the game's js/vendor.js vendorBuyUnitPrice; its tools/build-economy.mjs BEST_HAGGLE).
+	cost := row.cost * rareStockBestHaggle / 100 * int64(n)
 	m.spawn(func() {
 		ok, answered := m.ledger.affords(id, cost)
 		m.h.After(0, func() { settle(ok, answered) })

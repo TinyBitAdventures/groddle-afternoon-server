@@ -101,11 +101,12 @@ func TestRareStockSellsTheYetiAndCountsTheWorldDown(t *testing.T) {
 	if got["ok"] != true || got["n"] != float64(1) || got["left"] != float64(98) || got["req"] != "r1" {
 		t.Fatalf("took %v", got)
 	}
-	if len(r.ledger.asked) != 1 || r.ledger.asked[0] != 3_000_000 {
+	// The best haggled price: 90% of 3,000,000 (the Haggler cards).
+	if len(r.ledger.asked) != 1 || r.ledger.asked[0] != 2_700_000 {
 		t.Fatalf("asked the ledger %v", r.ledger.asked)
 	}
 	// Without the price in the ledger: refused, and the unit is not counted.
-	r.ledger.currants[1] = 2_999_999
+	r.ledger.currants[1] = 2_699_999
 	if got := r.take(ada, 1); got["ok"] != false || got["text"] != rareStockTextBroke || got["left"] != float64(98) {
 		t.Fatalf("broke %v", got)
 	}
