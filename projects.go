@@ -625,7 +625,10 @@ func (m *projects) load() error {
 	}
 	for id, row := range st.Jobs {
 		_, home := st.Homes[id]
-		if _, ok := m.t.Jobs[id]; (!ok && !home) || row == nil {
+		// A seasonal project's row (the Glitchmas Tree) is kept with its job in st.Seasons, not the table:
+		// dropping it here lost every gift, helper and ornament at each restart in the season.
+		season := st.Seasons[id] != nil
+		if _, ok := m.t.Jobs[id]; (!ok && !home && !season) || row == nil {
 			delete(st.Jobs, id)
 			continue
 		}
