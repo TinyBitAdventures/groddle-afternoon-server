@@ -132,6 +132,7 @@ var deliveries = map[string]delivery{
 	"feat_first":             {deliverAcked, "kept by its module until feat_ack after the save, sent again on connect", ""},
 	"feat_goal":              {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"feat_progress":          {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
+	"feat_run_first":         {deliverMoment, "a line telling the player their first count this run went in (#1120); the count is kept by the run and the Feat panel shows it, so a line lost to a dropped socket costs nothing", ""},
 	"feat_reward":            {deliverAcked, "kept by its module until feat_ack after the save, sent again on connect", ""},
 	"feat_state":             {deliverAnswer, "the answer to this socket's own request, decided in the same moment in the hub: a page that lost its socket asks again (or the act did nothing)", ""},
 	"follow_arrived":         {deliverGame, "a step of a game under way, to those in it; a racer who drops has the module's grace to come back, and the end is owed (race_end) or acked (crown_reward, mayhem_reward)", ""},
