@@ -1,6 +1,6 @@
 package main
 
-// Group hall goals, stage 2B (lane hallgoals, 2026-12-08; ideas from compostghost and Friendly).
+// Group hall goals, stage 2B (lane hallgoals, 2026-12-08; players' ideas).
 // Ours, all of it: Glitch's groups had no weekly goal and no shared seed. The model is Glitch's
 // week-long world feats and street projects (GameServerJS groups/feat.js, quests/job_*.js): one
 // shared counter the server keeps, everyone's part in it, a reward to everyone who put something in.
