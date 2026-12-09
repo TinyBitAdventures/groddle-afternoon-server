@@ -57,6 +57,51 @@ func TestFeatRunGoalsScaleWithYesterdaysPlayers(t *testing.T) {
 	}
 }
 
+// Questing and Contesting asks 4 quests per active player (Austin 2026-12-09: "lower it from 5 to 4 quests per
+// active player"); its table goals stay (15, 30, 45), every other Feat's share stays one sitting, and a run already
+// started keeps the goals it started with.
+func TestQuestFeatAsksFourQuestsPerPlayer(t *testing.T) {
+	table := featTableForTest(t)
+	q := table.Feats["reminscequests"]
+	if q.Share != 4 || q.Goal != 15 || q.Bonus != 30 || q.Super != 45 {
+		t.Fatalf("reminscequests: share 4, table 15/30/45: %+v", q)
+	}
+	for id, d := range table.Feats {
+		if id != "reminscequests" && d.Share*3 != d.Goal {
+			t.Fatalf("%s: its share is still one sitting (a third of the table's minimum): %+v", id, d)
+		}
+	}
+	start := featRunStart(t, table, "reminscequests")
+	yday := featDay(start.Add(-24 * time.Hour).UnixMilli())
+	m := newFeatsWith(NewHub(func() time.Time { return start }), table, "")
+	goals := func(players int64) featGoals {
+		m.st.Days, m.st.DaysSince = map[string][]int64{}, 1
+		for i := int64(1); i <= players; i++ {
+			m.st.Days[yday] = append(m.st.Days[yday], i)
+		}
+		g, _ := m.runGoals(q, start.UnixMilli())
+		return g
+	}
+	for _, c := range []struct {
+		players int64
+		want    featGoals
+	}{
+		{3, featGoals{15, 30, 45}},     // 3 x 4 = 12: the table's floor
+		{4, featGoals{16, 32, 48}},     // 4 x 4
+		{10, featGoals{40, 80, 120}},   // 10 x 4 (was 50)
+		{40, featGoals{160, 320, 480}}, // 40 x 4 (was 200)
+	} {
+		if g := goals(c.players); g != c.want {
+			t.Fatalf("%d players: %+v, want %+v", c.players, g, c.want)
+		}
+	}
+	// A run that began under the old share keeps its goals (goalsOf reads the run's own).
+	kept := &featRun{Run: 1, Feat: "reminscequests", Goal: 50, Bonus: 100, Super: 150}
+	if g := m.goalsOf(kept); g != (featGoals{50, 100, 150}) {
+		t.Fatalf("a run in progress keeps the goals it started with: %+v", g)
+	}
+}
+
 func TestFeatGoalsComeFromYesterdayAcrossRestarts(t *testing.T) {
 	table := featTableForTest(t)
 	start := featRunStart(t, table, "animal_love")
