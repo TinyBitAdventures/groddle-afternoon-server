@@ -59,6 +59,7 @@ package main
 //	{"t":"feat_goal","run":n,"feat":"…","tier":1-3,"total":n}                                     to everyone: a goal was met
 //	{"t":"feat_ended","run":n,"feat":"…","total":n,"goal":n,"tier":0-3,"count":n,"top":[…]}       to everyone: the day is over (tier 0: failed)
 //	{"t":"feat_first","id":"feat-f-<feat>-<player>","feat":"…","run":n,"counters":[{"counter","n"}],"grants":[…],"remaining":n|-1}
+//	{"t":"feat_run_first","feat":"…","run":n,"remaining":n|-1}      #1120: the first count this run of a Feat put into before (the vog_text only)
 //	{"t":"feat_reward","id":"feat-r-<run>-<feat>-<player>","feat":"…","run":n,"place":n,"count":n,"tier":n,"total":n,"goal":n,"mine":n,"scale":x,
 //	     "rewards":{"xp","currants","mood","energy","favor":[…]},"items":[{"c","n"}],"counters":[…],"grants":[…]}
 //
@@ -1114,6 +1115,7 @@ func (m *feats) count(run *featRun, id int64, name string, n int64) {
 	m.noteActive(id)
 	run.Total += n
 	e := run.idx[id]
+	firstThisRun := e == nil
 	if e == nil {
 		e = &featEntry{ID: id, Name: name, First: now}
 		run.idx[id] = e
@@ -1131,9 +1133,35 @@ func (m *feats) count(run *featRun, id int64, name string, n int64) {
 		m.first(run, id, def, now)
 		m.save()
 	} else {
+		if firstThisRun {
+			m.runFirst(run, id)
+		}
 		m.saveSoon()
 	}
 	m.progressSoon()
+}
+
+// runFirst (#1120): a player's first count in a run of a Feat they have put into before is told the
+// vog_text too. inc_feats.js 53-84 says it on the first contribution only, and in Glitch each Feat ran
+// once, so the first ever was the first of its run; here Feats come round every 11 days and Ever keeps
+// them, so a returning contributor heard nothing all run. Only the line: the badges and the quick grant
+// stay with the first contribution ever (first). Sent to the player's socket, not owed: the count is
+// kept by the run, and a line lost with a dropped socket costs nothing.
+func (m *feats) runFirst(run *featRun, id int64) {
+	cl := m.h.ClientLocked(id)
+	if cl == nil {
+		return
+	}
+	m.h.SendLocked(cl, map[string]any{"t": "feat_run_first", "feat": run.Feat, "run": run.Run, "remaining": m.vogRemaining(run)})
+}
+
+// vogRemaining is what the vog_text says is left (inc_feats.js 76-79: said while the total is at or
+// under the goal), or -1 past it.
+func (m *feats) vogRemaining(run *featRun) int64 {
+	if goal := m.goalsOf(run).Goal; run.Total <= goal {
+		return goal - run.Total
+	}
+	return -1
 }
 
 // first: inc_feats.js 53-84, the first contribution a player ever makes to this Feat.
@@ -1162,10 +1190,7 @@ func (m *feats) first(run *featRun, id int64, def featDef, now int64) {
 		grants = append(grants, "quick_on_your_feat")
 	}
 	// 76-79: the vog_text while the value is at or under the goal.
-	remaining := int64(-1)
-	if goal := m.goalsOf(run).Goal; run.Total <= goal {
-		remaining = goal - run.Total
-	}
+	remaining := m.vogRemaining(run)
 	fid := fmt.Sprintf("feat-f-%d-%d", slices.Index(m.t.Order, run.Feat), id) // once per Feat ever
 	m.owe(id, fid, map[string]any{"t": "feat_first", "id": fid, "feat": run.Feat, "run": run.Run, "counters": counters, "grants": grants, "remaining": remaining})
 }
