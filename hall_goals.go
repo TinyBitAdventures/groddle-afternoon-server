@@ -902,6 +902,10 @@ func (m *hallGoals) payOut() {
 			kept = append(kept, c)
 		}
 	}
+	if len(kept) > 0 {
+		// #1166: refusals were silent, so 15 rewards waited unseen for a day.
+		log.Printf("hall goals: %d reward(s) the credits module did not take yet (first %s); they wait", len(kept), kept[0].ID)
+	}
 	m.credits = kept
 	m.saveSoon()
 }

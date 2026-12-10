@@ -116,7 +116,26 @@ var creditsFileForTest string
 // The why of each credit, and the letter its id carries (charades: verbs.go, a Charades guess's 250 currants;
 // online: connected time, which carries no goods, sent by the module itself, never through add).
 // garden: crops owed by mail from plots the gardens' layout no longer has (gardens_payout.go, G940).
-var creditWhy = map[string]string{"quoin": "q", "shard": "s", "race": "r", "take": "t", "charades": "c", "online": "o", "garden": "g"}
+// hall_goal: a Giant's Request reward or a mystery seed's share, owed by mail (hall_goals.go owe, #1166).
+var creditWhy = map[string]string{"quoin": "q", "shard": "s", "race": "r", "take": "t", "charades": "c", "online": "o", "garden": "g", "hall_goal": "hg"}
+
+// creditPutPrefixes: the id prefixes put accepts for a why whose callers make more than one kind of
+// id (hall goals: cr-hgr- for a request's reward, cr-hgs- for a seed's share). Any other why takes
+// cr-<its letter>-.
+var creditPutPrefixes = map[string][]string{"hall_goal": {"cr-hgr-", "cr-hgs-"}}
+
+// creditIDFits: id carries the prefix put takes for why.
+func creditIDFits(id, why, letter string) bool {
+	if ps, ok := creditPutPrefixes[why]; ok {
+		for _, p := range ps {
+			if strings.HasPrefix(id, p) {
+				return true
+			}
+		}
+		return false
+	}
+	return strings.HasPrefix(id, "cr-"+letter+"-")
+}
 
 const (
 	// onlineEvery: how often a connected character's time goes to the site.
@@ -562,7 +581,7 @@ func (m *credits) add(user int64, why string, got tradeGoods) string {
 // caller keeps it.
 func (m *credits) put(id string, user int64, why string, got tradeGoods) bool {
 	letter, ok := creditWhy[why]
-	if m.out == nil || !ok || why == "online" || user <= 0 || got.Currants < 0 || got.empty() || !creditIDRe.MatchString(id) || !strings.HasPrefix(id, "cr-"+letter+"-") {
+	if m.out == nil || !ok || why == "online" || user <= 0 || got.Currants < 0 || got.empty() || !creditIDRe.MatchString(id) || !creditIDFits(id, why, letter) {
 		return false
 	}
 	if got.Items == nil {
