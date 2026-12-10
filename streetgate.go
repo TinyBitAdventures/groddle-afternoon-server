@@ -90,9 +90,10 @@ var streetGateForTest bool
 func init() { modules = append(modules, newStreetGate) }
 
 type streetGate struct {
-	h      *Hub
-	on     bool
-	logged map[int64]*streetGateNote
+	h       *Hub
+	on      bool
+	logOnly bool
+	logged  map[int64]*streetGateNote
 }
 
 // streetGateNote is a player's refusals since their last log line.
@@ -102,7 +103,7 @@ type streetGateNote struct {
 }
 
 func newStreetGate(h *Hub) Module {
-	return &streetGate{h: h, on: !testing.Testing() || streetGateForTest, logged: map[int64]*streetGateNote{}}
+	return &streetGate{h: h, on: !testing.Testing() || streetGateForTest, logOnly: gateIsLogOnly("street"), logged: map[int64]*streetGateNote{}}
 }
 
 func (g *streetGate) Register(r *Registry) {
@@ -126,6 +127,9 @@ func (g *streetGate) gate(cl *Client, street string) (bool, string, string) {
 		return true, "", ""
 	}
 	g.note(cl, street, why)
+	if g.logOnly {
+		return true, "", ""
+	}
 	return false, streetGateCode, streetGateText
 }
 
@@ -199,7 +203,11 @@ func (g *streetGate) note(cl *Client, street, why string) {
 		return
 	}
 	if !testing.Testing() {
-		log.Printf("street gate: refused %d onto %s (%s); %d refused since the last line", cl.ID(), street, why, n.n)
+		if g.logOnly {
+			log.Printf("street gate (log-only): would refuse %d onto %s (%s); %d since the last line", cl.ID(), street, why, n.n)
+		} else {
+			log.Printf("street gate: refused %d onto %s (%s); %d refused since the last line", cl.ID(), street, why, n.n)
+		}
 	}
 	n.at, n.n = now, 0
 }
