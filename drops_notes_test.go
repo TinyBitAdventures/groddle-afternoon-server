@@ -244,3 +244,39 @@ func TestANoteLeftAtSomeonesHomeStaysForVisitorsAndTheOwnerPicksItUp(t *testing.
 		t.Fatalf("the owner picks it up: %v", f)
 	}
 }
+
+// I202: a copy of a note says so on the way to the site, which finds its writer and copier itself;
+// the copier the site names reaches everyone on the street.
+func TestACopyGoesToTheSiteMarkedAndShowsTheCopierTheSiteFound(t *testing.T) {
+	r := newDropRig(t)
+	ada, bo, _ := r.trio()
+	r.site.answer = dropAnswer{Status: "settled", T: json.RawMessage(`{"title":"Map","body":"Go left","author":{"id":9,"name":"Bo"},"copier":{"id":7,"name":"Ada"}}`)}
+	noteDrop(r, ada, map[string]any{"title": "Map", "body": "Go left", "author": 9, "copied": true, "copier": 13})
+	var claim noteClaim
+	_ = json.Unmarshal(r.site.drops[0].Item.T, &claim)
+	if claim.Author != 9 || !claim.Copied || claim.Copier != 13 {
+		t.Fatalf("the copy and its copier go to the site to check: %+v", claim)
+	}
+	n := stackNote(t, noteFrame(drain(bo), "ground_added")["stack"])
+	if n.Author == nil || n.Author.ID != 9 || n.Copier == nil || n.Copier.ID != 7 || n.Copier.Name != "Ada" {
+		t.Fatalf("the site's writer and copier: %+v", n)
+	}
+}
+
+func TestACopyClaimOnlyCountsOnSomebodyElsesNote(t *testing.T) {
+	own := cleanNoteClaim(json.RawMessage(`{"title":"Mine","body":"x","author":0,"copied":true,"copier":9}`), 7, nil)
+	if own.Copied || own.Copier != 0 {
+		t.Fatalf("a copy of the dropper's own note is just theirs: %+v", own)
+	}
+	self := cleanNoteClaim(json.RawMessage(`{"title":"Map","body":"x","author":9,"copied":true,"copier":7}`), 7, nil)
+	if !self.Copied || self.Copier != 0 {
+		t.Fatalf("the dropper as copier is no other copier: %+v", self)
+	}
+	bad := cleanNoteClaim(json.RawMessage(`{"title":"Map","body":"x","author":9,"copied":"yes","copier":1.5}`), 7, nil)
+	if bad.Copied || bad.Copier != 0 {
+		t.Fatalf("only true and whole ids: %+v", bad)
+	}
+	if b := cleanNoteTag(json.RawMessage(`{"title":"Map","body":"x","author":null,"copier":{"id":7,"name":"Ada"}}`)); strings.Contains(string(b), "copier") {
+		t.Fatalf("no copier on a note nobody wrote: %s", b)
+	}
+}

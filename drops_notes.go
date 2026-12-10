@@ -84,6 +84,7 @@ type noteTag struct {
 	Title  string      `json:"title"`
 	Body   string      `json:"body"`
 	Author *noteAuthor `json:"author"`
+	Copier *noteAuthor `json:"copier,omitempty"` // I202: who copied it, as the site found it (GroundNotes::settledTag)
 	Remake bool        `json:"remake,omitempty"`
 }
 
@@ -93,6 +94,10 @@ type noteClaim struct {
 	Body   string `json:"body"`
 	Author int64  `json:"author"`
 	Remake bool   `json:"remake,omitempty"`
+	// I202: the game says the note is a copy (and who made it, when not the dropper); the site checks
+	// both against its own records (GroundNotes::settledTag, NoteTrail::published) before naming anyone.
+	Copied bool  `json:"copied,omitempty"`
+	Copier int64 `json:"copier,omitempty"`
 }
 
 // noteWords cleans a note's title and body (gifts.go cleanNoteText, then the word filter).
@@ -120,6 +125,15 @@ func cleanNoteClaim(raw json.RawMessage, dropper int64, remake func(string) bool
 	}
 	if body != "" && remake != nil && remake(body) {
 		out.Remake, out.Author = true, 0
+	}
+	// A copy only of a note somebody else wrote (a copy of your own is simply yours).
+	var copied bool
+	if out.Author > 0 && json.Unmarshal(m["copied"], &copied) == nil && copied {
+		out.Copied = true
+		var copier float64
+		if json.Unmarshal(m["copier"], &copier) == nil && copier > 0 && copier < 1e18 && copier == math.Trunc(copier) && int64(copier) != dropper && int64(copier) != out.Author {
+			out.Copier = int64(copier)
+		}
 	}
 	return out
 }
@@ -154,6 +168,17 @@ func cleanNoteTag(raw json.RawMessage) json.RawMessage {
 				name = unnamedPlayer
 			}
 			out.Author = &noteAuthor{ID: int64(a.ID), Name: name}
+			var c struct {
+				ID   float64 `json:"id"`
+				Name string  `json:"name"`
+			}
+			if json.Unmarshal(m["copier"], &c) == nil && c.ID > 0 && c.ID < 1e18 && c.ID == math.Trunc(c.ID) && int64(c.ID) != out.Author.ID {
+				cname := strings.TrimSpace(cleanNoteText(c.Name, noteNameMax, false))
+				if cname == "" {
+					cname = unnamedPlayer
+				}
+				out.Copier = &noteAuthor{ID: int64(c.ID), Name: cname}
+			}
 		}
 	}
 	b, err := json.Marshal(out)
