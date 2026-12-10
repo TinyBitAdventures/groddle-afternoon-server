@@ -168,17 +168,19 @@ func TestTowerFloorCancelOlderFloors(t *testing.T) {
 	r := newHomeProjRig(t, "", led, time.Unix(1_700_000_000, 0))
 	owner := r.player(7, "Ada", "TOWER_7_2")
 	r.do(owner, map[string]any{"t": "project_home", "token": towerToken(7, 7, towerJob, 3, nil, r.now)})
-	// A floor from before the record: 6 beams nobody is recorded for, a friend in the contributors.
+	// A floor from before the record where two contributors have equal unrecorded cost across two
+	// different 1500-cost stacks (10 earth blocks vs 1 girder): whose they were cannot be told.
 	row := r.m.st.Jobs[towerJob]
 	row.Recorded = false
-	row.Got["r1710"] = 4
-	row.Per = []projPhaseRec{{Mine: []projContrib{{ID: 9, Name: "Bo", Cost: 3200}}}}
+	row.Got = map[string]int64{"r1707": 10, "r1708": 1}
+	row.Per = []projPhaseRec{{Mine: []projContrib{{ID: 7, Name: "Ada", Cost: 1500}, {ID: 9, Name: "Bo", Cost: 1500}}}}
 	drain(owner)
 	r.do(owner, map[string]any{"t": "project_home_drop", "job": towerJob})
 	if e := kinds(drain(owner), "error"); len(e) != 1 || e[0]["message"] != projectTextTowerLegacy || r.m.st.Homes[towerJob] == nil {
-		t.Fatalf("an older floor with a friend's things: %v", e)
+		t.Fatalf("ambiguous older floor: %v", e)
 	}
 	// The owner alone: it is all theirs.
+	row.Got = map[string]int64{"r1710": 4}
 	row.Per = []projPhaseRec{{Mine: []projContrib{{ID: 7, Name: "Ada", Cost: 3200}}}}
 	r.do(owner, map[string]any{"t": "project_home_drop", "job": towerJob})
 	r.settle()
@@ -317,5 +319,154 @@ func TestTowerFloorLegacyStartRefundsOnce(t *testing.T) {
 	row.noteGave(7, "wall_segment", 6)
 	if rf := cancel(r2); len(rf) != 1 || led.items[7]["wall_segment"] != 12 || r2.m.st.TowerLegacy[towerJob] == 0 {
 		t.Fatalf("a row from before, unmarked: %v ledger %v", rf, led.items[7])
+	}
+}
+
+// #1135: a floor started before gives were recorded. The owner's 18 blocks, 2 girders and 24 snails
+// are in Gave; a friend's General Building Permit (cost 500, the friend's whole Per entry) is in
+// Got but not in Gave. Cancelling returns the owner's items to the owner and the permit to the friend.
+func TestReport1135LegacyFloorFriendPermitCancels(t *testing.T) {
+	led := newFakeProjectLedger()
+	r := newHomeProjRig(t, "", led, time.Unix(1_700_000_000, 0))
+	owner := r.player(7, "Ada", "TOWER_7_2")
+	bo := r.player(9, "Bo", "TOWER_7_2")
+	r.do(owner, map[string]any{"t": "project_home", "token": towerToken(7, 7, towerJob, 3, nil, r.now)})
+	row := r.m.st.Jobs[towerJob]
+	row.Recorded = false
+	row.Got = map[string]int64{"r1707": 18, "r1708": 2, "r1712": 24, "r1807": 1}
+	row.Gave = map[int64]map[string]int64{7: {"girder": 2, "grade_aa_earth_block": 18, "snail": 24}}
+	row.Per = []projPhaseRec{{Mine: []projContrib{{ID: 9, Name: "Bo", Cost: 500}, {ID: 7, Name: "Ada", Cost: 5940}}}}
+	drain(owner)
+	drain(bo)
+	r.do(owner, map[string]any{"t": "project_home_drop", "job": towerJob})
+	r.settle()
+	om := drain(owner)
+	if e := kinds(om, "error"); len(e) > 0 {
+		t.Fatalf("refused: %v (floor still there: %v)", e[0]["message"], r.m.st.Homes[towerJob] != nil)
+	}
+	if r.m.st.Homes[towerJob] != nil || r.m.st.Jobs[towerJob] != nil {
+		t.Fatal("the floor is still there")
+	}
+	if r.m.st.TowerLegacy[towerJob] == 0 {
+		t.Fatal("legacy cancel not marked")
+	}
+	if led.items[7]["grade_aa_earth_block"] != 18 || led.items[7]["girder"] != 2 || led.items[7]["snail"] != 24 || led.items[9]["general_building_permit"] != 1 {
+		t.Fatalf("refunds: %v", led.items)
+	}
+	if rf := refundsTo(drain(bo)); len(rf) != 1 || rf[0]["items"].(map[string]any)["general_building_permit"] != float64(1) {
+		t.Fatalf("friend refund message: %v", rf)
+	}
+}
+
+func TestTowerFloorLegacyAttributionCases(t *testing.T) {
+	cases := []struct {
+		name      string
+		got       map[string]int64
+		gave      map[int64]map[string]int64
+		per       []projContrib
+		wantOK    bool
+		wantItems map[int64]map[string]int64
+	}{
+		{
+			name:      "friend_alone_unrecorded",
+			got:       map[string]int64{"r1710": 4},
+			per:       []projContrib{{ID: 9, Name: "Bo", Cost: 3200}},
+			wantOK:    true,
+			wantItems: map[int64]map[string]int64{9: {"beam": 4}},
+		},
+		{
+			name:      "owner_solo_plus_friend_recorded",
+			got:       map[string]int64{"r1707": 10, "r1710": 4},
+			gave:      map[int64]map[string]int64{9: {"beam": 4}},
+			per:       []projContrib{{ID: 9, Name: "Bo", Cost: 3200}},
+			wantOK:    true,
+			wantItems: map[int64]map[string]int64{7: {"grade_aa_earth_block": 10}, 9: {"beam": 4}},
+		},
+		{
+			name:      "owner_solo_plus_friend_permit_unique",
+			got:       map[string]int64{"r1710": 2, "r1807": 1},
+			per:       []projContrib{{ID: 9, Name: "Bo", Cost: 500}},
+			wantOK:    true,
+			wantItems: map[int64]map[string]int64{7: {"beam": 2}, 9: {"general_building_permit": 1}},
+		},
+		{
+			name:      "friend_permit_plus_owner_work_unique",
+			got:       map[string]int64{"r1807": 1, "r1709": 10},
+			per:       []projContrib{{ID: 9, Name: "Bo", Cost: 500}, {ID: 7, Name: "Ada", Cost: 230}},
+			wantOK:    true,
+			wantItems: map[int64]map[string]int64{9: {"general_building_permit": 1}},
+		},
+		{
+			name:      "friend_only_worked_owner_permit_solo",
+			got:       map[string]int64{"r1807": 1, "r1709": 10},
+			per:       []projContrib{{ID: 9, Name: "Bo", Cost: 230}},
+			wantOK:    true,
+			wantItems: map[int64]map[string]int64{7: {"general_building_permit": 1}},
+		},
+		{
+			name:   "ambiguous_snails_vs_work",
+			got:    map[string]int64{"r1712": 23, "r1709": 10},
+			per:    []projContrib{{ID: 7, Name: "Ada", Cost: 230}, {ID: 9, Name: "Bo", Cost: 230}},
+			wantOK: false,
+		},
+		{
+			name:      "two_friends_and_owner_unique",
+			got:       map[string]int64{"r1807": 1, "r1710": 1, "r1708": 1},
+			per:       []projContrib{{ID: 9, Name: "Bo", Cost: 500}, {ID: 11, Name: "Cy", Cost: 800}, {ID: 7, Name: "Ada", Cost: 1500}},
+			wantOK:    true,
+			wantItems: map[int64]map[string]int64{7: {"girder": 1}, 9: {"general_building_permit": 1}, 11: {"beam": 1}},
+		},
+		{
+			name:   "two_friends_ambiguous",
+			got:    map[string]int64{"r1707": 10, "r1708": 1},
+			per:    []projContrib{{ID: 9, Name: "Bo", Cost: 1500}, {ID: 11, Name: "Cy", Cost: 1500}},
+			wantOK: false,
+		},
+		{
+			name:   "mismatched_per_exceeds_floor",
+			got:    map[string]int64{"r1807": 1},
+			per:    []projContrib{{ID: 9, Name: "Bo", Cost: 900}},
+			wantOK: false,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			led := newFakeProjectLedger()
+			r := newHomeProjRig(t, "", led, time.Unix(1_700_000_000, 0))
+			owner := r.player(7, "Ada", "TOWER_7_2")
+			r.do(owner, map[string]any{"t": "project_home", "token": towerToken(7, 7, towerJob, 3, nil, r.now)})
+			row := r.m.st.Jobs[towerJob]
+			row.Recorded = false
+			row.Got = tc.got
+			row.Gave = tc.gave
+			row.Per = []projPhaseRec{{Mine: tc.per}}
+			drain(owner)
+			r.do(owner, map[string]any{"t": "project_home_drop", "job": towerJob})
+			r.settle()
+			errs := kinds(drain(owner), "error")
+			if !tc.wantOK {
+				if len(errs) != 1 || errs[0]["message"] != projectTextTowerLegacy || r.m.st.Homes[towerJob] == nil {
+					t.Fatalf("expected legacy refusal, got errs=%v home=%v", errs, r.m.st.Homes[towerJob] != nil)
+				}
+				return
+			}
+			if len(errs) != 0 || r.m.st.Homes[towerJob] != nil {
+				t.Fatalf("unexpected refusal: errs=%v home=%v", errs, r.m.st.Homes[towerJob] != nil)
+			}
+			if len(led.items) != len(tc.wantItems) {
+				t.Fatalf("refunded players: got %v, want %v", led.items, tc.wantItems)
+			}
+			for pid, want := range tc.wantItems {
+				got := led.items[pid]
+				if len(got) != len(want) {
+					t.Fatalf("player %d: got %v, want %v", pid, got, want)
+				}
+				for k, n := range want {
+					if got[k] != n {
+						t.Fatalf("player %d item %s: got %d, want %d", pid, k, got[k], n)
+					}
+				}
+			}
+		})
 	}
 }

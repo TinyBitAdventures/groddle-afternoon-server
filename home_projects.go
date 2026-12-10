@@ -58,7 +58,7 @@ package main
 // under construction away: js/home-tower.js cancelExpansion), and until then the job's id is
 // remembered (TowerCancels), so a token signed from the owner's save before it was stored
 // opens nothing. Refused while a give is still with the ledger, once the floor is built, and for
-// a floor whose items from before this record were given by others too.
+// a floor from before this record whose unrecorded items still cannot be uniquely attributed from Per.
 //
 // Client to server:
 //
@@ -487,8 +487,9 @@ func (m *projects) towerCancel(cl *Client, id string, j *projJob) {
 
 // towerRefunds is what goes back to each player when a Tower floor is cancelled: what each put in
 // here by class ("$" currants), never more than the floor holds. A floor made before the record
-// kept (items in it nobody is recorded for, not Recorded) gives the rest to the owner, unless
-// someone else put anything in, when it cannot be told whose they were (false).
+// kept (items in it nobody is recorded for, not Recorded) attributes the unrecorded remainder from
+// Per's base costs whenever that uniquely names each giver (#1135), and refuses only when whose
+// they were still cannot be told (false).
 func (m *projects) towerRefunds(j projJob, r *projRow) (map[int64]map[string]int64, bool) {
 	out := map[int64]map[string]int64{}
 	if r == nil {
@@ -496,12 +497,35 @@ func (m *projects) towerRefunds(j projJob, r *projRow) (map[int64]map[string]int
 	}
 	cls, _ := m.t.class(j, 0)
 	holds := map[string]int64{}
+	unitCost := map[string]int64{}
+	var workCost, workUnitCost int64
+	workMixed := false
 	for _, q := range cls.Reqs {
+		n := r.Got[q.ID]
 		switch q.Type {
 		case "item":
-			holds[q.C] += r.Got[q.ID]
+			holds[q.C] += n
+			if unitCost[q.C] == 0 {
+				unitCost[q.C] = q.Cost
+			} else if unitCost[q.C] != q.Cost {
+				unitCost[q.C] = -1
+			}
 		case "currants":
-			holds["$"] += r.Got[q.ID]
+			holds["$"] += n
+			if unitCost["$"] == 0 {
+				unitCost["$"] = q.Cost
+			} else if unitCost["$"] != q.Cost {
+				unitCost["$"] = -1
+			}
+		case "work":
+			if n > 0 {
+				workCost += n * q.Cost
+				if workUnitCost == 0 {
+					workUnitCost = q.Cost
+				} else if workUnitCost != q.Cost {
+					workMixed = true
+				}
+			}
 		}
 	}
 	players := make([]int64, 0, len(r.Gave))
@@ -536,23 +560,251 @@ func (m *projects) towerRefunds(j projJob, r *projRow) (map[int64]map[string]int
 	if !rest || r.Recorded {
 		return out, true
 	}
-	for _, rec := range r.Per {
+	extra, ok := legacyTowerAttribution(j.Owner, holds, left, unitCost, workCost, workUnitCost, workMixed, out, r.Per)
+	if !ok {
+		return nil, false
+	}
+	for p, bag := range extra {
+		for k, n := range bag {
+			if n <= 0 {
+				continue
+			}
+			if out[p] == nil {
+				out[p] = map[string]int64{}
+			}
+			out[p][k] += n
+		}
+	}
+	return out, true
+}
+
+type legacyItem struct {
+	key   string
+	count int64
+	cost  int64
+}
+
+type legacyNeed struct {
+	player int64
+	cost   int64
+}
+
+func copyCounts(in map[string]int64) map[string]int64 {
+	out := map[string]int64{}
+	for k, n := range in {
+		if n > 0 {
+			out[k] = n
+		}
+	}
+	return out
+}
+
+// legacyTowerAttribution attributes unrecorded items (left) on a pre-12-05 Tower floor from each
+// contributor's base cost in Per minus their already-recorded gives (out). Returns (extra, true)
+// only when there is a single valid assignment of the unrecorded items (and any work) to players;
+// returns (nil, false) when two or more assignments fit or the costs do not reconcile (#1135).
+func legacyTowerAttribution(owner int64, holds, left, unitCost map[string]int64, workCost, workUnitCost int64, workMixed bool, out map[int64]map[string]int64, per []projPhaseRec) (map[int64]map[string]int64, bool) {
+	perCost := map[int64]int64{}
+	hasOther := false
+	for _, rec := range per {
 		for _, c := range rec.Mine {
-			if c.ID != j.Owner && c.Cost > 0 {
-				return nil, false
+			if c.Cost > 0 {
+				perCost[c.ID] += c.Cost
+				if c.ID != owner {
+					hasOther = true
+				}
 			}
 		}
 	}
-	for k, n := range left {
-		if n <= 0 {
+	// No friend contributed on the shared server: every unrecorded item is the owner's.
+	if !hasOther {
+		return map[int64]map[string]int64{owner: copyCounts(left)}, true
+	}
+	for k, n := range holds {
+		if n > 0 && unitCost[k] <= 0 {
+			return nil, false
+		}
+	}
+	if workCost > 0 && (workMixed || workUnitCost <= 0) {
+		return nil, false
+	}
+	outCost := map[int64]int64{}
+	for p, bag := range out {
+		for k, n := range bag {
+			if n > 0 {
+				outCost[p] += n * unitCost[k]
+			}
+		}
+	}
+	var friends []legacyNeed
+	var friendsSum int64
+	for p, pc := range perCost {
+		if p == owner {
 			continue
 		}
-		if out[j.Owner] == nil {
-			out[j.Owner] = map[string]int64{}
+		rem := pc - outCost[p]
+		if rem < 0 {
+			return nil, false
 		}
-		out[j.Owner][k] += n
+		if rem > 0 {
+			friends = append(friends, legacyNeed{player: p, cost: rem})
+			friendsSum += rem
+		}
 	}
-	return out, true
+	// Every friend's Per cost is already accounted for in Gave: the rest is the owner's.
+	if len(friends) == 0 {
+		return map[int64]map[string]int64{owner: copyCounts(left)}, true
+	}
+	var leftCost int64
+	var items []legacyItem
+	for k, n := range left {
+		if n > 0 {
+			leftCost += n * unitCost[k]
+			items = append(items, legacyItem{key: k, count: n, cost: unitCost[k]})
+		}
+	}
+	ownerTarget := (leftCost + workCost) - friendsSum
+	if ownerTarget < 0 {
+		return nil, false
+	}
+	if ownerRem := perCost[owner] - outCost[owner]; ownerRem > ownerTarget {
+		return nil, false
+	}
+	// One friend accounts for all unrecorded items and work (#1135).
+	if len(friends) == 1 && ownerTarget == 0 {
+		return map[int64]map[string]int64{friends[0].player: copyCounts(left)}, true
+	}
+	sort.Slice(items, func(a, b int) bool {
+		if items[a].cost != items[b].cost {
+			return items[a].cost > items[b].cost
+		}
+		return items[a].key < items[b].key
+	})
+	buckets := make([]legacyNeed, 0, len(friends)+1)
+	buckets = append(buckets, friends...)
+	if ownerTarget > 0 {
+		buckets = append(buckets, legacyNeed{player: owner, cost: ownerTarget})
+	}
+	sort.Slice(buckets, func(a, b int) bool {
+		if buckets[a].cost != buckets[b].cost {
+			return buckets[a].cost < buckets[b].cost
+		}
+		return buckets[a].player < buckets[b].player
+	})
+	return solveUniqueLegacy(items, buckets, workCost, workUnitCost)
+}
+
+func solveUniqueLegacy(items []legacyItem, buckets []legacyNeed, workCost, workUnitCost int64) (map[int64]map[string]int64, bool) {
+	const maxSteps = 50000
+	m, k := len(items), len(buckets)
+	remCount := make([]int64, m)
+	for i, it := range items {
+		remCount[i] = it.count
+	}
+	cur := make([][]int64, k)
+	sol := make([][]int64, k)
+	for b := range cur {
+		cur[b] = make([]int64, m)
+		sol[b] = make([]int64, m)
+	}
+	found := 0
+	steps := 0
+	aborted := false
+
+	validWork := func(w, workLeft int64) bool {
+		if w < 0 || w > workLeft {
+			return false
+		}
+		if workCost == 0 {
+			return w == 0
+		}
+		return w%workUnitCost == 0
+	}
+
+	var fillBucket func(b int, workLeft int64)
+	var fillItem func(b, i int, need, workLeft int64, avail []int64)
+
+	fillBucket = func(b int, workLeft int64) {
+		if found >= 2 || aborted {
+			return
+		}
+		if b == k-1 {
+			var remItemCost int64
+			for i, it := range items {
+				remItemCost += remCount[i] * it.cost
+			}
+			w := buckets[b].cost - remItemCost
+			if w != workLeft || !validWork(w, workLeft) {
+				return
+			}
+			copy(cur[b], remCount)
+			found++
+			if found == 1 {
+				for j := range cur {
+					copy(sol[j], cur[j])
+				}
+			}
+			return
+		}
+		avail := make([]int64, m+1)
+		for i := m - 1; i >= 0; i-- {
+			avail[i] = avail[i+1] + remCount[i]*items[i].cost
+		}
+		fillItem(b, 0, buckets[b].cost, workLeft, avail)
+	}
+
+	fillItem = func(b, i int, need, workLeft int64, avail []int64) {
+		if found >= 2 || aborted {
+			return
+		}
+		steps++
+		if steps > maxSteps {
+			aborted = true
+			return
+		}
+		if i == m {
+			if !validWork(need, workLeft) {
+				return
+			}
+			fillBucket(b+1, workLeft-need)
+			return
+		}
+		cost := items[i].cost
+		maxTake := min(remCount[i], need/cost)
+		var minTake int64
+		if shortfall := need - workLeft - avail[i+1]; shortfall > 0 {
+			minTake = (shortfall + cost - 1) / cost
+		}
+		if minTake > maxTake {
+			return
+		}
+		for t := minTake; t <= maxTake; t++ {
+			cur[b][i] = t
+			remCount[i] -= t
+			fillItem(b, i+1, need-t*cost, workLeft, avail)
+			remCount[i] += t
+			if found >= 2 || aborted {
+				return
+			}
+		}
+	}
+
+	fillBucket(0, workCost)
+	if aborted || found != 1 {
+		return nil, false
+	}
+	extra := map[int64]map[string]int64{}
+	for b, bk := range buckets {
+		for i, it := range items {
+			if n := sol[b][i]; n > 0 {
+				if extra[bk.player] == nil {
+					extra[bk.player] = map[string]int64{}
+				}
+				extra[bk.player][it.key] += n
+			}
+		}
+	}
+	return extra, true
 }
 
 // homeReward adds to a restoration's project_reward who owns it and whether this share was philanthropic.
