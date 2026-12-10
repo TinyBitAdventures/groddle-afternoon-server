@@ -270,6 +270,20 @@ func dropIndoors(street string) bool {
 	return towerOwner(street) > 0
 }
 
+// #1136 (ours, Austin 2026-12-10: attic stacks are owner-only, like furniture): in a house
+// (HOUSE_<owner> or HOUSE_<owner>_<floor>, house-relative x >= 0), the attic floor sits at y 153
+// (home-wallpaper.js atticFloorY: atticBottom 188 - atticPlatform 35), under the roof (<= -16) and
+// above the room ceiling (207; jumping ceiling float drops stay >= 197).
+const (
+	houseAtticTop    = 0.0
+	houseAtticBottom = 188.0
+)
+
+func houseAtticStack(street string, x, y float64) bool {
+	owner, _ := houseFloorOwner(street)
+	return owner > 0 && x >= 0 && y >= houseAtticTop && y < houseAtticBottom
+}
+
 // dropSiteStreet is a street as the site is told it.
 func dropSiteStreet(street string) string {
 	if dropHomeOwner(street) > 0 {
@@ -1227,6 +1241,11 @@ func (m *drops) pickupFrame(cl *Client, frame json.RawMessage) {
 	// (rare_item canPickup, antique_spigot.js 326-334; onContainerChanged 345-357 sets owner_id).
 	if m.rareOf(s) && s.By != cl.ID() {
 		m.refusePick(cl, s.ID, "rare", pickTextRare)
+		return
+	}
+	// #1136: stacks in a house's attic are owner-only, like furniture (Austin 2026-12-10).
+	if houseAtticStack(s.Street, s.X, s.Y) && cl.ID() != dropHomeOwner(s.Street) {
+		m.refusePick(cl, s.ID, "locked", pickTextLocked)
 		return
 	}
 	// #891: note.js canPickup 200-207: a note stays on a greeting location's street for new players.

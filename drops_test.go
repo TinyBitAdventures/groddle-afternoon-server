@@ -1282,3 +1282,109 @@ func TestTheOwnersJoinAlwaysAsksForMovedStacks(t *testing.T) {
 		t.Fatalf("a visitor within the minute does not ask again: %v", r.site.asked)
 	}
 }
+
+// #1136 (Austin 2026-12-10: "Make attic stacks owner-only, like furniture") + R78:
+// a shared stack in a house's attic (HOUSE_<owner> or HOUSE_<owner>_<floor>, house-relative x >= 0,
+// y in [0, 188)) is refused to visitors ("locked"), allowed to the owner, and every other street id
+// and non-attic coordinate (room floor, furniture, ceiling float, back yard, roof, home street,
+// Tower floors, public streets) keeps normal pickup.
+func TestAtticStacksAreOwnerOnly(t *testing.T) {
+	r := newDropRig(t)
+	ada, bo := r.connect(7, "Ada"), r.connect(9, "Bo")
+	ox := 750.0
+	add := func(id, street string, x, y float64) {
+		r.m.addRow(dropRow{ID: id, Street: street, C: "apple", N: 3, X: x, Y: y, By: 7, Name: "Ada", At: r.now.Unix()})
+	}
+
+	// Ground floor attic (y 153, inside house x >= 0): visitor refused, owner allowed.
+	add("drop-000000000000aa01", "HOUSE_7", 300, 153)
+	r.at(bo, "HOUSE_7", ox+300, 220)
+	drain(bo)
+	r.do(bo, map[string]any{"t": "ground_pickup", "id": "drop-000000000000aa01", "ox": ox})
+	r.settle()
+	got := pick(t, drain(bo), "ground_taken")
+	if got["status"] != "refused" || got["why"] != "locked" || got["text"] != pickTextLocked {
+		t.Fatalf("visitor attic pickup: got %v", got)
+	}
+	if len(r.site.takes) != 0 {
+		t.Fatalf("refused attic pickup must not touch site ledger: %v", r.site.takes)
+	}
+
+	// Owner can pick up from their own attic (even from afar).
+	r.at(ada, "HOUSE_7", ox+300, 620)
+	drain(ada)
+	r.do(ada, map[string]any{"t": "ground_pickup", "id": "drop-000000000000aa01", "ox": ox})
+	r.settle()
+	if got := pick(t, drain(ada), "ground_taken"); got["status"] != "settled" {
+		t.Fatalf("owner attic pickup: got %v", got)
+	}
+
+	// Upper floor attic (HOUSE_7_1, HOUSE_7_2): visitor refused, owner allowed.
+	for i, st := range []string{"HOUSE_7_1", "HOUSE_7_2"} {
+		id := fmt.Sprintf("drop-000000000000aa1%d", i)
+		add(id, st, 300, 153)
+		r.at(bo, st, 300, 220)
+		drain(bo)
+		r.do(bo, map[string]any{"t": "ground_pickup", "id": id})
+		r.settle()
+		if got := pick(t, drain(bo), "ground_taken"); got["status"] != "refused" || got["why"] != "locked" {
+			t.Fatalf("visitor attic pickup on %s: got %v", st, got)
+		}
+		r.at(ada, st, 300, 620)
+		drain(ada)
+		r.do(ada, map[string]any{"t": "ground_pickup", "id": id})
+		r.settle()
+		if got := pick(t, drain(ada), "ground_taken"); got["status"] != "settled" {
+			t.Fatalf("owner attic pickup on %s: got %v", st, got)
+		}
+	}
+
+	// R78: every non-attic coordinate and every other street id the game produces stays pickable by visitors
+	// (Ada is away so her 100 px dropper guard does not apply).
+	r.at(ada, dropStreet, 900, 620)
+	drain(ada)
+	cases := []struct {
+		label  string
+		street string
+		sx, sy float64 // stack coords (house-relative for HOME_7 / HOUSE_7)
+		ox     float64
+		bx, by float64 // visitor world coords
+	}{
+		{"house room floor", "HOUSE_7", 300, 620, ox, ox + 300, 620},
+		{"house furniture/ceiling height", "HOUSE_7", 300, 207, ox, ox + 300, 320},
+		{"house ceiling float", "HOUSE_7", 300, 197, ox, ox + 300, 320},
+		{"house back yard ground", "HOUSE_7", -200, 680, ox, ox - 200, 680},
+		{"house back yard air at attic y", "HOUSE_7", -200, 153, ox, ox - 200, 250},
+		{"house plain roof", "HOUSE_7", 300, -16, ox, ox + 300, -16},
+		{"house roof top", "HOUSE_7", 300, -66, ox, ox + 300, -66},
+		{"upper floor room", "HOUSE_7_1", 300, 620, 0, 300, 620},
+		{"top floor room", "HOUSE_7_2", 300, 620, 0, 300, 620},
+		{"home street at attic y", "HOME_7", 300, 153, ox, ox + 300, 200},
+		{"home street ground", "HOME_7", 300, 620, ox, ox + 300, 620},
+		{"tower ground at attic y", "TOWER_7_0", 300, 153, 0, 300, 200},
+		{"tower top floor at attic y", "TOWER_7_9", 300, 153, 0, 300, 200},
+		{"public street at attic y", dropStreet, 300, 153, 0, 300, 200},
+	}
+	for i, tc := range cases {
+		id := fmt.Sprintf("drop-000000000000bb%02d", i)
+		add(id, tc.street, tc.sx, tc.sy)
+		r.at(bo, tc.street, tc.bx, tc.by)
+		drain(bo)
+		msg := map[string]any{"t": "ground_pickup", "id": id}
+		if tc.ox != 0 {
+			msg["ox"] = tc.ox
+		}
+		r.do(bo, msg)
+		r.settle()
+		if got := pick(t, drain(bo), "ground_taken"); got["status"] != "settled" {
+			t.Fatalf("%s (%s %.0f,%.0f): expected settled, got %v", tc.label, tc.street, tc.sx, tc.sy, got)
+		}
+	}
+
+	// R78: non-shared street ids (homes RH_HOME_*, apartments, treehouses, halls, instances) never match the attic rule.
+	for _, st := range []string{"RH_HOME_EXT", "RH_HOME_INT", "RH_HOME_APT", "RH_HOME_TREE", "APT_7", "TREE_7", "HALL_7", "PARTY_7", "QI_ROOM"} {
+		if houseAtticStack(st, 300, 153) {
+			t.Fatalf("non-house street %s must not match houseAtticStack", st)
+		}
+	}
+}
