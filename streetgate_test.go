@@ -109,8 +109,8 @@ func TestStreetGateCountsFromTheGamesData(t *testing.T) {
 	for _, why := range streetRefused {
 		n[why]++
 	}
-	// tools/build-realtime-streets.mjs: 1511 streets (with treeq's three treehouse quarters), 34 one-player instances and 7 held events, 5 quest rooms, no zone.
-	if len(streetIndex) != 1511 || n["template"] != 41 || n["quest"] != 5 || n["held"] != 0 || len(partyTemplates) != 8 {
+	// tools/build-realtime-streets.mjs: 1512 streets (with treeq's three treehouse quarters and Isalan Interval Quarter's 1300 block), 34 one-player instances and 7 held events, 5 quest rooms, no zone.
+	if len(streetIndex) != 1512 || n["template"] != 41 || n["quest"] != 5 || n["held"] != 0 || len(partyTemplates) != 8 {
 		t.Fatalf("index %d, refused %v, party templates %d", len(streetIndex), n, len(partyTemplates))
 	}
 	for _, tpl := range partyTemplates {

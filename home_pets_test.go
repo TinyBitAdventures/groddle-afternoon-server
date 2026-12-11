@@ -250,3 +250,23 @@ func TestPetsOnTheAlakol1200Block(t *testing.T) {
 		t.Fatalf("the 1100 block shows %v", got)
 	}
 }
+
+// Isalan Interval Quarter's 1300 block (2026-12-08) is a lot block from the data alone: animals let out
+// there are kept for it and seen by everyone on it, and not on the 1200 block next door.
+func TestPetsOnTheAlakol1300Block(t *testing.T) {
+	const block, next = "GQRII1300BLOCK1", "GQRII1200BLOCK1"
+	r := newPetsRig(t, "")
+	ada := joinAt(r.hub, 1, "Ada", block, 100, 900)
+	bo := joinAt(r.hub, 2, "Bo", block, 300, 900)
+	send(r.hub, ada, map[string]any{"t": "pets_put", "street": block, "rows": petRows(pig("a1", 3444, "wilbur"))})
+	if ok := lastOf(t, ada, "pets_put_ok"); ok["street"] != block {
+		t.Fatalf("kept on the 1300 block: %v", ok)
+	}
+	if seen := petsOwners(t, lastOf(t, bo, "pets")); len(seen[1]) != 1 || seen[1][0].(map[string]any)["name"] != "wilbur" {
+		t.Fatalf("Bo sees %v", seen)
+	}
+	cy := joinAt(r.hub, 3, "Cy", next, 900, 900)
+	if got := petsOwners(t, lastOf(t, cy, "pets")); len(got) != 0 {
+		t.Fatalf("the 1200 block shows %v", got)
+	}
+}
