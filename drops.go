@@ -728,7 +728,7 @@ func (m *drops) addRow(row dropRow) *groundStack {
 		m.byStreet[s.Street] = map[string]*groundStack{}
 	}
 	m.byStreet[s.Street][s.ID] = s
-	m.meltLater(s) // #1023: a Sno Cone melts 30 minutes after its drop (drops_cones.go)
+	m.meltLater(s) // #1023: a Sno Cone melts 30 minutes after its drop (drops_cones.go); #1194 a Cup of Water goes after 5 (drops_cups.go)
 	return s
 }
 
@@ -1465,6 +1465,10 @@ func (m *drops) sweep() {
 		// #891 (Austin 2026-12-02): a note left at someone's home stays there for visitors until someone,
 		// the owner most likely, picks it up (Glitch never cleared a location: the header).
 		if s.C == noteClass && dropHomeOwner(s.Street) > 0 {
+			continue
+		}
+		// #1194: a Cup of Water never goes back to a pack; its own timer takes it (drops_cups.go).
+		if s.C == cupOfWaterClass {
 			continue
 		}
 		if s.picking == 0 && !s.melting && now.Sub(s.At) >= dropKeep && dropHomeOwner(s.Street) != s.By {
