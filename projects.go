@@ -224,6 +224,7 @@ type projJob struct {
 	Exempt     bool           `json:"exempt,omitempty"`  // every player counts it built (js/street-jobs.js isJobBuilt: a subway street, a road from the start)
 	Hall       string         `json:"hall,omitempty"`    // a hall upgrade's hall job (kind "hallup", group_hall_upgrades.go)
 	After      string         `json:"after,omitempty"`   // and the upgrade it needs built first
+	Side       bool           `json:"side,omitempty"`    // a hall upgrade built beside the hall, not on it (the Library, group_hall_library.go): no level
 	Scale      float64        `json:"scale,omitempty"`   // a seasonal project's size, set once at its spawn (glitchmas_tree.go)
 }
 
@@ -889,6 +890,10 @@ func (m *projects) upgradeOn(street string) string {
 		job := m.t.Jobs[id]
 		if job.Kind != "hallup" {
 			return m.option(job, r.Option)
+		}
+		// The Library stands beside the hall (group_hall_library.go): the street's layout is its levels'.
+		if job.Side {
+			continue
 		}
 		if l := m.hallUpgradeLevel(id); l > level {
 			best, level = m.option(job, r.Option), l

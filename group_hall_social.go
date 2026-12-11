@@ -212,6 +212,7 @@ func (m *hallSocial) Register(r *Registry) {
 		}
 	})
 	r.GateJoin(m.roomGate)
+	r.GateJoin(m.libraryGate) // group_hall_library.go
 	r.OnConnect(m.connected)
 	r.OnDisconnect(m.disconnected)
 	r.OnShutdown(func() { m.save() }) // group_hall_social_persist.go
@@ -463,6 +464,9 @@ func (m *hallSocial) sendStreets(msg any, streets ...string) {
 	told := map[int64]bool{}
 	for _, s := range streets {
 		names := []string{s}
+		if s == "" {
+			continue
+		}
 		if len(s) > 1 && (s[0] == 'G' || s[0] == 'L') && !strings.HasPrefix(s, hallClubPrefix) {
 			names = []string{"G" + s[1:], "L" + s[1:]}
 		}
@@ -545,7 +549,7 @@ func hallNoteService(h *Hub, body []byte) (int, any) {
 		return hallFeaturesOffAnswer()
 	}
 	var c hallNoteCall
-	if json.Unmarshal(body, &c) != nil || c.Group <= 0 || !hallJobRe.MatchString(c.Job) || (c.Kind != "decor" && c.Kind != "shop" && c.Kind != "cabinet" && c.Kind != "") {
+	if json.Unmarshal(body, &c) != nil || c.Group <= 0 || !hallJobRe.MatchString(c.Job) || (c.Kind != "decor" && c.Kind != "shop" && c.Kind != "cabinet" && c.Kind != "library" && c.Kind != "") {
 		return http.StatusBadRequest, map[string]string{"status": "bad"}
 	}
 	h.mu.Lock()
@@ -570,6 +574,9 @@ func hallNoteService(h *Hub, body []byte) (int, any) {
 		m.sendStreets(map[string]any{"t": "hall_shop", "job": c.Job, "group": c.Group, "uid": c.UID}, frontStreets(job)...)
 	case "cabinet":
 		m.sendStreets(map[string]any{"t": "hall_cabinet", "job": c.Job, "group": c.Group}, hallRoomStreet(c.Job))
+	case "library":
+		// group_hall_library.go: a book shelved or taken out, a bay named; the room and the hall street see it.
+		m.sendStreets(map[string]any{"t": "hall_library", "job": c.Job, "group": c.Group}, hallLibStreet(c.Job), job.Street)
 	}
 	return http.StatusOK, map[string]string{"status": "ok"}
 }

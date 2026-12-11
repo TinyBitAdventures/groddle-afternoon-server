@@ -210,6 +210,7 @@ var deliveries = map[string]delivery{
 	"hall_goal_said":         {deliverAnswer, "the answer to this socket's own request, decided in the same moment in the hub: a page that lost its socket asks again (or the act did nothing); a give's spend is the ledger's, given back when it never answered", ""},
 	"hall_goals":             {deliverAnswer, "the answer to this socket's own hall_goals_sync, and a refresh to its group's watchers; a page that lost its socket syncs again on hello", ""},
 	"hall_given":             {deliverGame, "a step of a game under way, to those in it; a racer who drops has the module's grace to come back, and the end is owed (race_end) or acked (crown_reward, mayhem_reward)", ""},
+	"hall_library":           {deliverStreet, "what a street shows; the Library's shelves are the site's and the page reads them again on its next join", ""},
 	"hall_lost":              {deliverGame, "a step of a game under way, to those in it; a racer who drops has the module's grace to come back, and the end is owed (race_end) or acked (crown_reward, mayhem_reward)", ""},
 	"hall_extra":             {deliverSite, "a nudge that a group's bank, hopper or crest changed; all three are kept at the site (src/HallExtras.php) and the page reads them again when it next opens them", ""},
 	"hall_open":              {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
