@@ -61,19 +61,34 @@ var snoCones = map[string]bool{
 	"sno_cone_red": true, "sno_cone_purple": true, "sno_cone_rainbow": true,
 }
 
-// meltLater starts a cone's melt timer from its drop time (addRow: a drop, a load, a refresh).
+// meltLater starts a cone's melt timer, or a Cup of Water's destroy timer (drops_cups.go), from its drop
+// time (addRow: a drop, a load, a refresh). One past its time already (a load after a restart) goes now.
 func (m *drops) meltLater(s *groundStack) {
-	if !snoCones[s.C] {
+	after, _, ok := groundTimer(s.C)
+	if !ok {
 		return
 	}
-	m.meltIn(s, max(0, s.At.Add(snoConeMelt).Sub(m.h.Now())))
+	m.meltIn(s, max(0, s.At.Add(after).Sub(m.h.Now())))
+}
+
+// groundTimer is how long after its drop a class's timer takes it off the ground, and the ground_gone
+// why it goes with: a Sno Cone's onMelt (30 minutes, "melted") or a Cup of Water's destroy (5 minutes,
+// "destroyed").
+func groundTimer(c string) (time.Duration, string, bool) {
+	switch {
+	case snoCones[c]:
+		return snoConeMelt, "melted", true
+	case c == cupOfWaterClass:
+		return cupOfWaterGone, "destroyed", true
+	}
+	return 0, "", false
 }
 
 func (m *drops) meltIn(s *groundStack, d time.Duration) {
 	m.h.After(d, func() { m.melt(s) })
 }
 
-// melt is onMelt: the cone is gone for everyone.
+// melt is onMelt (or a cup's destroy): the stack is gone for everyone.
 func (m *drops) melt(s *groundStack) {
 	if m.stacks[s.ID] != s || m.site == nil {
 		return
@@ -82,7 +97,8 @@ func (m *drops) melt(s *groundStack) {
 		m.meltIn(s, snoConeMeltAgain)
 		return
 	}
-	m.consume(s, nil, "melted")
+	_, why, _ := groundTimer(s.C)
+	m.consume(s, nil, why)
 }
 
 func (m *drops) refuseBemoan(cl *Client, id, why, text string) {
