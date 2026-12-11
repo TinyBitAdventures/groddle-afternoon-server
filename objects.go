@@ -85,8 +85,8 @@ package main
 // everyone, on the street or off it (die 734-773: the dead trant class; wood_tree.js onDie: a
 // Patch and 25 Planks). A tree State then reads "poison": ms left and "by": who poured it, and
 // "dead": true once it died. A dead tree refuses every verb ("code":"dead") and never comes back
-// while the server runs: what grows in its plot is each player's own Patch, except on a street whose
-// Patches are shared (patches.go, -patches on): there killTree hands the plot to patches.adopt. The poisoner is credited the dead Wood Tree's 25 Planks (credits.go "take").
+// while the server runs: its plot is the street's shared Patch (patches.go, -patches on: every street
+// with shared trees since #1175, before only the 100 with soil), which killTree hands to patches.adopt. The poisoner is credited the dead Wood Tree's 25 Planks (credits.go "take").
 // A rooked tree at health 1 dies too (trants.js onRooked 1151); solo keeps it at 1.
 // The source's hourly neglect (onInterval 576-664: health falls every 15 to 120 minutes by
 // health_change_rate unless petted and watered in time, onMaturityCycle's 10-35% death roll at
@@ -740,7 +740,8 @@ func (o *objects) Register(r *Registry) {
 	r.OnLeave(o.leftStreet)
 	r.OnJoin(o.arriveAlone) // a Dust Trap sprung empty for a player alone (objects_dust_trap.go)
 	r.Provide("objects.treeClass", o.treeClass)
-	r.Provide("objects.treeSpot", o.treeSpot) // patches.go: a dead tree's tree:<i> plot stands where its tree does
+	r.Provide("objects.treeSpot", o.treeSpot)   // patches.go: a dead tree's tree:<i> plot stands where its tree does
+	r.Provide("objects.deadTrees", o.deadTrees) // patches.go adoptDead: the trees that died before their plots were shared (#1175)
 	r.Provide("objects.rookTree", o.rookTree)
 	r.Provide("objects.rookCreature", o.rookCreature)
 	r.Provide("objects.pigFood", o.pigFood)
@@ -758,6 +759,26 @@ func (o *objects) treeSpot(street, id string) (x, y float64, ok bool) {
 		return 0, 0, false
 	}
 	return spot.x, spot.y, true
+}
+
+// deadTrees is every shared tree on a street that died (its spot where its layout has it now), in
+// id order: patches.go adoptDead gives each its shared plot when the street's Patches became shared
+// after it died (#1175: before, only the 100 soil streets shared a dead tree's plot).
+func (o *objects) deadTrees(street string) []*objSpot {
+	o.resume()
+	var out []*objSpot
+	for id, ob := range o.streets[street] {
+		if !ob.dead || (ob.spot.kind != "tree" && ob.spot.kind != "wood") {
+			continue
+		}
+		spot := ob.spot
+		if now := o.spotOf(street, id); now != nil && (now.kind == "tree" || now.kind == "wood") {
+			spot = now
+		}
+		out = append(out, spot)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].id < out[j].id })
+	return out
 }
 
 // treeClass is the class of the tree an id names on a street ("" when it names no tree there, or a

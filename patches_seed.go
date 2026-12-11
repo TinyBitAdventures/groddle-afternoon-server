@@ -25,6 +25,9 @@ package main
 //   - A tree keeps its class, maturity, health and fruit (clamped to its capacity) and its last
 //     maturity roll, so it goes on growing on real time as the page would have grown it (the 400-cycle
 //     catch-up); today's tending is open; nobody owns a grown street tree (the source's rule).
+//   - #1175 (the trees round, site PatchPayout.php "round":"trees"): a dead street tree's plot (tree:<i>)
+//     on a street shared since for its trees alone lands where the street's tree died here too and
+//     nobody planted, tended or dug the shared plot (plantTreeSeed); else it is refunded as below.
 //   - A plot that is not a fresh Patch any more (someone planted there first), a Patch the layout no
 //     longer has or a street not shared, a tree that does not fit the soil (an Egg Plant only in a Dark
 //     Patch) or a Wood Tree cut to 0: the entry is refunded to its planter as grants (the bean, and the
@@ -138,6 +141,9 @@ func (g *patches) applySeeds(now int64) {
 
 // plantSeed puts one winner in its plot, or says why it can't.
 func (g *patches) plantSeed(s patchSeed, now int64) string {
+	if strings.HasPrefix(s.Key, "tree:") {
+		return g.plantTreeSeed(s, now)
+	}
 	st := g.w.streets[s.Street]
 	var spot *patchSpot
 	if st != nil {
@@ -158,8 +164,43 @@ func (g *patches) plantSeed(s patchSeed, now int64) string {
 	if p := g.plots[s.Street][s.Key]; p != nil && !p.fresh() {
 		return "taken"
 	}
+	return g.seedInto(s, freshPatchPlot(spot), now)
+}
+
+// plantTreeSeed is #1175's hand-over (Austin 2026-12-11, "shared Patches everywhere"; the safest
+// default, his call): a Seedling or tree a player grew in their own copy of a dead street tree's plot
+// (tree:<i>) on a street shared since, kept for everyone where the shared spot is free: the street's
+// tree there died on this server too (its plot is adopted now if it wasn't: adoptDead) and nobody has
+// planted it, tended it or dug it. Otherwise (the street's tree stands there, the save's death was its
+// own; someone planted there first; the soil does not fit) it is refunded to its planter.
+func (g *patches) plantTreeSeed(s patchSeed, now int64) string {
+	if !g.w.shared(s.Street) {
+		return "not shared"
+	}
+	g.adoptDead(s.Street)
+	p := g.plots[s.Street][s.Key]
+	switch {
+	case p == nil || !p.adopted:
+		return "the street's tree stands there"
+	case p.planted() || p.seed != nil || p.tree != nil || p.tender != 0 || len(p.diggers) > 0:
+		return "taken"
+	case (s.Tree == "trant_egg") != (p.kind == "patch_dark"):
+		return "does not fit the soil"
+	case s.Stage == "tree" && s.Tree == "wood_tree" && s.Maturity < 1:
+		return "a Wood Tree cut to 0"
+	}
+	np := freshPatchPlot(p.spot)
+	np.adopted = true
+	if why := g.seedInto(s, np, now); why != "" {
+		return why
+	}
+	g.broadcast(s.Street, []string{s.Key}, 0)
+	return ""
+}
+
+// seedInto plants a winner's Seedling or tree in p (a fresh plot of its spot) and keeps it as the street's.
+func (g *patches) seedInto(s patchSeed, p *pPlot, now int64) string {
 	clamp := func(t, lo, hi int64) int64 { return min(max(t, lo), hi) }
-	p := freshPatchPlot(spot)
 	if s.Stage == "seedling" {
 		planted := clamp(s.PlantedAt, 1, now)
 		if s.PlantedAt <= 0 {
