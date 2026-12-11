@@ -107,7 +107,10 @@ package main
 // Easy to change, named here (Austin's open calls, built with the plan's recommendations):
 //   - The shared streets: data/patches.json's "pilot", one data value. null (slice 3, Austin 2026-11-08:
 //     "all 100 streets", "no pilot: every street at once") shares every street laid out; a list (slice 1
-//     had Old Main Street, GM4103L52ID23) shares only those.
+//     had Old Main Street, GM4103L52ID23) shares only those. Since #1175 (Austin 2026-12-11, "shared
+//     Patches everywhere") the layout also has every street with shared trees (data/objects.json), most
+//     with no soil of their own, so a dead street tree's plot is everyone's on every street; a tree that
+//     died before its street was shared gets its plot at the street's next sync (adoptDead).
 //   - Poisoning: anyone with Botany, as the original (the page checks Botany and the guilt).
 //   - Growth at the original's (today's) speed: rules.timers and rules.chance, data.
 //   - Neglect off (G45); the per-player harvest limit on (rules.harvestLimit).
@@ -1117,6 +1120,10 @@ func (g *patches) handleSync(cl *Client, _ json.RawMessage) {
 		return
 	}
 	g.resume()
+	// #1175: the trees that died here before the street was shared get their shared plots now.
+	if made := g.adoptDead(street); len(made) > 0 {
+		g.broadcast(street, made, cl.ID())
+	}
 	now := g.nowMs()
 	keys := make([]string, 0, len(g.plots[street]))
 	for key, p := range g.plots[street] {
@@ -1782,11 +1789,20 @@ func (g *patches) release(who int64, street string) {
 // tree:<i> plot for everyone at once (its dead class, or a weedy Patch for a Wood Tree), where the
 // page draws it (the tree's x, its feet less 4: patches-feature adoptedPlan).
 func (g *patches) adopt(street string, tree *objSpot) {
+	if g.adoptSpot(street, tree) {
+		g.broadcast(street, []string{tree.id}, 0)
+		g.save()
+	}
+}
+
+// adoptSpot makes a dead street tree's shared plot; false when the street is not shared, the id is
+// not a street tree's or the plot is there already.
+func (g *patches) adoptSpot(street string, tree *objSpot) bool {
 	if tree == nil || !g.w.shared(street) || !strings.HasPrefix(tree.id, "tree:") {
-		return
+		return false
 	}
 	if p := g.plots[street][tree.id]; p != nil {
-		return
+		return false
 	}
 	class := tree.class + "_dead"
 	if tree.kind == "wood" || !deadTrants[class] {
@@ -1800,8 +1816,32 @@ func (g *patches) adopt(street string, tree *objSpot) {
 	}
 	g.plots[street][tree.id] = p
 	log.Printf("patches: the dead %s %s on %s is a shared %s plot", tree.class, tree.id, street, class)
-	g.broadcast(street, []string{tree.id}, 0)
-	g.save()
+	return true
+}
+
+// adoptDead gives every street tree that died before this street's Patches were shared its shared
+// plot (#1175, Austin 2026-12-11: "shared Patches everywhere"): until then a dead tree's plot was
+// shared only on the 100 soil streets, and elsewhere each save kept its own, so the server holds
+// dead trees there with no plot. Run when the street is synced (and before a seed lands), so the
+// first look after the switch already shows the one shared plot; the keys it made.
+func (g *patches) adoptDead(street string) []string {
+	if g.h == nil || !g.w.shared(street) {
+		return nil
+	}
+	fn, ok := g.h.ProvidedLocked("objects.deadTrees").(func(string) []*objSpot)
+	if !ok {
+		return nil
+	}
+	var made []string
+	for _, tree := range fn(street) {
+		if g.adoptSpot(street, tree) {
+			made = append(made, tree.id)
+		}
+	}
+	if len(made) > 0 {
+		g.save()
+	}
+	return made
 }
 
 // ---------------------------------------------------------------------------
