@@ -160,5 +160,6 @@ func (o *objects) dropStreet(street string) {
 		delete(o.guanoStop, street)
 	}
 	delete(o.captures, street)
+	delete(o.flies, street)
 	o.saveSoon()
 }
