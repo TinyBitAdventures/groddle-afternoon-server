@@ -21,6 +21,7 @@ import (
 // callers pass. A new kind passed to one, or a new such function, fails until it is named here (and
 // in deliveries).
 var deliveryDynamic = map[string][]string{
+	"balls.go frame":      {"ball_state", "ball_kicked"},
 	"buddies.go presence": {"buddy_online", "buddy_offline", "buddy_moved"},
 	"crowns.go stateJSON": {"crown_go", "crown_state", "crown_tag", "crown_lock"},
 	"mayhem.go stateJSON": {"mayhem_go", "mayhem_bump", "mayhem_state"},
