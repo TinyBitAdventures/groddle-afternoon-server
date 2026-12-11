@@ -181,12 +181,35 @@ func (r *patchRig) tree(cl *Client, key, bean string) *pTree {
 
 func TestPatchTheLayoutIsThePagesOwn(t *testing.T) {
 	w := patchWorldData
-	if len(w.streets) != 100 {
-		t.Fatalf("%d streets with Patches, want the plan's 100", len(w.streets))
+	// #1175 (Austin 2026-12-11, "shared Patches everywhere"): the plan's 100 soil streets and every
+	// street with a shared street tree (data/objects.json, its own row's or a built upgrade's), so the
+	// plot a dead street tree leaves is everyone's on every street.
+	if len(w.streets) != 812 {
+		t.Fatalf("%d streets with Patches, want 812 (the plan's 100 with soil, 712 for their trees alone)", len(w.streets))
 	}
-	n := 0
+	n, soil := 0, 0
 	for _, st := range w.streets {
 		n += len(st.spots)
+		if len(st.spots) > 0 {
+			soil++
+		}
+	}
+	if soil != 100 {
+		t.Fatalf("%d streets with soil, want the plan's 100", soil)
+	}
+	for street, spots := range sharedWorld.streets {
+		trees := false
+		for _, s := range spots {
+			trees = trees || s.kind == "tree" || s.kind == "wood"
+		}
+		for _, v := range sharedWorld.upgrades[street] {
+			for _, s := range v.spots {
+				trees = trees || s.kind == "tree" || s.kind == "wood"
+			}
+		}
+		if trees && !w.shared(street) {
+			t.Fatalf("%s has shared street trees but its dead trees' plots are not shared (#1175)", street)
+		}
 	}
 	if n != 188 {
 		t.Fatalf("%d plots, want 175 Patches + 8 Dark Patches + 5 dead trees", n)
@@ -196,8 +219,8 @@ func TestPatchTheLayoutIsThePagesOwn(t *testing.T) {
 		t.Fatalf("Old Main Street is %+v", st)
 	}
 	// Slice 3 (Austin 2026-11-08: "all 100 streets", "no pilot: every street at once"): no pilot list.
-	if w.pilot != nil || !w.shared(oldMainStreet) || !w.shared("GLI11B92BD71UJA") || !w.shared(pentalLeave) || w.shared("GLI2V0UN7RD1T2J") {
-		t.Fatalf("the pilot is %v, want none: every laid-out street shared", w.pilot)
+	if w.pilot != nil || !w.shared(oldMainStreet) || !w.shared("GLI11B92BD71UJA") || !w.shared(pentalLeave) || !w.shared("GLI2V0UN7RD1T2J") || !w.shared("GIFU9C04IE72O8K") {
+		t.Fatalf("the pilot is %v, want none: every laid-out street shared (Hechey Track and Xhola Mades for their trees, #1175)", w.pilot)
 	}
 	if b, err := loadPatchWorld([]byte(strings.Replace(string(patchesJSON), `"pilot":null`, `"pilot":["GM4103L52ID23"]`, 1))); err != nil || !b.shared(oldMainStreet) || b.shared(pentalLeave) {
 		t.Fatalf("a pilot list narrows it again: %v", err)

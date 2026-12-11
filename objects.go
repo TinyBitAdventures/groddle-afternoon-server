@@ -85,8 +85,8 @@ package main
 // everyone, on the street or off it (die 734-773: the dead trant class; wood_tree.js onDie: a
 // Patch and 25 Planks). A tree State then reads "poison": ms left and "by": who poured it, and
 // "dead": true once it died. A dead tree refuses every verb ("code":"dead") and never comes back
-// while the server runs: what grows in its plot is each player's own Patch, except on a street whose
-// Patches are shared (patches.go, -patches on): there killTree hands the plot to patches.adopt. The poisoner is credited the dead Wood Tree's 25 Planks (credits.go "take").
+// while the server runs: its plot is the street's shared Patch (patches.go, -patches on: every street
+// with shared trees since #1175, before only the 100 with soil), which killTree hands to patches.adopt. The poisoner is credited the dead Wood Tree's 25 Planks (credits.go "take").
 // A rooked tree at health 1 dies too (trants.js onRooked 1151); solo keeps it at 1.
 // The source's hourly neglect (onInterval 576-664: health falls every 15 to 120 minutes by
 // health_change_rate unless petted and watered in time, onMaturityCycle's 10-35% death roll at
@@ -220,7 +220,7 @@ var (
 	objIDRe  = regexp.MustCompile(`^(?:(rock|tree|pig|chicken|butterfly|batterfly|kitty|crab|dragon):(\d{1,2})|node:([a-z0-9_]{1,24}):(\d{1,2}))$`)
 	objVerbs = map[string]bool{"mine": true, "harvest": true, "pet": true, "water": true, "scrape": true, "scoop": true, "dig": true,
 		"poison": true, "antidote": true, "nibble": true, "feed": true, "eat": true, "squeeze": true, "massage": true, "milk": true, "incubate": true,
-		"wait": true, "food": true, "pocket": true, "flatter": true, "hug": true, "insult": true, "pinch": true, "name": true, "capture": true, "youth": true, "pickup": true, "dress": true, "trigger": true}
+		"wait": true, "food": true, "pocket": true, "flatter": true, "hug": true, "insult": true, "pinch": true, "name": true, "capture": true, "youth": true, "pickup": true, "dress": true, "trigger": true, "catch": true}
 	objPerks = map[string]bool{"luck": true, "expert": true, "whisperer": true, "paper8": true, "ak6": true, "sate": true, "guano1": true, "guano2": true, "ak5": true, "herd": true, "rube": true}
 )
 
@@ -235,6 +235,7 @@ var notReady = map[string]string{
 	"paper_tree":      "There's nothing to pick, cowboy!",               // paper_tree.js:252
 	"npc_salmon":      "The Salmon is gone. Another will turn up soon.", // js/resource-nodes.js (apiDelete on pocket)
 	"dust_trap":       "The Dust Trap is resetting.",                    // js/resource-nodes.js (the source's collision did nothing)
+	"npc_firefly":     fflyGoneText,                                     // objects_fireflies.go (the jar's catch: someone was first)
 	"rock":            "This is not the rock you are looking for.",      // include/mining.js:216
 	"tree":            "There's nothing to pick, cowboy.",               // include/trants.js:235
 }
@@ -702,10 +703,14 @@ type objects struct {
 	laidFor map[string]string
 	// harvests: each player's harvests of each street tree today (objects_harvests.go).
 	harvests harvestLog
+	// flies: each street's Fireflies let out of a jar, and the let-out and catch budget (objects_fireflies.go).
+	flies      map[string]*streetFlies
+	fflyLimits map[int64]*objBucket
 }
 
 func newObjects(h *Hub) Module {
 	o := &objects{h: h, w: sharedWorld, roll: rand.Float64, streets: map[string]map[string]*liveObj{}, limits: map[int64]*objBucket{}, bogs: map[int64]*bogRun{}, laidFor: map[string]string{},
+		flies: map[string]*streetFlies{}, fflyLimits: map[int64]*objBucket{},
 		dev: os.Getenv("GRODDLE_TREES_DEV") == "1", resumed: true}
 	o.initUses()
 	if o.path = statePath(objectsFileForTest, objectsFileFlag, "realtime-objects.json"); o.path != "" {
@@ -729,7 +734,12 @@ func (o *objects) Register(r *Registry) {
 	r.Handle("obj_note", o.handleNote) // a refused harvest whose fruit was already out of the pack (objects_harvests.go)
 	r.OnConnect(func(*Client) { o.resume() })
 	r.OnShutdown(func() { o.save() })
-	r.OnDisconnect(func(cl *Client) { delete(o.limits, cl.ID()); delete(o.uses.tools, cl.ID()) })
+	r.OnDisconnect(func(cl *Client) {
+		delete(o.limits, cl.ID())
+		delete(o.uses.tools, cl.ID())
+		delete(o.fflyLimits, cl.ID())
+	})
+	r.Handle("obj_ffly", o.kept(o.handleFirefly)) // a Firefly let out of a jar, or one caught (objects_fireflies.go, #930)
 	r.Handle("obj_mine", o.kept(o.handleMine))
 	r.Handle("obj_dig", o.kept(o.handleDig))
 	r.Handle("obj_dev", o.kept(o.pigDev))
@@ -740,7 +750,8 @@ func (o *objects) Register(r *Registry) {
 	r.OnLeave(o.leftStreet)
 	r.OnJoin(o.arriveAlone) // a Dust Trap sprung empty for a player alone (objects_dust_trap.go)
 	r.Provide("objects.treeClass", o.treeClass)
-	r.Provide("objects.treeSpot", o.treeSpot) // patches.go: a dead tree's tree:<i> plot stands where its tree does
+	r.Provide("objects.treeSpot", o.treeSpot)   // patches.go: a dead tree's tree:<i> plot stands where its tree does
+	r.Provide("objects.deadTrees", o.deadTrees) // patches.go adoptDead: the trees that died before their plots were shared (#1175)
 	r.Provide("objects.rookTree", o.rookTree)
 	r.Provide("objects.rookCreature", o.rookCreature)
 	r.Provide("objects.pigFood", o.pigFood)
@@ -758,6 +769,26 @@ func (o *objects) treeSpot(street, id string) (x, y float64, ok bool) {
 		return 0, 0, false
 	}
 	return spot.x, spot.y, true
+}
+
+// deadTrees is every shared tree on a street that died (its spot where its layout has it now), in
+// id order: patches.go adoptDead gives each its shared plot when the street's Patches became shared
+// after it died (#1175: before, only the 100 soil streets shared a dead tree's plot).
+func (o *objects) deadTrees(street string) []*objSpot {
+	o.resume()
+	var out []*objSpot
+	for id, ob := range o.streets[street] {
+		if !ob.dead || (ob.spot.kind != "tree" && ob.spot.kind != "wood") {
+			continue
+		}
+		spot := ob.spot
+		if now := o.spotOf(street, id); now != nil && (now.kind == "tree" || now.kind == "wood") {
+			spot = now
+		}
+		out = append(out, spot)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].id < out[j].id })
+	return out
 }
 
 // treeClass is the class of the tree an id names on a street ("" when it names no tree there, or a
@@ -1079,6 +1110,8 @@ func (o *objects) handleSync(cl *Client, frame json.RawMessage) {
 	// what grew, and the street's next tick is armed while someone stands on it.
 	o.guanoGrew(street, cl.ID())
 	o.armGuano(street)
+	// #930: a player coming onto a street of 50 or more Fireflies thins the let-out ones (objects_fireflies.go).
+	o.thinFlies(cl, street, spots)
 	ids := make([]string, 0, len(o.streets[street]))
 	for id := range o.streets[street] {
 		ids = append(ids, id)
@@ -1136,6 +1169,8 @@ func (o *objects) handleSync(cl *Client, frame json.RawMessage) {
 	// This player's harvests of this street's trees today (objects_harvests.go), so the menu's
 	// padlock is right after a reload or on another device.
 	o.harvestSnapshot(msg, cl.ID(), street)
+	// #930: the Fireflies let out of a jar here, [[n,x,y],…] (objects_fireflies.go).
+	msg["flies"] = o.fliesSnapshot(street)
 	o.h.SendLocked(cl, msg)
 }
 

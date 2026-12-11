@@ -304,6 +304,7 @@ var deliveries = map[string]delivery{
 	"obj_no":                 {deliverAnswer, "the answer to this socket's own request, decided in the same moment in the hub: a page that lost its socket asks again (or the act did nothing)", ""},
 	"obj_ok":                 {deliverAnswer, "the answer to this socket's own request, decided in the same moment in the hub: a page that lost its socket asks again (or the act did nothing)", ""},
 	"objs":                   {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
+	"obj_fflies":             {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"party":                  {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"party_activity":         {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"party_blowout":          {deliverGame, "a step of a game under way, to those in it; a racer who drops has the module's grace to come back, and the end is owed (race_end) or acked (crown_reward, mayhem_reward)", ""},
