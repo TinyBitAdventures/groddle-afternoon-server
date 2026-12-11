@@ -542,6 +542,7 @@ type hallNoteCall struct {
 	Rev   int64  `json:"rev"`
 	UID   int64  `json:"uid"`
 	Text  string `json:"text"`
+	Room  string `json:"room"` // a decor change's room: "" the Hall Room, "library" the Library's (group_hall_library.go)
 }
 
 func hallNoteService(h *Hub, body []byte) (int, any) {
@@ -569,6 +570,10 @@ func hallNoteService(h *Hub, body []byte) (int, any) {
 	m.note(c.Group, c.Text)
 	switch c.Kind {
 	case "decor":
+		if c.Room == hallLibUpgrade {
+			m.sendStreets(map[string]any{"t": "hall_decor", "job": c.Job, "rev": c.Rev, "room": hallLibUpgrade}, hallLibStreet(c.Job))
+			break
+		}
 		m.sendStreets(map[string]any{"t": "hall_decor", "job": c.Job, "rev": c.Rev}, hallRoomStreet(c.Job))
 	case "shop":
 		m.sendStreets(map[string]any{"t": "hall_shop", "job": c.Job, "group": c.Group, "uid": c.UID}, frontStreets(job)...)

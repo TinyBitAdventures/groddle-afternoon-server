@@ -145,6 +145,14 @@ func TestHallLibraryNoteReachesTheRoomAndTheStreet(t *testing.T) {
 	if len(kinds(drain(bo), "hall_library")) != 0 {
 		t.Fatal("the lot street heard the Library")
 	}
+	// A change to the Library's decor reaches the Library, not the Hall Room.
+	r.service(hallNoteService, map[string]any{"group": hsGroup, "job": hsJob, "kind": "decor", "rev": 3, "room": "library"})
+	if got := kinds(drain(ada), "hall_decor"); len(got) != 1 || got[0]["room"] != "library" || got[0]["rev"].(float64) != 3 {
+		t.Fatalf("library decor: %v", got)
+	}
+	if len(kinds(drain(cy), "hall_decor")) != 0 {
+		t.Fatal("the hall street heard the Library's decor")
+	}
 	b, _ := json.Marshal(map[string]any{"group": hsGroup, "job": hsJob, "kind": "nope"})
 	if code, _ := hallNoteService(r.hub, b); code != http.StatusBadRequest {
 		t.Fatalf("unknown kind: %d", code)
