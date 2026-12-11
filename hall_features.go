@@ -41,7 +41,7 @@ func hallShut(street, jobID string) bool {
 	if hallFeatures {
 		return false
 	}
-	if len(street) > 1 && (strings.HasPrefix(street[1:], hallRoomPrefix) || strings.HasPrefix(street, hallClubPrefix)) {
+	if len(street) > 1 && (strings.HasPrefix(street[1:], hallRoomPrefix) || strings.HasPrefix(street, hallClubPrefix) || strings.HasPrefix(street, hallLibPrefix)) {
 		return true
 	}
 	return hallStreetsHeld[jobID]

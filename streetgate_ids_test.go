@@ -64,9 +64,9 @@ func TestStreetGateTakesEveryStreetTheGameSends(t *testing.T) {
 	// tools/build-realtime-street-ids.mjs: the index less its 46 refused and 8 Party Space templates,
 	// 17 home scene keys (RH_HOME_EXT, RH_HOME_INT, RH_HOME_APT, RH_HOME_TREE, RH_HOME_FLOOR_1..2,
 	// RH_HOME_TOWER and RH_HOME_TOWER_0..9), 48 home ids (3 owners: street, 3 house floors, 10 Tower
-	// floors, apartment, treehouse), 10 hall rooms and 3 Bureaucratic Halls; every quarter block and
-	// group hall street must already be in the index (0 left over).
-	if n["index"] != len(streetIndex)-len(streetRefused)-len(partyTemplates) || n["home scene"] != 17 || n["home"] != 48 || n["hall room"] != 10 || n["bureaucratic hall"] != 3 || n["quarter"] != 0 || n["group hall"] != 0 {
+	// floors, apartment, treehouse), 20 hall rooms (10 HALLCLUB_ and 10 HALLLIB_, group_hall_library.go) and
+	// 3 Bureaucratic Halls; every quarter block and group hall street must already be in the index (0 left over).
+	if n["index"] != len(streetIndex)-len(streetRefused)-len(partyTemplates) || n["home scene"] != 17 || n["home"] != 48 || n["hall room"] != 20 || n["bureaucratic hall"] != 3 || n["quarter"] != 0 || n["group hall"] != 0 {
 		t.Fatalf("the game's ids by kind: %v", n)
 	}
 	for id, kind := range mintedInstanceIDs(t, r.hub) {

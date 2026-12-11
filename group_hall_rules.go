@@ -279,10 +279,10 @@ func (m *projects) released(a *hallAsk, ans hallAnswer) {
 	}
 }
 
-// hallWalkOut: everyone standing in hall jobID's street, machine room or Hall Room who may not now.
+// hallWalkOut: everyone standing in hall jobID's street, machine room, Hall Room or Library who may not now.
 func (m *projects) hallWalkOut(jobID string) {
 	job := m.t.Jobs[jobID]
-	streets := []string{hallRoomStreet(jobID)}
+	streets := []string{hallRoomStreet(jobID), hallLibStreet(jobID)}
 	if len(job.Street) > 1 {
 		streets = append(streets, "G"+job.Street[1:], "L"+job.Street[1:])
 	}

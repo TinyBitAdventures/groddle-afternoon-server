@@ -114,6 +114,13 @@ func (m *projects) hallGate(cl *Client, street string) (bool, string, string) {
 
 // hallRecheck: cl's groups list changed (channels.go): out of a hall they are no longer a member of.
 func (m *projects) hallRecheck(cl *Client) {
+	if lib, ok := strings.CutPrefix(cl.Street(), hallLibPrefix); ok { // group_hall_library.go: members only, open house or not
+		if why := m.libraryRefusal(cl, lib); why != "" {
+			m.h.leaveLocked(cl)
+			m.h.SendLocked(cl, map[string]any{"t": "hall_out", "job": lib, "text": why})
+		}
+		return
+	}
 	jobID := m.hallStreetJob(cl.Street())
 	if jobID == "" {
 		return
