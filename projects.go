@@ -226,6 +226,7 @@ type projJob struct {
 	After      string         `json:"after,omitempty"`   // and the upgrade it needs built first
 	Side       bool           `json:"side,omitempty"`    // a hall upgrade built beside the hall, not on it (the Library, group_hall_library.go): no level
 	Scale      float64        `json:"scale,omitempty"`   // a seasonal project's size, set once at its spawn (glitchmas_tree.go)
+	Tower      string         `json:"tower,omitempty"`   // an apartment tower's restoration: dormant until an admin starts it (apt_towers.go)
 }
 
 type projDropRow struct {
@@ -402,6 +403,8 @@ type projState struct {
 	// Tower floors started before gives were recorded from the start whose one refund the old way
 	// (the owner's start included) has happened: job -> when (Austin 2026-12-07, "legacy = once").
 	TowerLegacy map[string]int64 `json:"towerLegacy,omitempty"`
+	// Lane apttower: the apartment towers whose restoration an administrator started: tower -> when (apt_towers.go).
+	Towers map[string]int64 `json:"towers,omitempty"`
 }
 
 func newProjState() *projState {
@@ -757,7 +760,7 @@ func (m *projects) row(id string) *projRow {
 // gate: may this player put anything into job now? ("" when yes)
 func (m *projects) gate(cl *Client, jobID string) (projJob, string) {
 	job, ok := m.job(jobID)
-	if !ok {
+	if !ok || m.aptShut(job) { // apt_towers.go: a tower's restoration not started is no project
 		return job, projectTextNoJob
 	}
 	here := gStreet(cl.Street())
@@ -1760,6 +1763,9 @@ func (m *projects) sync(cl *Client, frame json.RawMessage) {
 	if cl.Street() != "" {
 		jobs := map[string]any{}
 		for _, id := range m.offer[gStreet(cl.Street())] {
+			if m.aptShut(m.t.Jobs[id]) {
+				continue // apt_towers.go: not started, offered nowhere
+			}
 			jobs[id] = m.rowJSON(id, m.st.Jobs[id], cl.ID())
 		}
 		for _, id := range m.homeOffer(cl.Street()) {
