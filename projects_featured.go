@@ -155,7 +155,7 @@ func (m *projects) registerFeatured(r *Registry) {
 // featuredOK: may jobID be featured (an open shared street project)?
 func (m *projects) featuredOK(jobID string) bool {
 	job, ok := m.t.Jobs[jobID]
-	if !ok || job.Built || job.Exempt || len(job.Phases) == 0 || (job.Kind != "street" && job.Kind != "upgrade") {
+	if !ok || job.Built || job.Exempt || len(job.Phases) == 0 || (job.Kind != "street" && job.Kind != "upgrade") || m.aptShut(job) {
 		return false
 	}
 	if r := m.st.Jobs[jobID]; r != nil && r.Done > 0 {

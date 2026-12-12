@@ -160,7 +160,7 @@ func (h *Hub) ConnectWeb(c Claims) *Client {
 	h.off[c.Sub] = c.Off
 	h.inputAt[c.Sub] = h.now()
 	h.applyModClaimLocked(c.Sub, c.Mod, c.Iat) // moderation.go
-	h.queueLocked(cl, map[string]any{"t": "hello", "you": map[string]any{"id": cl.id, "name": cl.name}, "web": true, "off": c.Off, "halls": hallFeatures, "hallExtras": hallExtras && hallFeatures})
+	h.queueLocked(cl, map[string]any{"t": "hello", "you": map[string]any{"id": cl.id, "name": cl.name}, "web": true, "off": c.Off, "halls": hallFeatures, "hallExtras": hallExtras && hallFeatures, "aptTowers": aptTowersOfHub(h)})
 	for _, fn := range h.onWeb {
 		fn(cl, "connect")
 	}

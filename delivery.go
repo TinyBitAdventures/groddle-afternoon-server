@@ -345,6 +345,7 @@ var deliveries = map[string]delivery{
 	"presence_gone":          {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"presence_up":            {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"presence_you":           {deliverAnswer, "the answer to this socket's own request, decided in the same moment in the hub: a page that lost its socket asks again (or the act did nothing)", ""},
+	"apt_towers":             {deliverStreet, "what every street shows (the apartment towers an admin started, apt_towers.go); the next hello says it again", ""},
 	"project_built":          {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"project_expired":        {deliverAcked, "kept by its module until project_ack after the save, sent again on connect", ""},
 	"project_featured":       {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},

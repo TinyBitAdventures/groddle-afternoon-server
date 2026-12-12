@@ -29,7 +29,7 @@ import (
 //
 // Server to client:
 //
-//	{"t":"hello","you":{"id":7,"name":"Ada"},"cone":true,"wait":34400,"halls":true,"hallExtras":false}  cone only for a player under the cone of silence;
+//	{"t":"hello","you":{"id":7,"name":"Ada"},"cone":true,"wait":34400,"halls":true,"hallExtras":false,"aptTowers":[]}  cone only for a player under the cone of silence;
 //	                                                    wait: ms a shared act's answer can take at worst (ledger.go actAnswerWait);
 //	                                                    halls: the group hall work is on (hall_features.go; false: the game turns its own off)
 //	{"t":"cone","on":false}                             the site lifted or laid the cone since hello
@@ -317,7 +317,7 @@ func (h *Hub) Connect(c Claims) *Client {
 	h.inputAt[c.Sub] = h.now()
 	h.setConeLocked(c.Sub, c.Cone, c.Iat)
 	h.applyModClaimLocked(c.Sub, c.Mod, c.Iat) // moderation.go
-	hello := map[string]any{"t": "hello", "you": map[string]any{"id": cl.id, "name": cl.name}, "off": c.Off, "wait": actAnswerWait().Milliseconds(), "look": true, "halls": hallFeatures, "hallExtras": hallExtras && hallFeatures}
+	hello := map[string]any{"t": "hello", "you": map[string]any{"id": cl.id, "name": cl.name}, "off": c.Off, "wait": actAnswerWait().Milliseconds(), "look": true, "halls": hallFeatures, "hallExtras": hallExtras && hallFeatures, "aptTowers": aptTowersOfHub(h)}
 	if h.modConeLocked(c.Sub) {
 		hello["cone"] = true
 	}
