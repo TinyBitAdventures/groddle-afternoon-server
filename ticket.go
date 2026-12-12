@@ -38,6 +38,12 @@ type Claims struct {
 	// Adm: the login is a site administrator (manage_options; RealtimeTicket.php). Only the birthday
 	// party's radio lock reads it (birthday.go mayLock).
 	Adm bool `json:"adm,omitempty"`
+	// Team: the character is on the site's team (groddle-afternoon-site src/Team.php, as the Staff plaque):
+	// only the team's sockets may sit down with the laptop out (/code, seats.go codeSeat).
+	Team bool `json:"team,omitempty"`
+	// Hood: the character wears the Patch Hoodie (src/PatchHoodie.php: the team, unless turned off in the
+	// console). The street hears it with the player (Player.Hood), never from the look a client sends.
+	Hood bool `json:"hood,omitempty"`
 }
 
 // login is the claims' login id: Acct, or the character's own id when the ticket names none.

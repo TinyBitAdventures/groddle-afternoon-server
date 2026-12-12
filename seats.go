@@ -34,6 +34,11 @@ package main
 //   - A socket may send seatBurst seat frames at once and seatEvery after; past that a frame is
 //     dropped silently.
 //
+// The laptop (/code, ours, Austin 2026-12-12: "The /code command put my avatar in sit mode with a laptop
+// out and coding happening"): a sit on the ground whose f is codeSeat ("code") draws the Glitch with a
+// laptop open on its lap. Only a team socket (Claims.Team, the site's word) may take it; anyone else's
+// is answered bad_seat and changes nothing, so no one else is ever drawn with it.
+//
 // Trust: the server does not know a home's furniture or where a piece stands; it checks only the
 // shape of f and pose and that the player is on a street, so a seat is the player's own word about
 // where they are drawn, which is all a move frame is too.
@@ -52,6 +57,9 @@ const (
 	seatBurst = 8
 	seatEvery = 250 * time.Millisecond // four a second
 )
+
+// codeSeat is the /code sit's f: the team's laptop sit (above).
+const codeSeat = "code"
 
 var seatFurnitureRe = regexp.MustCompile(`^[A-Za-z0-9:_-]{1,48}$`)
 
@@ -142,7 +150,7 @@ func (m *seats) seat(cl *Client, frame json.RawMessage) {
 		}
 		return
 	}
-	if !seatFurnitureRe.MatchString(in.F) || !wordRe.MatchString(in.Pose) {
+	if !seatFurnitureRe.MatchString(in.F) || !wordRe.MatchString(in.Pose) || (in.F == codeSeat && !cl.team) {
 		m.h.ErrorLocked(cl, "bad_seat", "That seat can't be used.")
 		return
 	}
