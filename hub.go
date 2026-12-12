@@ -140,6 +140,9 @@ type Player struct {
 	Dir  int             `json:"dir"`
 	Anim string          `json:"anim"`
 	Look json.RawMessage `json:"look,omitempty"`
+	// Hood: the Patch Hoodie (Claims.Hood, the site's word). The game draws it over the look; a look
+	// frame cannot ask for it, so no one else can copy it.
+	Hood bool `json:"hood,omitempty"`
 }
 
 // Client is one signed-in socket. The hub owns every field but send and done.
@@ -149,6 +152,8 @@ type Client struct {
 	name   string
 	lvl    int  // Claims.Lvl: the ledger's level when the ticket was made (0: not given)
 	adm    bool // Claims.Adm: a site administrator (birthday.go: the party radio's lock)
+	team   bool // Claims.Team: on the site's team (seats.go: the /code seat)
+	hood   bool // Claims.Hood: wears the Patch Hoodie (Player.Hood)
 	send   chan []byte
 	done   chan struct{}
 	closed bool
@@ -289,7 +294,7 @@ func (h *Hub) Stats() (players, streets int) {
 // Connect adds a character, closing any socket it already had, and the game socket of any other
 // character of the same login (closeOtherCharacter): that one goes offline as if it had left.
 func (h *Hub) Connect(c Claims) *Client {
-	cl := &Client{id: c.Sub, acct: c.login(), name: c.Name, lvl: c.Lvl, adm: c.Adm, send: make(chan []byte, sendBuffer), done: make(chan struct{}), chatTokens: chatBurst, chatAt: h.now(), at: h.now()}
+	cl := &Client{id: c.Sub, acct: c.login(), name: c.Name, lvl: c.Lvl, adm: c.Adm, team: c.Team, hood: c.Hood, send: make(chan []byte, sendBuffer), done: make(chan struct{}), chatTokens: chatBurst, chatAt: h.now(), at: h.now()}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.noteConnectLocked(cl)
@@ -491,7 +496,7 @@ func (h *Hub) joinLocked(cl *Client, m *joinAsk) {
 	}
 	h.leaveLocked(cl)
 	cl.street = m.Street
-	cl.player = Player{ID: cl.id, Name: cl.name, X: coord(m.X), Y: coord(m.Y), Dir: sign(m.Dir), Anim: word(m.Anim, "idle"), Look: m.Look}
+	cl.player = Player{ID: cl.id, Name: cl.name, X: coord(m.X), Y: coord(m.Y), Dir: sign(m.Dir), Anim: word(m.Anim, "idle"), Look: m.Look, Hood: cl.hood}
 	h.watchJoinLocked(cl) // movewatch.go: a log, never a refusal
 	room := h.streets[m.Street]
 	if room == nil {
