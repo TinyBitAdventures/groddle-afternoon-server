@@ -97,6 +97,7 @@ const (
 	quarterTextOff           = "The Quarter can not be reached right now."                                                                         // ours
 	quarterTextHome          = "You need a home street first."                                                                                     // ours (Neighbours TEXT_NO_HOME)
 	quarterTextNewxp         = "You can't do that until you finish the tutorial."                                                                  // inc_houses.js admin_houses_visit newxp_us
+	quarterTextSoon          = "This floor is not for sale. Something new is coming soon."                                                         // ours: a block kept for something new (the game's SOON_TEXT.refusal)
 )
 
 func init() { modules = append(modules, newQuarter) }
@@ -115,6 +116,9 @@ type quarterBlockData struct {
 	Parent       string `json:"parent,omitempty"`
 	ParentLabel  string `json:"parentLabel,omitempty"`
 	QuarterLabel string `json:"quarterLabel,omitempty"`
+	// Soon: a floor kept for something new (Austin 2026-12-12: Sabudana Drama Towers' floor 1, a coffee shop to
+	// come; the game's js/quarter.js apartmentQuarter `soon`). Its doors stay, none is for sale: closedBlock.
+	Soon bool `json:"soon,omitempty"`
 }
 
 func parseQuarterData(raw []byte) quarterData {
@@ -450,9 +454,13 @@ func (m *quarter) allow(cl *Client) bool {
 // Isalan Interval 284, Mien Evoke 300; the projects module's projects.locked, the open-road rule) is closed with
 // it: none of its lots is listed and a claim there is refused, as the game offers none (js/home-quarter-road.js).
 // Glitch locked every way onto a street still being built (locations/inc_jobs.js jobs_modify_connections). Giving
-// up a home there is never refused. False without a projects module.
+// up a home there is never refused. False without a projects module. A block kept for something new (Soon) is
+// closed too, whatever its parent street, with its own words (closedText).
 func (m *quarter) closedBlock(street string) bool {
 	b := m.data.Streets[street]
+	if b.Soon {
+		return true
+	}
 	if b.Parent == "" || m.h == nil {
 		return false
 	}
@@ -464,6 +472,9 @@ func (m *quarter) closedBlock(street string) bool {
 // quarter's name is plural ("Fairgower Lane Treehouses are"), a Quarter's singular ("Mien Evoke Quarter is").
 func (m *quarter) closedText(street string) string {
 	b := m.data.Streets[street]
+	if b.Soon {
+		return quarterTextSoon
+	}
 	if b.Kind == quarterKindTreehouse {
 		return fmt.Sprintf("The road to %s is still under construction, so %s are not open yet. They open when the road is built.", b.ParentLabel, b.QuarterLabel)
 	}

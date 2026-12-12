@@ -182,3 +182,55 @@ func TestTwoPlayersAtOneApartmentDoor(t *testing.T) {
 		t.Fatalf("the site was asked once: %d", len(r.site.claims))
 	}
 }
+
+// Austin 2026-12-12: Sabudana Drama Towers' floor 1 is kept for a coffee shop. data/quarters.json carries `soon` on
+// that floor alone (the game's js/quarter.js apartmentQuarter soon: [1]); its eight doors stay, so the floor is
+// still a block of eight. Every claim there is refused "closed" with the soon words, before the site is asked,
+// while the other floors sell as before. A release is never refused: a holder there (nobody on live) gives it up.
+func TestAFloorKeptForSomethingNewSellsNothing(t *testing.T) {
+	const aptSabudana1 = "GNV6EBBIS2V2JB8"
+	d := parseQuarterData(quartersJSON)
+	for street, b := range d.Streets {
+		if b.Soon != (street == aptSabudana1) {
+			t.Fatalf("%s %q: soon %v (only Sabudana Drama Towers' floor 1 is kept)", street, b.Label, b.Soon)
+		}
+	}
+	if b := d.Streets[aptSabudana1]; b.Label != "Sabudana Drama Towers, floor 1" || b.Kind != "apartment" || len(b.Lots) != 8 {
+		t.Fatalf("floor 1 keeps its eight doors: %+v", b)
+	}
+	site := newFakeQuarterSite()
+	r := newQuarterRig(t, site)
+	ada := r.connect(7, "Ada")
+	r.at(ada, aptSabudana1)
+	drain(ada)
+	for _, lot := range d.Streets[aptSabudana1].Lots {
+		r.claim(ada, lot)
+		got := pick(t, drain(ada), "quarter_claimed")
+		if got["status"] != "refused" || got["why"] != "closed" || got["text"] != "This floor is not for sale. Something new is coming soon." {
+			t.Fatalf("a claim on floor 1's %d: %v", lot, got)
+		}
+	}
+	if len(site.claims) != 0 {
+		t.Fatalf("the site is not asked: %+v", site.claims)
+	}
+	// Floor 4 next door sells as before.
+	r.at(ada, aptSabudana4)
+	drain(ada)
+	r.claim(ada, 430)
+	if got := pick(t, drain(ada), "quarter_claimed"); got["status"] != "settled" || got["lot"] != float64(430) {
+		t.Fatalf("floor 4 still sells: %v", got)
+	}
+
+	// Someone holding a door there (a row the site sends) can still give it up.
+	site2 := newFakeQuarterSite()
+	site2.rows[aptSabudana1+"#110"] = quarterRow{Street: aptSabudana1, Lot: 110, Owner: 9, Name: "Bo"}
+	r2 := newQuarterRig(t, site2)
+	bo := r2.connect(9, "Bo")
+	r2.at(bo, aptSabudana1)
+	drain(bo)
+	r2.do(bo, map[string]any{"t": "quarter_release", "kind": "apartment"})
+	r2.settle()
+	if got := pick(t, drain(bo), "quarter_released"); got["status"] != "settled" || got["lot"] != float64(110) {
+		t.Fatalf("a holder on floor 1 gives it up: %v", got)
+	}
+}
