@@ -27,7 +27,7 @@ package main
 //	{"t":"project_built","now":ms,"job":"62","at":ms,"option":"","rest":{…}}                   a project finished (everyone)
 //	{"t":"project_street","street":"GLI…","now":ms,"jobs":{"62":Row}}                          answering a sync: the street's projects
 //	{"t":"project_mine","now":ms,"jobs":{"62":Row}}                                            answering a sync with mine: your projects, anywhere
-//	{"t":"project_state","job":"62","now":ms,"row":Row}                                        a change (everyone on the board's street)
+//	{"t":"project_state","job":"62","now":ms,"row":Row}                                        a change (everyone on the board's street; a seasonal project's to everyone, and on every sync)
 //	{"t":"project_given","id":"…","job":"62","req":"r133","cls":"…","phase":0,"items":{"ginger":10},"currants":0,"cost":40}
 //	{"t":"project_worked","job":"62","req":"r138","cost":15,"left":5}                         your unit counted
 //	{"t":"project_reward","id":"…","job":"62","phase":0,"cls":"…","final":true,"share":0.5912,
@@ -1726,6 +1726,13 @@ func (m *projects) broadcast(jobID string) {
 	now := m.ms()
 	m.featuredTouched(jobID) // projects_featured.go: everyone's featured row follows its progress
 	seen := map[int64]bool{}
+	// glitchmas_tree.go seasonEveryone: this season's tree reaches every player online, wherever they stand.
+	if m.st.Seasons[jobID] != nil {
+		for _, cl := range m.seasonEveryone() {
+			m.h.SendLocked(cl, map[string]any{"t": "project_state", "job": jobID, "now": now, "row": m.rowJSON(jobID, r, cl.ID())})
+		}
+		return
+	}
 	for _, s := range job.Offer {
 		for _, street := range []string{s, "L" + strings.TrimPrefix(s, "G")} {
 			for _, cl := range m.h.StreetLocked(street) {
@@ -1776,6 +1783,7 @@ func (m *projects) sync(cl *Client, frame json.RawMessage) {
 		}
 		m.h.SendLocked(cl, map[string]any{"t": "project_street", "street": cl.Street(), "now": m.ms(), "jobs": jobs})
 	}
+	m.seasonSync(cl) // glitchmas_tree.go: this season's tree, wherever the asker stands
 	m.pace.start(cl, nil)
 	if ask.Mine {
 		m.mine(cl)

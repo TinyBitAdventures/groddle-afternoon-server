@@ -198,6 +198,43 @@ func (m *projects) seasonOffer(street string) []string {
 	return out
 }
 
+// seasonEveryone is every player online, in id order: this season's tree is told to all of them (the game's
+// Map pin on Groddle Forest Junction and the Calendar's Glitchmas line come from its row), not only to those
+// on its street. Before, a player saw neither until they had been to the Junction once.
+func (m *projects) seasonEveryone() []*Client {
+	out := make([]*Client, 0, len(m.h.clients))
+	for _, cl := range m.h.clients {
+		if cl.Online() {
+			out = append(out, cl)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID() < out[j].ID() })
+	return out
+}
+
+// seasonSync answers a project_sync with this season's projects whose board is not on the asker's street (the
+// street's own came in project_street), each as a project_state with the asker's share.
+func (m *projects) seasonSync(cl *Client) {
+	g := gStreet(cl.Street())
+	ids := make([]string, 0, len(m.st.Seasons))
+	for id, j := range m.st.Seasons {
+		here := false
+		for _, s := range j.Offer {
+			if cl.Street() != "" && s == g {
+				here = true
+				break
+			}
+		}
+		if !here {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		m.h.SendLocked(cl, map[string]any{"t": "project_state", "job": id, "now": m.ms(), "row": m.rowJSON(id, m.st.Jobs[id], cl.ID())})
+	}
+}
+
 func (m *projects) registerTree(r *Registry) {
 	r.OnConnect(func(*Client) { m.treeWake() })
 	r.Handle("project_tree_dev", m.treeDev)
