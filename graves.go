@@ -47,6 +47,11 @@ package main
 //     grants the ticket only on this server's grave_mourned.
 //   - grave_mourned is owed to the owner (owe.go): sent at once, and again on each connect and street
 //     join until their page acks it after saving, so a dropped socket or a reload loses nothing (R3).
+//   - R3 (2026-12-13): the graves and each player's last shared place are kept in -graves-file
+//     (realtime-graves.json beside -secret-file), so a restart (a deploy) keeps a grave that only
+//     its place's key could bring back: a visitor's croak in someone's home or a Party Space, whose
+//     owner's resend from Naraka is taken only for the last place they joined. Each grave's
+//     hour still runs from its croak.
 //   - A grave goes when its owner sends grave_clear (resurrected), joins a street outside Naraka
 //     (alive again, a clear that never came), or graveLife after it was made.
 //
@@ -70,6 +75,8 @@ package main
 
 import (
 	"encoding/json"
+	"flag"
+	"log"
 	"math"
 	"strconv"
 	"strings"
@@ -106,8 +113,35 @@ type grave struct {
 	byID   int64
 }
 
+var gravesFileFlag = flag.String("graves-file", "", "file that keeps the graves and each player's last shared place across a restart (default: realtime-graves.json beside -secret-file; off: memory only)")
+
+// gravesFileForTest names the state file under go test ("" there: memory only).
+var gravesFileForTest string
+
+// graveSaved is one grave in -graves-file (Made in Unix milliseconds).
+type graveSaved struct {
+	Owner  int64   `json:"owner"`
+	Name   string  `json:"name"`
+	Croak  int64   `json:"croak"`
+	Street string  `json:"street"`
+	X      float64 `json:"x"`
+	Y      float64 `json:"y"`
+	Giant  string  `json:"giant"`
+	Made   int64   `json:"made"`
+	State  string  `json:"state"`
+	By     string  `json:"by"`
+	ByID   int64   `json:"byId"`
+}
+
+type gravesSaved struct {
+	Graves    []graveSaved     `json:"graves"`
+	LastPlace map[int64]string `json:"lastPlace"`
+}
+
 type graves struct {
 	h     *Hub
+	path  string
+	armed bool // the loaded graves' hour timers (armed at the first connect after a start)
 	byOwn map[int64]*grave
 	// lastPlace: the shared place (a key with "_") each player last joined, until they join a public
 	// street: a grave_set from Naraka names it (a croak whose set waited on a reconnect).
@@ -117,7 +151,86 @@ type graves struct {
 func init() { modules = append(modules, newGraves) }
 
 func newGraves(h *Hub) Module {
-	return &graves{h: h, byOwn: map[int64]*grave{}, lastPlace: map[int64]string{}}
+	m := &graves{h: h, byOwn: map[int64]*grave{}, lastPlace: map[int64]string{}, armed: true}
+	if m.path = statePath(gravesFileForTest, gravesFileFlag, "realtime-graves.json"); m.path != "" {
+		var s gravesSaved
+		if ok, err := readStateFile("graves", m.path, &s); err != nil {
+			log.Printf("graves %s: %v (graves are kept in memory only)", m.path, err)
+			m.path = ""
+		} else if ok {
+			m.load(s)
+		}
+	}
+	return m
+}
+
+// load takes the saved graves still within their hour, well formed, and the last places.
+func (m *graves) load(s gravesSaved) {
+	now := m.h.Now()
+	for _, v := range s.Graves {
+		made := time.UnixMilli(v.Made)
+		if v.Owner <= 0 || v.Croak <= 0 || !graveStreetOK(v.Street) || now.Sub(made) >= graveLife || made.After(now) {
+			continue
+		}
+		giant := strings.ToLower(v.Giant)
+		if !graveGiants[giant] {
+			giant = "generic"
+		}
+		g := &grave{owner: v.Owner, name: cleanGraveName(v.Name), croak: v.Croak, street: v.Street, x: v.X, y: v.Y, giant: giant, made: made, state: "none"}
+		if v.State == "mourn" || v.State == "celebrate" {
+			g.state, g.by, g.byID = v.State, cleanGraveName(v.By), v.ByID
+		}
+		m.byOwn[g.owner] = g
+		m.armed = false
+	}
+	for id, place := range s.LastPlace {
+		if id > 0 && strings.Contains(place, "_") && graveStreetOK(place) {
+			m.lastPlace[id] = place
+		}
+	}
+}
+
+// arm starts the loaded graves' hour timers, once, under the hub lock (the first connect).
+func (m *graves) arm() {
+	if m.armed {
+		return
+	}
+	m.armed = true
+	for _, g := range m.byOwn {
+		m.expire(g)
+	}
+}
+
+// expire drops g when its hour from the croak is up.
+func (m *graves) expire(g *grave) {
+	m.h.After(max(0, graveLife-m.h.Now().Sub(g.made)), func() {
+		if m.byOwn[g.owner] == g {
+			m.drop(g)
+		}
+	})
+}
+
+func (m *graves) saved() gravesSaved {
+	s := gravesSaved{Graves: []graveSaved{}, LastPlace: map[int64]string{}}
+	for _, g := range m.byOwn {
+		if m.live(g) {
+			s.Graves = append(s.Graves, graveSaved{Owner: g.owner, Name: g.name, Croak: g.croak, Street: g.street, X: g.x, Y: g.y, Giant: g.giant, Made: g.made.UnixMilli(), State: g.state, By: g.by, ByID: g.byID})
+		}
+	}
+	for id, place := range m.lastPlace {
+		s.LastPlace[id] = place
+	}
+	return s
+}
+
+func (m *graves) saveSoon() {
+	if m.path == "" {
+		return
+	}
+	b, _ := json.Marshal(m.saved())
+	if err := writeStateSoon(m.path, b); err != nil {
+		log.Printf("graves %s: %v", m.path, err)
+	}
 }
 
 func (m *graves) Register(r *Registry) {
@@ -125,6 +238,8 @@ func (m *graves) Register(r *Registry) {
 	r.Handle("grave_clear", func(cl *Client, _ json.RawMessage) { m.remove(cl.ID()) })
 	r.Handle("grave_act", m.act)
 	r.OnJoin(m.joined)
+	r.OnConnect(func(*Client) { m.arm() })
+	r.OnShutdown(func() { m.saveSoon() })
 }
 
 // streetKey: a street's id with the hub's G prefix (the source's L ids name the same street).
@@ -202,6 +317,7 @@ func (m *graves) set(cl *Client, frame json.RawMessage) {
 		if recognized && g.state == "none" {
 			g.state = f.State
 			g.by = cleanGraveName(f.By)
+			m.saveSoon()
 			m.toStreet(g.street, map[string]any{"t": "grave", "street": g.street, "grave": m.view(g)})
 		}
 		return
@@ -230,11 +346,8 @@ func (m *graves) set(cl *Client, frame json.RawMessage) {
 		g.by = cleanGraveName(f.By)
 	}
 	m.byOwn[id] = g
-	m.h.After(graveLife-age, func() {
-		if m.byOwn[id] == g {
-			m.drop(g)
-		}
-	})
+	m.expire(g)
+	m.saveSoon()
 	m.toStreet(g.street, map[string]any{"t": "grave", "street": g.street, "grave": m.view(g)})
 }
 
@@ -250,6 +363,7 @@ func cleanGraveName(s string) string {
 func (m *graves) drop(g *grave) {
 	if m.byOwn[g.owner] == g {
 		delete(m.byOwn, g.owner)
+		m.saveSoon()
 	}
 	m.toStreet(g.street, map[string]any{"t": "grave_gone", "street": g.street, "owner": g.owner})
 }
@@ -326,6 +440,7 @@ func (m *graves) act(cl *Client, frame json.RawMessage) {
 		return
 	}
 	g.state, g.by, g.byID = f.Verb, cl.Name(), cl.ID()
+	m.saveSoon()
 	favor := graveFavor
 	if g.giant == "generic" {
 		favor = 0

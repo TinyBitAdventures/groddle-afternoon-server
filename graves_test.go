@@ -301,3 +301,33 @@ func TestGraveHomeSceneOnTheWayToNaraka(t *testing.T) {
 		t.Fatalf("HOME_9: %v", list)
 	}
 }
+
+// R3: a restart (a deploy) keeps the graves and the last places (-graves-file): a visitor's croak in
+// someone's home is still there to mourn, its hour still counted from the croak.
+func TestGravesKeptAcrossARestart(t *testing.T) {
+	gravesFileForTest = t.TempDir() + "/graves.json"
+	t.Cleanup(func() { gravesFileForTest = "" })
+	r := newGraveRig(t)
+	ada := joinAt(r.hub, 1, "Ada", "HOME_9", 120, 0)
+	r.croak(ada, "HOME_9")
+	r.advance(10 * time.Minute)
+	flushStateWrites(gravesFileForTest)
+
+	r2 := newGraveRig(t)
+	r2.now = r.now
+	bo := joinAt(r2.hub, 2, "Bo", "HOME_9", 0, 0)
+	list := one(t, drain(bo), "graves")["graves"].([]any)
+	if len(list) != 1 || list[0].(map[string]any)["name"] != "Ada" || list[0].(map[string]any)["age"] != float64((10*time.Minute).Milliseconds()) {
+		t.Fatalf("after the restart: %v", list)
+	}
+	// The owner's resend from Naraka is the same croak (kept), and the place is still theirs to name.
+	ada = joinAt(r2.hub, 1, "Ada", hellOne, 0, 0)
+	send(r2.hub, ada, map[string]any{"t": "grave_set", "croak": 1, "street": "HOME_9", "x": 120, "y": -80})
+	send(r2.hub, bo, map[string]any{"t": "grave_act", "owner": 1, "verb": "mourn"})
+	if d := one(t, drain(bo), "grave_done"); d["ok"] != true {
+		t.Fatalf("mourned after the restart: %v", d)
+	}
+	// Its hour runs from the croak: 50 more minutes and it is gone.
+	r2.advance(50 * time.Minute)
+	one(t, drain(bo), "grave_gone")
+}
