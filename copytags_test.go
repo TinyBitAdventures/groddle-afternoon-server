@@ -177,3 +177,49 @@ func TestAStackOnTheGroundKeepsItsWordsForWhoeverPicksItUp(t *testing.T) {
 		t.Fatalf("after a restart: %s", s)
 	}
 }
+
+// Austin 2026-12-12: a Book goes everywhere an item goes, its words carried as its site key alone (the
+// site keeps them, src/Books.php). A Book with no key, or words in place of one, carries nothing.
+func TestABookTravelsAsItsKey(t *testing.T) {
+	table := loadTradeTable(t)
+	if table.Items["book"].Tag != "book" || table.Items["book"].Max != 1 || len(table.Tags.Book.Covers) != 9 || table.Tags.Book.Covers[0] != "blue" {
+		t.Fatalf("the trade table's Book: %+v %+v", table.Items["book"], table.Tags.Book)
+	}
+	now := time.Unix(1_700_000_000, 0)
+	for _, c := range []struct{ in, want string }{
+		{`{"key":"0123456789abcdef","cover":"plum","title":"T","pages":[{"title":"p","body":"b","by":"player"}]}`, `{"key":"0123456789abcdef","cover":"plum"}`},
+		{`{"key":"0123456789abcdef","cover":"blue"}`, `{"key":"0123456789abcdef"}`},
+		{`{"title":"T","pages":[{"title":"p","body":"b","by":"player"}]}`, ``},
+		{`{"key":"0123456789ABCDEF"}`, ``},
+	} {
+		it := tradeItem{C: "book", N: 1, T: json.RawMessage(c.in)}
+		table.cleanTag(&it, now)
+		if string(it.T) != c.want {
+			t.Errorf("%s: %q, want %q", c.in, it.T, c.want)
+		}
+	}
+	// Dropped on a street, everyone there sees its key, and whoever picks it up gets it.
+	r := newDropRig(t)
+	ada, bo, cy := r.trio()
+	r.do(ada, map[string]any{"t": "ground_drop", "ref": "d1", "item": map[string]any{"c": "book", "n": 1, "t": map[string]any{"key": "0123456789abcdef", "cover": "teal", "pages": []any{}}}, "x": 1050, "y": -120})
+	r.settle()
+	if len(r.site.drops) != 1 || string(r.site.drops[0].Item.T) != `{"key":"0123456789abcdef","cover":"teal"}` {
+		t.Fatalf("the site is asked: %+v", r.site.drops)
+	}
+	op := r.site.drops[0].Op
+	drain(ada)
+	s := only(t, drain(cy), "ground_added")["stack"].(map[string]any)
+	if k, _ := s["t"].(map[string]any); k == nil || k["key"] != "0123456789abcdef" {
+		t.Fatalf("the street sees: %v", s)
+	}
+	r.move(ada, 3000, -100)
+	r.move(bo, 1050, -120)
+	drain(ada)
+	drain(bo)
+	r.do(bo, map[string]any{"t": "ground_pickup", "id": op, "item": map[string]any{"c": "book", "n": 1}})
+	r.settle()
+	got := pick(t, drain(bo), "ground_taken")
+	if k, _ := got["item"].(map[string]any)["t"].(map[string]any); got["status"] != "settled" || k == nil || k["key"] != "0123456789abcdef" || k["cover"] != "teal" {
+		t.Fatalf("Bo takes: %v", got)
+	}
+}

@@ -1,5 +1,5 @@
 {
- "_doc": "A copy's words as they may travel (js/copy-tags.js, the server's copytags.go, the site's CopyTags.php): each in, of kind, checked at now (ms), is out (null: none). A note's are the giver's words (R63). Written by hand from js/copy-tags.js; the three must agree.",
+ "_doc": "A copy's words as they may travel (js/copy-tags.js, the server's copytags.go, the site's CopyTags.php): each in, of kind, checked at now (ms), is out (null: none). A note's are the giver's words (R63). Written by hand from js/copy-tags.js; the three must agree. A Book travels as its site key alone ({key, cover?}); a Book with no key is no words between players (the game alone keeps one whole, in its own keeping), so no vector has one.",
  "now": 1762000000000,
  "vectors": [
   {
@@ -828,6 +828,88 @@
   {
    "kind": "note",
    "in": [],
+   "out": null
+  },
+  {
+   "kind": "book",
+   "in": {
+    "key": "0123456789abcdef"
+   },
+   "out": {
+    "key": "0123456789abcdef"
+   }
+  },
+  {
+   "kind": "book",
+   "in": {
+    "key": "0123456789abcdef",
+    "cover": "plum",
+    "title": "Words the site keeps",
+    "pages": [
+     {
+      "title": "p",
+      "body": "b",
+      "by": "player"
+     }
+    ],
+    "from": "fedcba9876543210"
+   },
+   "out": {
+    "key": "0123456789abcdef",
+    "cover": "plum"
+   }
+  },
+  {
+   "kind": "book",
+   "in": {
+    "key": "0123456789abcdef",
+    "cover": "blue"
+   },
+   "out": {
+    "key": "0123456789abcdef"
+   }
+  },
+  {
+   "kind": "book",
+   "in": {
+    "key": "0123456789abcdef",
+    "cover": "magenta"
+   },
+   "out": {
+    "key": "0123456789abcdef"
+   }
+  },
+  {
+   "kind": "book",
+   "in": {
+    "key": "0123456789ABCDEF"
+   },
+   "out": null
+  },
+  {
+   "kind": "book",
+   "in": {
+    "key": "0123"
+   },
+   "out": null
+  },
+  {
+   "kind": "book",
+   "in": {
+    "key": 12345
+   },
+   "out": null
+  },
+  {
+   "kind": "book",
+   "in": "0123456789abcdef",
+   "out": null
+  },
+  {
+   "kind": "book",
+   "in": [
+    "0123456789abcdef"
+   ],
    "out": null
   }
  ]

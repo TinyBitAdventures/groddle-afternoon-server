@@ -35,6 +35,10 @@ package main
 //     giver: the site names it from its own records (notes2: NoteTrail for a trade, trade.go
 //     notesSettled; LedgerGift, LedgerMail, LedgerAuction, ButlerParcels). On the shared ground a
 //     note keeps its own path (drops_notes.go).
+//   - book: a Book's site key and cover colour {"key","cover"} (Austin 2026-12-12: a Book goes
+//     everywhere a normal item goes). The site keeps a Book's words, page writers and all, under its
+//     key (groddle-afternoon-site src/Books.php), so only the key travels: 16 lowercase hex, and a
+//     cover one of covers, left out when it is the first (blue). No key is no words.
 //
 // Words a class does not keep, words on a stack of more than one, or words that come out empty are
 // dropped: the copy goes without them, as before. Only the side giving a copy sends its words; a
@@ -87,6 +91,28 @@ type copyTagRules struct {
 		Body  int `json:"body"`
 		Name  int `json:"name"`
 	} `json:"note"`
+	Book struct {
+		Covers []string `json:"covers"`
+	} `json:"book"`
+}
+
+type bookTag struct {
+	Key   string `json:"key"`
+	Cover string `json:"cover,omitempty"`
+}
+
+// bookKey is a Book's site key: 16 lowercase hex ("" for anything else).
+func bookKey(raw json.RawMessage) string {
+	var s string
+	if len(raw) == 0 || json.Unmarshal(raw, &s) != nil || len(s) != 16 {
+		return ""
+	}
+	for i := 0; i < len(s); i++ {
+		if c := s[i]; !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return ""
+		}
+	}
+	return s
 }
 
 type plopTag struct {
@@ -234,6 +260,21 @@ func (r *copyTagRules) clean(kind string, raw json.RawMessage, now time.Time) js
 			HubName: scriptText(m["hubName"], r.Script.Len),
 			Imbued:  imbued,
 		}
+	case "book":
+		var m map[string]json.RawMessage
+		if json.Unmarshal(raw, &m) != nil || m == nil {
+			return nil
+		}
+		key := bookKey(m["key"])
+		if key == "" {
+			return nil
+		}
+		v := bookTag{Key: key}
+		var cover string
+		if json.Unmarshal(m["cover"], &cover) == nil && len(r.Book.Covers) > 0 && cover != r.Book.Covers[0] && slices.Contains(r.Book.Covers, cover) {
+			v.Cover = cover
+		}
+		out = v
 	case "note":
 		var m map[string]json.RawMessage
 		if json.Unmarshal(raw, &m) != nil || m == nil {
