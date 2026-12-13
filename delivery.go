@@ -31,6 +31,13 @@ type delivery struct {
 
 // deliveries: every kind the server sends (delivery_test.go).
 var deliveries = map[string]delivery{
+	"cracker_waiting":        {deliverAnswer, "the answer to this socket's own Pull: a page that lost its socket lost its own waiting cracker with it (the leave ends the pull)", ""},
+	"cracker_offer":          {deliverStreet, "a cracker waiting on the street; every join on that street is sent it again while it waits (cracker.go joined)", ""},
+	"cracker_grab":           {deliverGame, "the 3167 ms between a click and the pop, to those on the street; the prizes are owed (cracker_toy, cracker_note)", ""},
+	"cracker_end":            {deliverStreet, "a cracker taken down; a later join is not sent a cracker that has ended, so nothing is left drawn", ""},
+	"cracker_no":             {deliverAnswer, "the answer to this socket's own Pull or click: a page that lost its socket asks again", ""},
+	"cracker_toy":            {deliverOwed, "the puller's toy from a Glitchmas Cracker (the ledger credits it) and the cracker the ledger used", ""},
+	"cracker_note":           {deliverOwed, "the helper's joke or fun fact from a Glitchmas Cracker (the ledger credits it)", ""},
 	"crown_state":            {deliverGame, "a step of a game or a talk under way, to those in it; a player who drops has the module's grace to come back, and the end is owed (race_end), acked (crown_reward, mayhem_reward) or site-kept", ""},
 	"mayhem_state":           {deliverGame, "a step of a game or a talk under way, to those in it; a player who drops has the module's grace to come back, and the end is owed (race_end), acked (crown_reward, mayhem_reward) or site-kept", ""},
 	"crown_go":               {deliverGame, "a step of a game or a talk under way, to those in it; a player who drops has the module's grace to come back, and the end is owed (race_end), acked (crown_reward, mayhem_reward) or site-kept", ""},

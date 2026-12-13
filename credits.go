@@ -117,7 +117,8 @@ var creditsFileForTest string
 // online: connected time, which carries no goods, sent by the module itself, never through add).
 // garden: crops owed by mail from plots the gardens' layout no longer has (gardens_payout.go, G940).
 // hall_goal: a Giant's Request reward or a mystery seed's share, owed by mail (hall_goals.go owe, #1166).
-var creditWhy = map[string]string{"quoin": "q", "shard": "s", "race": "r", "take": "t", "charades": "c", "online": "o", "garden": "g", "hall_goal": "hg"}
+// cracker: a pulled Glitchmas Cracker's prizes, the puller's toy and the helper's joke or fun fact (cracker.go, #1257).
+var creditWhy = map[string]string{"quoin": "q", "shard": "s", "race": "r", "take": "t", "charades": "c", "online": "o", "garden": "g", "hall_goal": "hg", "cracker": "k"}
 
 // creditPutPrefixes: the id prefixes put accepts for a why whose callers make more than one kind of
 // id (hall goals: cr-hgr- for a request's reward, cr-hgs- for a seed's share). Any other why takes
