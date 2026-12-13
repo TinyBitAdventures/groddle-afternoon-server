@@ -144,6 +144,11 @@ func graveStreetOK(s string) bool {
 	return !strings.Contains(s, "_") || (moduleInstance(s) && !homeSceneRe.MatchString(s))
 }
 
+// passingThrough: a home scene key (RH_HOME_*), which a page names between leaving a home and arriving
+// elsewhere, as a croak at home does on its way to Naraka: for a grave's owner it is neither alive
+// again nor a place (found by the two-player check, 2026-12-13: the grave went at once).
+func passingThrough(s string) bool { return homeSceneRe.MatchString(s) }
+
 // gravePlaceOwn: a home place (any room or floor) of player id's own.
 func gravePlaceOwn(s string, id int64) bool {
 	if o, _ := doorOwner(s); o > 0 {
@@ -202,7 +207,7 @@ func (m *graves) set(cl *Client, frame json.RawMessage) {
 		return
 	}
 	here := cl.Street()
-	if here != "" && streetKey(here) != streetKey(f.Street) && !inNaraka(here) {
+	if here != "" && streetKey(here) != streetKey(f.Street) && !inNaraka(here) && !passingThrough(here) {
 		return // a living player elsewhere places no grave
 	}
 	if strings.Contains(f.Street, "_") && streetKey(here) != streetKey(f.Street) && m.lastPlace[id] != f.Street && !gravePlaceOwn(f.Street, id) {
@@ -259,13 +264,13 @@ func (m *graves) remove(owner int64) {
 func (m *graves) joined(cl *Client) {
 	street := cl.Street()
 	switch {
-	case street == "" || inNaraka(street):
+	case street == "" || inNaraka(street) || passingThrough(street):
 	case strings.Contains(street, "_"):
 		m.lastPlace[cl.ID()] = street
 	default:
 		delete(m.lastPlace, cl.ID())
 	}
-	if g := m.byOwn[cl.ID()]; g != nil && street != "" && !inNaraka(street) {
+	if g := m.byOwn[cl.ID()]; g != nil && street != "" && !inNaraka(street) && !passingThrough(street) {
 		m.drop(g)
 	}
 	key := streetKey(street)
@@ -280,14 +285,14 @@ func (m *graves) joined(cl *Client) {
 	}
 }
 
-// stillDead: the owner is offline, or online in Naraka or on no street (a private place).
+// stillDead: the owner is offline, or online in Naraka, on no street (a private place) or passing through a home scene.
 func (m *graves) stillDead(owner int64) bool {
 	o := m.h.ClientLocked(owner)
 	if o == nil || !o.Online() {
 		return true
 	}
 	s := o.Street()
-	return s == "" || inNaraka(s)
+	return s == "" || inNaraka(s) || passingThrough(s)
 }
 
 func (m *graves) act(cl *Client, frame json.RawMessage) {

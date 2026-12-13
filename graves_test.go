@@ -277,3 +277,27 @@ func TestGravePlaceFromNaraka(t *testing.T) {
 		}
 	}
 }
+
+// A croak at home: the page names its home scene (RH_HOME_EXT) on the way to Naraka. The grave stays,
+// and the owner there is still dead; a scene is no place to set one from or remember.
+func TestGraveHomeSceneOnTheWayToNaraka(t *testing.T) {
+	r := newGraveRig(t)
+	ada := joinAt(r.hub, 1, "Ada", "HOME_1", 120, 0)
+	bo := joinAt(r.hub, 2, "Bo", "HOME_1", 300, 0)
+	send(r.hub, ada, map[string]any{"t": "grave_set", "croak": 1, "street": "HOME_1", "x": 120, "y": -80, "giant": "alph", "age": 0, "state": "none"})
+	send(r.hub, ada, map[string]any{"t": "join", "street": "RH_HOME_EXT"})
+	drain(bo)
+	send(r.hub, bo, map[string]any{"t": "grave_act", "owner": 1, "verb": "celebrate"})
+	if d := one(t, drain(bo), "grave_done"); d["ok"] != true {
+		t.Fatalf("the grave stayed and its owner is still dead: %v", d)
+	}
+	// A visitor's croak whose set waited: the place before the scene is still the one taken from Naraka.
+	cy := joinAt(r.hub, 3, "Cy", "HOME_9", 0, 0)
+	send(r.hub, cy, map[string]any{"t": "join", "street": "RH_HOME_EXT"})
+	send(r.hub, cy, map[string]any{"t": "join", "street": hellOne})
+	send(r.hub, cy, map[string]any{"t": "grave_set", "croak": 1, "street": "HOME_9", "x": 0, "y": 0})
+	send(r.hub, bo, map[string]any{"t": "join", "street": "HOME_9"})
+	if list := one(t, drain(bo), "graves")["graves"].([]any); len(list) != 1 || list[0].(map[string]any)["name"] != "Cy" {
+		t.Fatalf("HOME_9: %v", list)
+	}
+}
