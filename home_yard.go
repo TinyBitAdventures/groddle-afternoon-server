@@ -53,6 +53,12 @@ package main
 // route, and told only to the owner and those in the house. Wine of the Dead's
 // pour (dirt_pile.js 67, pour_wine: container.owner == pc) is no visitor verb.
 //
+// #1258 (Austin 2026-12-13: visitors see a player's animals wherever the owner keeps them): the
+// owner's animals in the back yard ("b:a3", the house's ground floor herd), in the treehouse and its
+// yard ("t:a3", TREE_<owner>) and in the apartment with its balcony ("p:a3", APT_<owner>) take the
+// visitor's animal verbs the home street's take (pet, nibble, massage, milk, squeeze), checked as
+// standing in that place, answered by the same site route, and told only to the owner and those there.
+//
 // Ours: an act the site has not answered in time is refused to the visitor,
 // and its op is idempotent at the site, so nothing counts twice.
 
@@ -79,14 +85,19 @@ const (
 
 	yardTextAway      = "You need to be on their home street to do that."
 	yardTextAwayHouse = "You need to be in their house to do that." // the remake's line: the back yard is the house's (G1018)
+	yardTextAwayTree  = "You need to be in their treehouse to do that."
+	yardTextAwayApt   = "You need to be in their apartment to do that."
 	// yardBackPrefix names a thing in the owner's back yard (G1018): "b:rock:0", "b:node:dirt_pile:0", "b:patch:1".
 	yardBackPrefix = "b:"
+	// #1258: an animal in the owner's treehouse ("t:a3") or apartment ("p:a3").
+	yardTreePrefix = "t:"
+	yardAptPrefix  = "p:"
 	yardTextOff    = "That can't be done right now."
 	yardTextBad    = "Nothing to do here."
 )
 
 var (
-	yardAnimalRe = regexp.MustCompile(`^a[0-9]{1,6}$`)
+	yardAnimalRe = regexp.MustCompile(`^([btp]:)?a[0-9]{1,6}$`)
 	yardPlotRe   = regexp.MustCompile(`^(b:)?patch(_dark)?:[0-9]{1,2}$`)
 	yardVerbRe   = regexp.MustCompile(`^(pet|nibble|massage|milk|squeeze|dig|tend|water|harvest|mine|scrape|scoop|plant|open)$`)
 	// HOMES2: a planting names the visitor's Seasoned Bean (patch.js verbs.plant 216-310).
@@ -249,17 +260,17 @@ func (m *homeYard) act(cl *Client, frame json.RawMessage) {
 	}
 	// G1018 (M28): the back yard is the house's (homes.go lets only the owner, a key-holder or someone
 	// let in or summoned in onto HOUSE_<owner>), and in it anyone inside may use the same verbs.
-	if back := strings.HasPrefix(msg.ID, yardBackPrefix); back && cl.Street() != houseStreetPrefix+strconv.FormatInt(owner, 10) {
-		m.refuse(cl, req, owner, "away", yardTextAwayHouse)
-		return
-	} else if !back && cl.Street() != homeStreetPrefix+strconv.FormatInt(owner, 10) {
-		m.refuse(cl, req, owner, "away", yardTextAway)
+	// #1258: so are the treehouse (TREE_<owner>) and the apartment (APT_<owner>), for their animals.
+	place, away := yardPlaceStreet(msg.ID, owner)
+	if cl.Street() != place {
+		m.refuse(cl, req, owner, "away", away)
 		return
 	}
 	if m.blocked(owner, visitor) {
-		// The back yard is the house's: there it is said as the house's door says it (inc_houses.js:453).
+		// The back yard is the house's: there it is said as the house's door says it (inc_houses.js:453),
+		// and so in the treehouse and the apartment, behind doors of their own.
 		text := homeTextBlocked
-		if strings.HasPrefix(msg.ID, yardBackPrefix) {
+		if place != homeStreetPrefix+strconv.FormatInt(owner, 10) {
 			text = homeBlocking(m.h, visitor, owner)
 		}
 		m.refuse(cl, req, owner, "blocked", text)
@@ -324,6 +335,9 @@ func (m *homeYard) act(cl *Client, frame json.RawMessage) {
 			if strings.HasPrefix(a.ID, yardBackPrefix) {
 				// G1018: what happens in the back yard is for those inside, not the street.
 				streets = streets[1:]
+			} else if p, _ := yardPlaceStreet(a.ID, owner); p != streets[0] {
+				// #1258: in the treehouse or the apartment, for those there.
+				streets = []string{p}
 			}
 			for _, street := range streets {
 				for _, o := range m.h.StreetLocked(street) {
@@ -335,4 +349,18 @@ func (m *homeYard) act(cl *Client, frame json.RawMessage) {
 			}
 		})
 	})
+}
+
+// yardPlaceStreet is the street a visitor stands on for a thing's id, and the line for one who does
+// not: the home street, the house (the back yard's "b:"), the treehouse ("t:") or the apartment ("p:").
+func yardPlaceStreet(id string, owner int64) (street, away string) {
+	switch {
+	case strings.HasPrefix(id, yardBackPrefix):
+		return houseStreetPrefix + strconv.FormatInt(owner, 10), yardTextAwayHouse
+	case strings.HasPrefix(id, yardTreePrefix):
+		return treehouseStreet(owner), yardTextAwayTree
+	case strings.HasPrefix(id, yardAptPrefix):
+		return apartmentStreet(owner), yardTextAwayApt
+	}
+	return homeStreetPrefix + strconv.FormatInt(owner, 10), yardTextAway
 }

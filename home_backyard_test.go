@@ -202,7 +202,7 @@ func TestTheBackYardIsForThoseInside(t *testing.T) {
 	// dirt_pile.js 67 pour_wine: container.owner == pc. No visitor pours, anywhere.
 	for _, c := range []map[string]any{
 		{"t": "home_yard", "req": 3, "owner": 7, "kind": "node", "id": "b:node:dirt_pile:0", "verb": "pour"},
-		{"t": "home_yard", "req": 3, "owner": 7, "kind": "animal", "id": "b:a1", "verb": "pet"},
+		{"t": "home_yard", "req": 3, "owner": 7, "kind": "animal", "id": "b:b:a1", "verb": "pet"},
 		{"t": "home_yard", "req": 3, "owner": 7, "kind": "node", "id": "b:b:node:dirt_pile:0", "verb": "dig"},
 	} {
 		r.do(cy, c)

@@ -45,7 +45,7 @@ package main
 //	{"t":"furn_bought","owner":7,"op":"furn-…","status":"settled|refused","why":"gone|price|short|blocked|own|busy|away|off","text":"…","class":"furniture_bed","uid":4,"price":1200}
 //	{"t":"furn_sold","op":"furn-…","buyer":{"id":9,"name":"Bo"},"class":"furniture_bed","uid":4,"price":1200,"x":610}   to the owner
 //	{"t":"furn_gone","owner":7,"op":"furn-…","uid":4}                                                                    to everyone else in the house
-//	{"t":"home_refresh","owner":7,"what":"poles"}                                                                       to everyone on the owner's street and in their house (and "home" on their Tower floors)
+//	{"t":"home_refresh","owner":7,"what":"poles"}                                                                       to everyone on the owner's street and in their house (and "home" on their Tower floors; "yard" in their treehouse and apartment too)
 //
 // Ours: one buyer at a time for a piece ("Someone is buying that right
 // now."); a purchase the site has not answered is refused here (the site's
@@ -285,6 +285,10 @@ func (m *homeStreet) refresh(cl *Client, frame json.RawMessage) {
 	out := map[string]any{"t": "home_refresh", "owner": cl.ID(), "what": msg.What}
 	// R5 (G1313): every floor of the house, where its visitors may stand now.
 	streets := append([]string{homeStreetPrefix + id}, houseStreets(cl.ID())...)
+	if msg.What == "yard" {
+		// #1258: the owner's animals in their treehouse and apartment are read with the yard.
+		streets = append(streets, treehouseStreet(cl.ID()), apartmentStreet(cl.ID()))
+	}
 	if msg.What == "home" || msg.What == "boxes" {
 		// The Tower's furniture is part of the home's look (Neighbours.php homesSlice towerDecor), and its
 		// Storage Display Boxes sell to every visitor (home_boxes.go boxStreet).
