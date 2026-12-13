@@ -49,6 +49,7 @@ package main
 //	                                         quarter.heldOn); anywhere else is refused ("door")
 //	{"t":"home_answer","id":9,"allow":true}  the owner's answer (houses_auth_req)
 //	{"t":"home_key_tell","token":"…"}        the site's proof of a key given or taken back (its "at": house or apartment)
+//	{"t":"home_access_tell","token":"…"}     the site's proof of one place's new door setting (open, knock, locked; ours)
 //
 // Server to client:
 //
@@ -56,14 +57,15 @@ package main
 //	                                         treehouse too; aptKey: the apartment's; inside*: while let into that place, the proof below, fresh)
 //	{"t":"home_knocked","id":9,"name":"Bo","at":"house|apartment|treehouse","text":"Bo is knocking on your door and would like to enter your house..."}   to the owner, for knockWait (the treehouse's: "…enter your treehouse...")
 //	{"t":"home_knock_sent","owner":7,"text":"Ok! We'll let you know if they answer the door"}
-//	{"t":"home_open","owner":7,"why":"key|let_in|owner","at":"house|apartment|treehouse","inside":"…"}   the door is open to you: go in
+//	{"t":"home_open","owner":7,"why":"key|let_in|owner|open","at":"house|apartment|treehouse","inside":"…"}   the door is open to you: go in
 //	{"t":"home_let_in","owner":{"id":7,"name":"Ada"},"at":"house|apartment|treehouse","text":"Ada has let you into their house.","inside":"…"}   (the treehouse's: "…into their treehouse.")
 //	{"t":"home_inside","owner":7,"inside":"…"}                      summoned into the house (G668): the proof for this arrival
 //	{"t":"home_answered","owner":7,"allow":false}                   no answer, or no (the source says nothing)
-//	{"t":"home_refused","owner":7,"why":"offline|away|asked|blocked|private|knocks|door","text":"…"}   knocks: homeKnocksMax knocks reached this owner, resting homeKnockRest
+//	{"t":"home_access_ok","at":"house","access":"open"}            to the owner: the door setting is in force here
+//	{"t":"home_refused","owner":7,"why":"offline|away|asked|blocked|private|knocks|door|locked","text":"…"}   knocks: homeKnocksMax knocks reached this owner, resting homeKnockRest
 //	{"t":"home_entered","id":9,"name":"Bo","text":"Bo just entered your house."}   to the owner, a key-holder came in (the treehouse's: "…your treehouse.")
 //	{"t":"home_key","from":{"id":7,"name":"Ada"},"at":"house|apartment","on":true,"text":"Ada sent you a key to their house! (Keys can be found at your Magic Rock.)"}
-//	{"t":"home_out","owner":7,"at":"house|apartment|treehouse","why":"revoked|owner_left|gone"}   you are out of that place (gone: the apartment or treehouse was given up)
+//	{"t":"home_out","owner":7,"at":"house|apartment|treehouse","why":"revoked|owner_left|gone|locked"}   you are out of that place (gone: the apartment or treehouse was given up)
 //	{"t":"error","code":"home_private|home_blocked|home_locked|homes","message":"…"}
 //
 // A pass is base64url(JSON) "." base64url(HMAC-SHA256(secret, the first
@@ -136,6 +138,8 @@ const (
 	homeTextBlocked      = "You are blocked by that player."                                             // inc_houses.js:941 (a home street; a house or apartment says homeBlocking)
 	homeTextBlocking     = " is blocking you."                                                           // inc_houses.js:453 "<Name> is blocking you."
 	homeTextLocked       = "That house is locked."                                                       // ours
+	homeTextLockedApt    = "That apartment is locked."                                                   // ours: homeLockedText, the place named
+	homeTextLockedTree   = "That treehouse is locked."                                                   // ours: homeLockedText, the place named
 	homeTextNoDoor       = "Knock at their door."                                                        // ours: a knock not standing at the owner's door
 	homeTextKnockedTwice = "You've knocked twice. Try again later."                                      // ours (Austin 2026-12-08): homeKnocksMax reached
 )
@@ -147,9 +151,11 @@ func init() { modules = append(modules, newHomes) }
 
 // homePass is one visitor's pass to one home.
 type homePass struct {
-	name   string // the owner's name, as the site signed it
-	key    bool   // a key to the house (every floor)
-	aptKey bool   // a key to the apartment
+	name   string            // the owner's name, as the site signed it
+	key    bool              // a key to the house (every floor)
+	aptKey bool              // a key to the apartment
+	acc    map[string]string // the owner's door settings when the site signed it (none: every place knock)
+	iat    int64             // when the site signed it (a door setting told since then wins: accessOf)
 	exp    time.Time
 }
 
@@ -175,6 +181,7 @@ type homes struct {
 	called map[int64]map[int64]time.Time       // visitor -> owner -> until: summoned into the owner's house, one arrival (G668)
 	left   map[int64]string                    // a player's last street, while it was a floor of a house (joined: a walk between floors)
 	spent  *proofJournal                       // proofs used until they expire (proofs.go: kept across a restart)
+	told   map[int64]map[string]accessNote     // owner -> place -> the last door setting told here (accessOf)
 	rates  map[string]*bucket
 }
 
@@ -189,7 +196,7 @@ func newHomes(h *Hub) Module {
 		secret, _ = readSecret(path)
 	}
 	return &homes{h: h, secret: secret, passes: map[int64]map[int64]*homePass{}, authed: map[int64]map[int64]map[string]bool{},
-		asked: map[int64]map[int64]func() bool{}, askAt: map[[2]int64]string{}, knocks: map[[2]int64]*knockCount{}, called: map[int64]map[int64]time.Time{}, left: map[int64]string{}, spent: sharedProofs(), rates: map[string]*bucket{}}
+		asked: map[int64]map[int64]func() bool{}, askAt: map[[2]int64]string{}, knocks: map[[2]int64]*knockCount{}, called: map[int64]map[int64]time.Time{}, left: map[int64]string{}, spent: sharedProofs(), told: map[int64]map[string]accessNote{}, rates: map[string]*bucket{}}
 }
 
 func (m *homes) Register(r *Registry) {
@@ -197,6 +204,7 @@ func (m *homes) Register(r *Registry) {
 	r.Handle("home_knock", m.knock)
 	r.Handle("home_answer", m.answer)
 	r.Handle("home_key_tell", m.keyTell)
+	r.Handle("home_access_tell", m.accessTell)
 	r.GateJoin(m.gate)
 	// G668, summon.go: the owner summoned visitor into their house; the next join of it lets them in.
 	r.Provide("homes.summoned", func(visitor, owner int64) {
@@ -387,18 +395,20 @@ func doorOwner(street string) (owner int64, house bool) {
 // —— Tokens ——
 
 type homeClaims struct {
-	At  string `json:"at"` // a let-in proof's place (insideProof); a key proof's (house or apartment)
-	K   string `json:"k"`
-	Sub int64  `json:"sub"`
-	O   int64  `json:"o"`
-	Nm  string `json:"name"`
-	Key int    `json:"key"`
-	Apt int    `json:"aptKey"` // a home pass: a key to the apartment
-	N   string `json:"n"`
-	To  int64  `json:"to"`
-	On  int    `json:"on"`
-	Iat int64  `json:"iat"`
-	Exp int64  `json:"exp"`
+	At  string            `json:"at"` // a let-in proof's place (insideProof); a key proof's (house or apartment)
+	K   string            `json:"k"`
+	V   string            `json:"v"`   // a door setting proof's setting (accessOpen, accessKnock, accessLocked)
+	Acc map[string]string `json:"acc"` // a home pass: the owner's places not set to knock (the site's PlaceAccess::passClaim)
+	Sub int64             `json:"sub"`
+	O   int64             `json:"o"`
+	Nm  string            `json:"name"`
+	Key int               `json:"key"`
+	Apt int               `json:"aptKey"` // a home pass: a key to the apartment
+	N   string            `json:"n"`
+	To  int64             `json:"to"`
+	On  int               `json:"on"`
+	Iat int64             `json:"iat"`
+	Exp int64             `json:"exp"`
 }
 
 // verify checks a token the site signed: signature, kind, the sender, expiry (buddies.go's signing).
@@ -607,12 +617,22 @@ func (m *homes) gate(cl *Client, street string) (bool, string, string) {
 	// A key opens its own place only: Glitch kept keys per place (inc_acl_keys.js acl_keys_player_has_key
 	// reads this location's own keys), so a house key opens the house and an apartment key the apartment.
 	// The treehouse reuses the house's keys (ours, Austin 2026-12-06).
-	if !house || p.keyFor(place) || m.letIn(owner, cl.ID(), place) {
+	if !house || p.keyFor(place) {
 		return true, "", ""
+	}
+	// Each place's own door setting (accessOf, ours 2026-12-13): open lets anyone in (the blocked are out
+	// above), knock a let-in at its door, locked nothing more (a let-in from before the lock is no way in).
+	switch m.accessOf(owner, place, p) {
+	case accessOpen:
+		return true, "", ""
+	case accessKnock:
+		if m.letIn(owner, cl.ID(), place) {
+			return true, "", ""
+		}
 	}
 	// Nothing else opens the apartment or the treehouse: no walk between floors, no summons (those are the house's).
 	if place != placeHouse {
-		return false, "home_locked", homeTextLocked
+		return false, "home_locked", homeLockedText(place)
 	}
 	// R5: from one floor of the house to another (Glitch's floors were one location joined by Doors,
 	// items/furniture_door.js, which no verb guards): someone the owner summoned in stays in.
@@ -653,7 +673,8 @@ func (m *homes) joined(cl *Client) {
 	if o, in := doorOwner(from); in && o == owner {
 		return
 	}
-	if place := placeOf(cl.Street()); m.pass(cl.ID(), owner).keyFor(place) {
+	// Ours: someone who came in through an open door (accessOf) is told as a key-holder is: nobody knocked.
+	if place := placeOf(cl.Street()); m.pass(cl.ID(), owner).keyFor(place) || m.accessOf(owner, place, m.pass(cl.ID(), owner)) == accessOpen {
 		text := homeTextEntered
 		if place == placeTreehouse {
 			text = homeTextEnteredTree
@@ -691,8 +712,9 @@ func (m *homes) disconnected(cl *Client) {
 	// apartment and the treehouse.
 	for _, street := range append(houseStreets(id), apartmentStreet(id), treehouseStreet(id)) {
 		for _, o := range m.h.StreetLocked(street) {
-			// A key keeps its holder in its place (houses_logout 6-58 walks out only those without one).
-			if m.pass(o.ID(), id).keyFor(placeOf(street)) {
+			// A key keeps its holder in its place (houses_logout 6-58 walks out only those without one), and an
+			// open place stays open with its owner gone (accessOf).
+			if p := m.pass(o.ID(), id); p.keyFor(placeOf(street)) || m.accessOf(id, placeOf(street), p) == accessOpen {
 				continue
 			}
 			m.out(o, id, "owner_left")
@@ -756,7 +778,7 @@ func (m *homes) passMsg(cl *Client, frame json.RawMessage) {
 	// back since (keyTell) is gone at once, whatever an older pass says.
 	key := c.Key == 1 && !m.keyTakenBack(c.O, cl.ID(), placeHouse, c.Iat)
 	aptKey := c.Apt == 1 && !m.keyTakenBack(c.O, cl.ID(), placeApartment, c.Iat)
-	m.passes[cl.ID()][c.O] = &homePass{name: cleanName(c.Nm), key: key, aptKey: aptKey, exp: exp}
+	m.passes[cl.ID()][c.O] = &homePass{name: cleanName(c.Nm), key: key, aptKey: aptKey, acc: cleanAccess(c.Acc), iat: c.Iat, exp: exp}
 	ok := map[string]any{"t": "home_pass_ok", "owner": c.O, "key": key, "aptKey": aptKey}
 	// Each place they are let into has its own proof: the house's as "inside", the apartment's as "insideApt",
 	// the treehouse's as "insideTree" (a key needs none: the site knows its keys; the house's opens the treehouse).
@@ -858,13 +880,24 @@ func (m *homes) knock(cl *Client, frame json.RawMessage) {
 	owner := m.h.ClientLocked(o)
 	// A key opens its own place's door only: at the other's its holder knocks like anyone.
 	key := p.keyFor(place)
-	if key || (owner != nil && m.authed[o][cl.ID()][place]) {
+	access := m.accessOf(o, place, p)
+	if key || (access == accessKnock && owner != nil && m.authed[o][cl.ID()][place]) {
 		open := map[string]any{"t": "home_open", "owner": o, "why": "key", "at": place}
 		if !key {
 			open["why"] = "let_in"
 			open["inside"] = m.insideProof(cl.ID(), o, place)
 		}
 		m.h.SendLocked(cl, open)
+		return
+	}
+	// Ours (2026-12-13): an open door needs no knock (the site shows the inside of an open place itself);
+	// a locked one takes none.
+	if access == accessOpen {
+		m.h.SendLocked(cl, map[string]any{"t": "home_open", "owner": o, "why": "open", "at": place})
+		return
+	}
+	if access == accessLocked {
+		m.refuse(cl, o, "locked", homeLockedText(place))
 		return
 	}
 	if m.knockResting(o, cl.ID()) {
@@ -1089,6 +1122,8 @@ func (m *homes) keyTell(cl *Client, frame json.RawMessage) {
 // here a new apartment starts with none (Austin 2026-11-30: giving it up clears its keys).
 func (m *homes) apartmentGone(owner int64) {
 	m.noteAptGone(owner)
+	// Its door setting goes with it (the site forgets it too: PlaceAccess::forget).
+	m.noteAccess(owner, placeApartment, accessKnock)
 	from := map[string]any{"id": owner, "name": m.ownerName(owner, nil)}
 	for holder, byOwner := range m.passes {
 		if p := byOwner[owner]; p != nil && p.aptKey {
@@ -1111,6 +1146,7 @@ func (m *homes) apartmentGone(owner int64) {
 // uses the house's keys, so giving it up takes none; inc_pols.js pols_sellHouse 178-191 walked everyone
 // inside to the door).
 func (m *homes) treehouseGone(owner int64) {
+	m.noteAccess(owner, placeTreehouse, accessKnock)
 	for _, a := range m.authed[owner] {
 		delete(a, placeTreehouse)
 	}
@@ -1120,4 +1156,172 @@ func (m *homes) treehouseGone(owner int64) {
 		}
 		m.out(o, owner, "gone")
 	}
+}
+
+// —— Each place's door setting (ours, Austin 2026-12-13) ——
+//
+// "With all of the extra livable spaces, it would be nice if each one could be uniquely managed, whether
+// locked or open." The house (every floor), the apartment and the treehouse each have their own setting,
+// kept by the site (groddle-afternoon-site src/PlaceAccess.php, table groddle_place_access):
+//   - knock (the default, and every place before): the owner and key-holders go in; anyone else knocks and
+//     the owner, online and in that place, lets them in (Glitch's house: inc_pols.js pols_canEnter 461-532);
+//   - open: anyone the owner does not block goes in, the owner online or not, as Glitch's public places
+//     (pols_canEnter 448-457, is_public);
+//   - locked: the owner and key-holders only; a knock is refused with homeLockedText.
+// Keys stay per place (a house key opens the house and the treehouse, an apartment key the apartment), and
+// blocking beats every setting. The site puts the places not set to knock in each pass ("acc"); a change is
+// told here at once with a proof the site signs ({"k":"home_access","sub":owner,"at":place,"v":setting,
+// "iat","exp","n"}, home_access_tell from the owner's socket), noted in the proof journal so a pass signed
+// before the change follows it (accessOf), and whoever the new setting no longer lets in walks out of that
+// place ("locked"). Going from open to knock counts those standing inside as let in (the owner, online,
+// sent the change), so nobody already in is walked out by it.
+
+// accessNote is one door setting told here and when (seconds).
+type accessNote struct {
+	v  string
+	at int64
+}
+
+const (
+	accessOpen   = "open"
+	accessKnock  = "knock"
+	accessLocked = "locked"
+)
+
+// homeLockedText is what a visitor hears at a place that will not open to them: "That <place> is locked."
+func homeLockedText(place string) string {
+	switch place {
+	case placeApartment:
+		return homeTextLockedApt
+	case placeTreehouse:
+		return homeTextLockedTree
+	}
+	return homeTextLocked
+}
+
+func validAccess(s string) bool {
+	return s == accessOpen || s == accessKnock || s == accessLocked
+}
+
+func validPlace(s string) bool {
+	return s == placeHouse || s == placeApartment || s == placeTreehouse
+}
+
+// cleanAccess keeps a pass's settings for the three places, and only good ones.
+func cleanAccess(in map[string]string) map[string]string {
+	var out map[string]string
+	for place, s := range in {
+		if validPlace(place) && validAccess(s) {
+			if out == nil {
+				out = map[string]string{}
+			}
+			out[place] = s
+		}
+	}
+	return out
+}
+
+// noteAccess keeps when owner set place to setting, in the proof journal (it outlives a restart), for as
+// long as a pass signed before then can be honoured (homePassLife).
+func (m *homes) noteAccess(owner int64, place, setting string) {
+	now := m.h.Now().Unix()
+	if m.told[owner] == nil {
+		m.told[owner] = map[string]accessNote{}
+	}
+	m.told[owner][place] = accessNote{v: setting, at: now}
+	m.spent.spend("access", strconv.FormatInt(owner, 10)+":"+place+":"+setting+":"+strconv.FormatInt(now, 10), now+int64(homePassLife.Seconds()), now)
+}
+
+// accessOf is owner's setting for place as visitor's pass p reads it: a change told here at or after the
+// pass was signed wins; else what the pass says; else knock (as every place was before).
+func (m *homes) accessOf(owner int64, place string, p *homePass) string {
+	// The last change told since this server started (two in one second: the later); after a restart, the
+	// journal's newest (in one second: the shutting one, locked before knock before open).
+	told, at := "", int64(0)
+	if n, ok := m.told[owner][place]; ok {
+		told, at = n.v, n.at
+	} else {
+		pre := strconv.FormatInt(owner, 10) + ":" + place + ":"
+		for _, s := range []string{accessOpen, accessKnock, accessLocked} {
+			if t := m.latestNote("access", pre+s+":"); t > 0 && t >= at {
+				told, at = s, t
+			}
+		}
+	}
+	if told != "" && (p == nil || at >= p.iat) {
+		return told
+	}
+	if p != nil && validAccess(p.acc[place]) {
+		return p.acc[place]
+	}
+	return accessKnock
+}
+
+// accessStreets are the streets of owner's place.
+func accessStreets(owner int64, place string) []string {
+	switch place {
+	case placeApartment:
+		return []string{apartmentStreet(owner)}
+	case placeTreehouse:
+		return []string{treehouseStreet(owner)}
+	}
+	return houseStreets(owner)
+}
+
+// accessTell: the owner changed one place's door setting (the site's proof). Passes follow it at once; the
+// let-ins of that place go when it locks; going to knock keeps those standing inside as let in; and anyone
+// in it the setting no longer lets in walks out ("locked").
+func (m *homes) accessTell(cl *Client, frame json.RawMessage) {
+	if !m.allow("access", cl, homeTellBurst, homeTellEvery) {
+		return
+	}
+	var msg struct {
+		Token string `json:"token"`
+	}
+	_ = json.Unmarshal(frame, &msg)
+	c, err := m.verify(msg.Token, "home_access", cl.ID())
+	if err == nil && (c.N == "" || !validPlace(c.At) || !validAccess(c.V)) {
+		err = errBuddyToken
+	}
+	if err != nil {
+		m.h.ErrorLocked(cl, "homes", err.Error())
+		return
+	}
+	now := m.h.Now().Unix()
+	if c.Exp > now+int64(homeTellLife.Seconds()) {
+		c.Exp = now + int64(homeTellLife.Seconds())
+	}
+	if !m.spent.spend("home_access", c.N, c.Exp, now) {
+		return
+	}
+	owner, place, setting := cl.ID(), c.At, c.V
+	m.noteAccess(owner, place, setting)
+	for _, street := range accessStreets(owner, place) {
+		for _, o := range m.h.StreetLocked(street) {
+			if o.ID() == owner || m.pass(o.ID(), owner).keyFor(place) {
+				continue
+			}
+			switch setting {
+			case accessOpen:
+				continue
+			case accessKnock:
+				// Already inside (through the open door, or let in): let in now, so the change walks nobody out.
+				if m.authed[owner] == nil {
+					m.authed[owner] = map[int64]map[string]bool{}
+				}
+				if m.authed[owner][o.ID()] == nil {
+					m.authed[owner][o.ID()] = map[string]bool{}
+				}
+				m.authed[owner][o.ID()][place] = true
+				continue
+			}
+			m.out(o, owner, "locked")
+		}
+	}
+	if setting == accessLocked {
+		for _, a := range m.authed[owner] {
+			delete(a, place)
+		}
+	}
+	m.h.SendLocked(cl, map[string]any{"t": "home_access_ok", "at": place, "access": setting})
 }
