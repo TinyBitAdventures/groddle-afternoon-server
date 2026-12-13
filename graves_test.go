@@ -105,12 +105,14 @@ func TestGraveRules(t *testing.T) {
 	if d := one(t, drain(bo), "grave_done"); d["ok"] != false {
 		t.Fatalf("from another street: %v", d)
 	}
-	// A living player elsewhere places no grave; nor one in Naraka or a private place.
+	// A living player elsewhere places no grave; nor one in Naraka, a place they never stood in, or
+	// a home scene key (nobody else's).
 	send(r.hub, bo, map[string]any{"t": "grave_set", "croak": 1, "street": "GA1", "x": 0, "y": 0})
 	send(r.hub, bo, map[string]any{"t": "grave_set", "croak": 1, "street": "GA2", "x": 0, "y": 0})
 	dead := joinAt(r.hub, 3, "Cy", hellOne, 0, 0)
 	send(r.hub, dead, map[string]any{"t": "grave_set", "croak": 1, "street": hellOne, "x": 0, "y": 0})
-	send(r.hub, dead, map[string]any{"t": "grave_set", "croak": 1, "street": "HOME_3", "x": 0, "y": 0})
+	send(r.hub, dead, map[string]any{"t": "grave_set", "croak": 1, "street": "HOME_9", "x": 0, "y": 0})
+	send(r.hub, dead, map[string]any{"t": "grave_set", "croak": 1, "street": "RH_HOME_EXT", "x": 0, "y": 0})
 	cy := joinAt(r.hub, 4, "Dee", "GA2", 0, 0)
 	if list := one(t, drain(cy), "graves")["graves"].([]any); len(list) != 1 || list[0].(map[string]any)["name"] != "Bo" {
 		t.Fatalf("GA2 has only the grave Bo set standing there: %v", list)
@@ -199,4 +201,79 @@ func TestGraveOwnerAliveOfflineAndTime(t *testing.T) {
 	drain(bo)
 	send(r.hub, ada, map[string]any{"t": "grave_clear"})
 	one(t, drain(bo), "grave_gone")
+}
+
+// R3 (2026-12-13): croak() 1305 puts the marker on whatever location you are on, home exterior
+// included: every place others can be in with you takes a grave, under the key it is joined by.
+func TestGraveInSharedPlaces(t *testing.T) {
+	for _, place := range []string{"HOME_1", "HOME_2", "HOUSE_1", "HOUSE_1_1", "HOUSE_1_2", "TOWER_1_0", "TOWER_1_3", "APT_1", "TREE_1", "PARTY_AB12", "HALLCLUB_5", "HALLLIB_5"} {
+		t.Run(place, func(t *testing.T) {
+			r := newGraveRig(t)
+			ada := joinAt(r.hub, 1, "Ada", place, 120, 0)
+			bo := joinAt(r.hub, 2, "Bo", place, 300, 0)
+			out := joinAt(r.hub, 3, "Cy", "GA1", 0, 0)
+			drain(ada)
+			drain(bo)
+			r.croak(ada, place)
+			if m := one(t, drain(bo), "grave"); m["street"] != place || m["grave"].(map[string]any)["name"] != "Ada" {
+				t.Fatalf("Bo sees Ada's grave in %s: %v", place, m)
+			}
+			// Another place with the same tail is not this one (no L/G prefix swap for a place).
+			if len(kinds(drain(out), "grave")) != 0 {
+				t.Fatal("only the place's players")
+			}
+			send(r.hub, out, map[string]any{"t": "grave_act", "owner": 1, "verb": "mourn"})
+			if d := one(t, drain(out), "grave_done"); d["ok"] != false {
+				t.Fatalf("from elsewhere: %v", d)
+			}
+			dee := joinAt(r.hub, 4, "Dee", place, 0, 0)
+			if list := one(t, drain(dee), "graves")["graves"].([]any); len(list) != 1 {
+				t.Fatalf("an arrival is sent the place's graves: %v", list)
+			}
+			send(r.hub, bo, map[string]any{"t": "grave_act", "owner": 1, "verb": "mourn"})
+			if d := one(t, drain(bo), "grave_done"); d["ok"] != true || d["favor"] != float64(graveFavor) {
+				t.Fatalf("Bo mourned: %v", d)
+			}
+			if m := one(t, drain(ada), "grave_mourned"); m["by"] != "Bo" {
+				t.Fatalf("Ada is told: %v", m)
+			}
+			// Alive again (back from Naraka): the grave goes (resurrect 1338).
+			send(r.hub, ada, map[string]any{"t": "join", "street": place})
+			one(t, drain(bo), "grave_gone")
+		})
+	}
+}
+
+func TestGravePlaceFromNaraka(t *testing.T) {
+	r := newGraveRig(t)
+	// The set waited on a reconnect: the place last joined is taken from Naraka.
+	ada := joinAt(r.hub, 1, "Ada", "APT_2", 0, 0)
+	send(r.hub, ada, map[string]any{"t": "join", "street": hellOne})
+	send(r.hub, ada, map[string]any{"t": "grave_set", "croak": 1, "street": "APT_2", "x": 5, "y": 0})
+	bo := joinAt(r.hub, 2, "Bo", "APT_2", 0, 0)
+	if list := one(t, drain(bo), "graves")["graves"].([]any); len(list) != 1 {
+		t.Fatalf("the last place: %v", list)
+	}
+	// Your own home is yours from anywhere in Naraka (a restart forgot the grave); another's, never stood in, is not.
+	cy := joinAt(r.hub, 3, "Cy", "GA1", 0, 0)
+	send(r.hub, cy, map[string]any{"t": "join", "street": hellOne})
+	send(r.hub, cy, map[string]any{"t": "grave_set", "croak": 1, "street": "PARTY_X1", "x": 0, "y": 0})
+	send(r.hub, cy, map[string]any{"t": "grave_set", "croak": 1, "street": "HOUSE_2", "x": 0, "y": 0})
+	send(r.hub, cy, map[string]any{"t": "grave_set", "croak": 1, "street": "TOWER_3_1", "x": 0, "y": 0})
+	send(r.hub, bo, map[string]any{"t": "join", "street": "TOWER_3_1"})
+	if list := one(t, drain(bo), "graves")["graves"].([]any); len(list) != 1 || list[0].(map[string]any)["name"] != "Cy" {
+		t.Fatalf("Cy's own Tower floor: %v", list)
+	}
+	for _, s := range []string{"PARTY_X1", "HOUSE_2"} {
+		send(r.hub, bo, map[string]any{"t": "join", "street": s})
+		if len(kinds(drain(bo), "graves")) != 0 {
+			t.Fatalf("%s: no grave", s)
+		}
+	}
+	// Malformed keys are no place.
+	for _, s := range []string{"HOME_0", "HOME_x", "TOWER_3", "PARTY_", "FOO_1", "RH_HOME_INT"} {
+		if graveStreetOK(s) {
+			t.Fatalf("%s accepted", s)
+		}
+	}
 }

@@ -26,10 +26,17 @@ package main
 // draw it and run the owner's recognizeDeath (the game's js/hell.js, through
 // features/graves-mp-feature.js):
 //
-//   - The owner's game sends grave_set when it croaks on a street others share (not a private place,
-//     never in Naraka), and again after each reconnect while still dead (a restart of this server
-//     forgets graves). A new grave is taken only from a player standing on that street, in Naraka,
-//     or not on a street yet (a reconnect): a living player elsewhere cannot place one. One grave a
+//   - The owner's game sends grave_set when it croaks on a street others share, and again after each
+//     reconnect while still dead (a restart of this server forgets graves). R3 (2026-12-13, as
+//     croak() 1305: the marker goes on whatever location you are on, home exterior included): a
+//     shared place counts as a street, any place others can be in with you that this server gates
+//     itself (streetgate.go moduleInstance: a home street, every house floor and its back yard, a
+//     Tower floor, an apartment, a treehouse, a Party Space, a hall's rooms, a race or arena), under
+//     the key players join it by (HOME_<id>, HOUSE_<id>_<floor>, PARTY_<id> ...). Never a home scene
+//     key (RH_HOME_*: nobody else's), never Naraka. A new grave is taken only from a player standing
+//     there, or in Naraka or on no street yet (a reconnect); from there a shared place only when it
+//     is the last one this server let them join, or their own home: a living player elsewhere
+//     cannot place one, nor anyone in a place they never stood in. One grave a
 //     player; the same croak again keeps the grave and its state. A state the owner's game reports
 //     (its solo companion mourned first, js/hell-tickets.js) is kept; it can only close the grave.
 //   - grave_act from another player on the grave's street runs mourn or celebrate. The first wins;
@@ -102,12 +109,15 @@ type grave struct {
 type graves struct {
 	h     *Hub
 	byOwn map[int64]*grave
+	// lastPlace: the shared place (a key with "_") each player last joined, until they join a public
+	// street: a grave_set from Naraka names it (a croak whose set waited on a reconnect).
+	lastPlace map[int64]string
 }
 
 func init() { modules = append(modules, newGraves) }
 
 func newGraves(h *Hub) Module {
-	return &graves{h: h, byOwn: map[int64]*grave{}}
+	return &graves{h: h, byOwn: map[int64]*grave{}, lastPlace: map[int64]string{}}
 }
 
 func (m *graves) Register(r *Registry) {
@@ -125,9 +135,21 @@ func streetKey(s string) string {
 	return s
 }
 
-// graveStreetOK: a street others share where a grave may stand (no private place, no Naraka).
+// graveStreetOK: a street or shared place others can be in where a grave may stand: a public street,
+// or a place this server gates itself (moduleInstance), well formed; no home scene key, no Naraka.
 func graveStreetOK(s string) bool {
-	return s != "" && len(s) <= 64 && !strings.Contains(s, "_") && !inNaraka(s)
+	if s == "" || len(s) > 64 || inNaraka(s) {
+		return false
+	}
+	return !strings.Contains(s, "_") || (moduleInstance(s) && !homeSceneRe.MatchString(s))
+}
+
+// gravePlaceOwn: a home place (any room or floor) of player id's own.
+func gravePlaceOwn(s string, id int64) bool {
+	if o, _ := doorOwner(s); o > 0 {
+		return o == id
+	}
+	return towerOwner(s) == id
 }
 
 func (m *graves) view(g *grave) map[string]any {
@@ -137,10 +159,13 @@ func (m *graves) view(g *grave) map[string]any {
 	}
 }
 
-// toStreet sends msg to everyone on the grave's street, under either id prefix.
+// toStreet sends msg to everyone on the grave's street, under either id prefix (a place: its one key).
 func (m *graves) toStreet(street string, msg any) {
 	key := streetKey(street)
 	m.h.BroadcastStreetLocked(key, msg, 0)
+	if strings.Contains(key, "_") {
+		return
+	}
 	if alt := "L" + key[1:]; alt != key {
 		m.h.BroadcastStreetLocked(alt, msg, 0)
 	}
@@ -179,6 +204,9 @@ func (m *graves) set(cl *Client, frame json.RawMessage) {
 	here := cl.Street()
 	if here != "" && streetKey(here) != streetKey(f.Street) && !inNaraka(here) {
 		return // a living player elsewhere places no grave
+	}
+	if strings.Contains(f.Street, "_") && streetKey(here) != streetKey(f.Street) && m.lastPlace[id] != f.Street && !gravePlaceOwn(f.Street, id) {
+		return // from Naraka: only the shared place they last stood in, or their own home
 	}
 	age := time.Duration(max(0, f.Age)) * time.Millisecond
 	if age >= graveLife {
@@ -230,6 +258,13 @@ func (m *graves) remove(owner int64) {
 // joined sends the street's graves (none: nothing); an owner who walks onto a street outside Naraka is alive again.
 func (m *graves) joined(cl *Client) {
 	street := cl.Street()
+	switch {
+	case street == "" || inNaraka(street):
+	case strings.Contains(street, "_"):
+		m.lastPlace[cl.ID()] = street
+	default:
+		delete(m.lastPlace, cl.ID())
+	}
 	if g := m.byOwn[cl.ID()]; g != nil && street != "" && !inNaraka(street) {
 		m.drop(g)
 	}
