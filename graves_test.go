@@ -206,7 +206,7 @@ func TestGraveOwnerAliveOfflineAndTime(t *testing.T) {
 // R3 (2026-12-13): croak() 1305 puts the marker on whatever location you are on, home exterior
 // included: every place others can be in with you takes a grave, under the key it is joined by.
 func TestGraveInSharedPlaces(t *testing.T) {
-	for _, place := range []string{"HOME_1", "HOME_2", "HOUSE_1", "HOUSE_1_1", "HOUSE_1_2", "TOWER_1_0", "TOWER_1_3", "APT_1", "TREE_1", "PARTY_AB12", "HALLCLUB_5", "HALLLIB_5"} {
+	for _, place := range []string{"HOME_1", "HOME_2", "HOUSE_1", "HOUSE_1_1", "HOUSE_1_2", "TOWER_1_0", "TOWER_1_3", "APT_1", "TREE_1", "PARTY_AB12", "HALLCLUB_5", "HALLLIB_5", "RACE_R1", "CROWNS_C1", "MAYHEM_M1", "TRAIN_T1", "HALL_LDOCV86VHCD245F"} {
 		t.Run(place, func(t *testing.T) {
 			r := newGraveRig(t)
 			ada := joinAt(r.hub, 1, "Ada", place, 120, 0)
