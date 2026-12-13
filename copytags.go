@@ -35,6 +35,13 @@ package main
 //     giver: the site names it from its own records (notes2: NoteTrail for a trade, trade.go
 //     notesSettled; LedgerGift, LedgerMail, LedgerAuction, ButlerParcels). On the shared ground a
 //     note keeps its own path (drops_notes.go).
+//   - card (R63, 2026-12-13): a Glitchmas Card as it travels, {"poem","key"}: poem a whole number below
+//     poems (glitchmas_card.js which_poem, one of four), key 16 lowercase hex when it is signed. A signed
+//     card's words wait at the site under its key with the signer the site saw sign it
+//     (groddle-afternoon-site src/GlitchmasCards.php), so no words or signer ride here. A card that says
+//     it is signed ("by") with no key is not ready to travel: no words. No poem is no words.
+//   - line (R63, 2026-12-13): a Glitchmas Cracker joke's or fun fact's place in its fixed list, {"i"}, a
+//     whole number below max (glitchmas_cracker_joke.js onCreate 212-226 choose_one).
 //   - book: a Book's site key and cover colour {"key","cover"} (Austin 2026-12-12: a Book goes
 //     everywhere a normal item goes). The site keeps a Book's words, page writers and all, under its
 //     key (groddle-afternoon-site src/Books.php), so only the key travels: 16 lowercase hex, and a
@@ -94,6 +101,30 @@ type copyTagRules struct {
 	Book struct {
 		Covers []string `json:"covers"`
 	} `json:"book"`
+	Card struct {
+		Poems int64 `json:"poems"`
+	} `json:"card"`
+	Line struct {
+		Max int64 `json:"max"`
+	} `json:"line"`
+}
+
+type cardTag struct {
+	Poem int64  `json:"poem"`
+	Key  string `json:"key,omitempty"`
+}
+
+type lineTag struct {
+	I int64 `json:"i"`
+}
+
+// copyTagBelow is a JSON number that is a whole number from 0 below n, else -1.
+func copyTagBelow(raw json.RawMessage, n int64) int64 {
+	var f float64
+	if len(raw) == 0 || json.Unmarshal(raw, &f) != nil || f != math.Trunc(f) || f < 0 || f >= float64(n) {
+		return -1
+	}
+	return int64(f)
 }
 
 type bookTag struct {
@@ -275,6 +306,35 @@ func (r *copyTagRules) clean(kind string, raw json.RawMessage, now time.Time) js
 			v.Cover = cover
 		}
 		out = v
+	case "card":
+		var m map[string]json.RawMessage
+		if json.Unmarshal(raw, &m) != nil || m == nil {
+			return nil
+		}
+		poem := copyTagBelow(m["poem"], r.Card.Poems)
+		if poem < 0 {
+			return nil
+		}
+		v := cardTag{Poem: poem}
+		if key := bookKey(m["key"]); key != "" {
+			v.Key = key
+		} else {
+			var by string
+			if json.Unmarshal(m["by"], &by) == nil && by != "" {
+				return nil
+			}
+		}
+		out = v
+	case "line":
+		var m map[string]json.RawMessage
+		if json.Unmarshal(raw, &m) != nil || m == nil {
+			return nil
+		}
+		i := copyTagBelow(m["i"], r.Line.Max)
+		if i < 0 {
+			return nil
+		}
+		out = lineTag{I: i}
 	case "note":
 		var m map[string]json.RawMessage
 		if json.Unmarshal(raw, &m) != nil || m == nil {

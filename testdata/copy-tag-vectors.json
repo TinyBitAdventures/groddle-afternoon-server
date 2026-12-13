@@ -1,5 +1,5 @@
 {
- "_doc": "A copy's words as they may travel (js/copy-tags.js, the server's copytags.go, the site's CopyTags.php): each in, of kind, checked at now (ms), is out (null: none). A note's are the giver's words (R63). Written by hand from js/copy-tags.js; the three must agree. A Book travels as its site key alone ({key, cover?}); a Book with no key is no words between players (the game alone keeps one whole, in its own keeping), so no vector has one.",
+ "_doc": "A copy's words as they may travel (js/copy-tags.js, the server's copytags.go, the site's CopyTags.php): each in, of kind, checked at now (ms), is out (null: none). A note's are the giver's words (R63). Written by hand from js/copy-tags.js; the three must agree. A Book travels as its site key alone ({key, cover?}); a Book with no key is no words between players (the game alone keeps one whole, in its own keeping), so no vector has one. A Glitchmas Card travels as its poem and, once signed, its site key ({poem, key?}); a signed card with no key is no words between players (R63), so no vector has one that comes out whole. A cracker line is its place in its list ({i}).",
  "now": 1762000000000,
  "vectors": [
   {
@@ -909,6 +909,166 @@
    "kind": "book",
    "in": [
     "0123456789abcdef"
+   ],
+   "out": null
+  },
+  {
+   "kind": "card",
+   "in": {
+    "poem": 0
+   },
+   "out": {
+    "poem": 0
+   }
+  },
+  {
+   "kind": "card",
+   "in": {
+    "poem": 3,
+    "key": "0123456789abcdef"
+   },
+   "out": {
+    "poem": 3,
+    "key": "0123456789abcdef"
+   }
+  },
+  {
+   "kind": "card",
+   "in": {
+    "poem": 2,
+    "key": "0123456789abcdef",
+    "title": "Hi",
+    "body": "words",
+    "by": "player:7",
+    "name": "Ada",
+    "at": 5
+   },
+   "out": {
+    "poem": 2,
+    "key": "0123456789abcdef"
+   }
+  },
+  {
+   "kind": "card",
+   "in": {
+    "poem": 1,
+    "key": "0123"
+   },
+   "out": {
+    "poem": 1
+   }
+  },
+  {
+   "kind": "card",
+   "in": {
+    "poem": 4
+   },
+   "out": null
+  },
+  {
+   "kind": "card",
+   "in": {
+    "poem": -1
+   },
+   "out": null
+  },
+  {
+   "kind": "card",
+   "in": {
+    "poem": 1.5
+   },
+   "out": null
+  },
+  {
+   "kind": "card",
+   "in": {
+    "poem": "1"
+   },
+   "out": null
+  },
+  {
+   "kind": "card",
+   "in": {
+    "key": "0123456789abcdef"
+   },
+   "out": null
+  },
+  {
+   "kind": "card",
+   "in": {
+    "key": "0123",
+    "by": "player",
+    "title": "Hi"
+   },
+   "out": null
+  },
+  {
+   "kind": "card",
+   "in": [
+    0
+   ],
+   "out": null
+  },
+  {
+   "kind": "card",
+   "in": 2,
+   "out": null
+  },
+  {
+   "kind": "line",
+   "in": {
+    "i": 0
+   },
+   "out": {
+    "i": 0
+   }
+  },
+  {
+   "kind": "line",
+   "in": {
+    "i": 29
+   },
+   "out": {
+    "i": 29
+   }
+  },
+  {
+   "kind": "line",
+   "in": {
+    "i": 30
+   },
+   "out": null
+  },
+  {
+   "kind": "line",
+   "in": {
+    "i": -2
+   },
+   "out": null
+  },
+  {
+   "kind": "line",
+   "in": {
+    "i": "3"
+   },
+   "out": null
+  },
+  {
+   "kind": "line",
+   "in": {
+    "i": 2.5
+   },
+   "out": null
+  },
+  {
+   "kind": "line",
+   "in": 3,
+   "out": null
+  },
+  {
+   "kind": "line",
+   "in": [
+    3
    ],
    "out": null
   }

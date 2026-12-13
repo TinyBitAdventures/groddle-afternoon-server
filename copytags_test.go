@@ -223,3 +223,68 @@ func TestABookTravelsAsItsKey(t *testing.T) {
 		t.Fatalf("Bo takes: %v", got)
 	}
 }
+
+// R63 (2026-12-13): a Glitchmas Card travels as its poem and, once signed, its site key (the site keeps the
+// words and the signer, src/GlitchmasCards.php); each copy keeps its own through a trade and the ground. A
+// signed card with no key yet, or words in place of one, carries nothing; a cracker joke keeps its line.
+func TestGlitchmasCardsTravelAsTheirPoemAndKey(t *testing.T) {
+	table := loadTradeTable(t)
+	if table.Items["glitchmas_card"].Tag != "card" || table.Tags.Card.Poems != 4 || table.Items["glitchmas_cracker_joke"].Tag != "line" || table.Tags.Line.Max != 30 {
+		t.Fatalf("the trade table's cards: %+v %+v %+v", table.Items["glitchmas_card"], table.Tags.Card, table.Tags.Line)
+	}
+	now := time.Unix(1_700_000_000, 0)
+	for _, c := range []struct{ c, in, want string }{
+		{"glitchmas_card", `{"poem":2,"key":"0123456789abcdef","title":"T","body":"b","by":"player"}`, `{"poem":2,"key":"0123456789abcdef"}`},
+		{"glitchmas_card", `{"poem":1}`, `{"poem":1}`},
+		{"glitchmas_card", `{"poem":1,"title":"T","body":"made up","by":"player:9","name":"Bo"}`, ``},
+		{"glitchmas_card", `{"poem":9}`, ``},
+		{"glitchmas_cracker_joke", `{"i":13}`, `{"i":13}`},
+		{"glitchmas_cracker_factoid", `{"i":30}`, ``},
+	} {
+		it := tradeItem{C: c.c, N: 1, T: json.RawMessage(c.in)}
+		table.cleanTag(&it, now)
+		if string(it.T) != c.want {
+			t.Errorf("%s %s: %q, want %q", c.c, c.in, it.T, c.want)
+		}
+	}
+	// Two cards in one trade: each slot keeps its own key.
+	r := newTradeRig(t, "")
+	a, b := r.two()
+	id := r.open(a, b)
+	r.do(a, map[string]any{"t": "trade_offer", "trade": id, "v": 1, "items": []map[string]any{
+		{"c": "glitchmas_card", "n": 1, "t": map[string]any{"poem": 0, "key": "aaaaaaaaaaaaaaaa"}},
+		{"c": "glitchmas_card", "n": 1, "t": map[string]any{"poem": 3, "key": "bbbbbbbbbbbbbbbb"}},
+	}, "currants": 0})
+	drain(a)
+	drain(b)
+	r.do(a, map[string]any{"t": "trade_accept", "trade": id, "mine": 1, "seen": 0})
+	r.do(b, map[string]any{"t": "trade_accept", "trade": id, "mine": 0, "seen": 1})
+	all := drain(b)
+	db := kinds(all, "trade_done")
+	if len(db) != 1 {
+		t.Fatalf("done: %v", all)
+	}
+	jb, _ := json.Marshal(db[0]["got"])
+	if string(jb) != `{"currants":0,"items":[{"c":"glitchmas_card","n":1,"t":{"key":"aaaaaaaaaaaaaaaa","poem":0}},{"c":"glitchmas_card","n":1,"t":{"key":"bbbbbbbbbbbbbbbb","poem":3}}]}` {
+		t.Fatalf("Bo gets: %s", jb)
+	}
+	// Dropped on a street, whoever picks it up gets its poem and key.
+	d := newDropRig(t)
+	ada, bo, _ := d.trio()
+	d.do(ada, map[string]any{"t": "ground_drop", "ref": "d1", "item": map[string]any{"c": "glitchmas_card", "n": 1, "t": map[string]any{"poem": 2, "key": "cccccccccccccccc"}}, "x": 1050, "y": -120})
+	d.settle()
+	if len(d.site.drops) != 1 || string(d.site.drops[0].Item.T) != `{"poem":2,"key":"cccccccccccccccc"}` {
+		t.Fatalf("the site is asked: %+v", d.site.drops)
+	}
+	op := d.site.drops[0].Op
+	d.move(ada, 3000, -100)
+	d.move(bo, 1050, -120)
+	drain(ada)
+	drain(bo)
+	d.do(bo, map[string]any{"t": "ground_pickup", "id": op, "item": map[string]any{"c": "glitchmas_card", "n": 1}})
+	d.settle()
+	got := pick(t, drain(bo), "ground_taken")
+	if k, _ := got["item"].(map[string]any)["t"].(map[string]any); got["status"] != "settled" || k == nil || k["key"] != "cccccccccccccccc" || k["poem"] != float64(2) {
+		t.Fatalf("Bo takes: %v", got)
+	}
+}
