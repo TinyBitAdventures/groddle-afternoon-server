@@ -426,14 +426,54 @@ func TestEpicBlowoutDevThresholds(t *testing.T) {
 	r := newVerbsRig(t)
 	r.m.dev = true
 	owner := r.connect(7, "Ada")
-	r.joinAt(owner, "HOME_7", 0)
+	r.joinAt(owner, "HOUSE_7", 0)
 	for i := 0; i < 3; i++ {
 		g := r.connect(int64(300+i), "G")
 		r.do(g, map[string]any{"t": "verbs_influence", "on": true})
-		r.joinAt(g, "HOME_7", 0)
+		r.joinAt(g, "HOUSE_7", 0)
 	}
 	if got := kinds(drain(owner), "party_blowout"); len(got) != 1 {
 		t.Fatalf("dev blowout: %v", got)
+	}
+}
+
+// #1307 (home.js:55, inc_buffs.js:199 !is_public): Epic Blowout counts house
+// interiors (HOUSE_<id>, HOUSE_<id>_<floor>) only — never exterior home streets (HOME_<id>).
+func TestEpicBlowoutInteriorOnlyExcludesHomeStreet(t *testing.T) {
+	r := newVerbsRig(t)
+	owner := r.connect(7, "Ada")
+	r.joinAt(owner, "HOME_7", 0)
+	var guests []*Client
+	for i := 0; i < 11; i++ {
+		g := r.connect(int64(400+i), fmt.Sprintf("Guest %d", i))
+		guests = append(guests, g)
+		r.do(g, map[string]any{"t": "verbs_influence", "on": i < 10})
+		r.joinAt(g, "HOME_7", float64(i*10))
+	}
+	// Eleventh guest gets influenced on the exterior home street: still no blowout.
+	r.do(guests[10], map[string]any{"t": "verbs_influence", "on": true})
+	for _, c := range append([]*Client{owner}, guests...) {
+		if got := kinds(drain(c), "party_blowout"); len(got) != 0 {
+			t.Fatalf("exterior HOME_7 triggered blowout for player %d: %v", c.ID(), got)
+		}
+	}
+
+	// Dev mode on HOME_7 also does not fire.
+	r.m.dev = true
+	extra := r.connect(499, "Late")
+	r.do(extra, map[string]any{"t": "verbs_influence", "on": true})
+	r.joinAt(extra, "HOME_7", 200)
+	if got := kinds(drain(owner), "party_blowout"); len(got) != 0 {
+		t.Fatalf("dev exterior HOME_7 triggered blowout: %v", got)
+	}
+
+	// Moving the party upstairs inside the house (HOUSE_7_1) does fire.
+	r.joinAt(owner, "HOUSE_7_1", 0)
+	for i := 0; i < 3; i++ {
+		r.joinAt(guests[i], "HOUSE_7_1", float64(i*10))
+	}
+	if got := kinds(drain(owner), "party_blowout"); len(got) != 1 || got[0]["owner"].(float64) != 7 {
+		t.Fatalf("upper floor HOUSE_7_1 did not trigger blowout: %v", got)
 	}
 }
 

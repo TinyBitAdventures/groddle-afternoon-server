@@ -30,12 +30,13 @@ package main
 //   - Garlic Breath (items/garlic.js 125-156, G429): the first Garlic eaten while
 //     the breath buff is off takes 1 mood per clove, at most 20, from every other
 //     player on the street, who hear "Something smells funky." (garlic_breath).
-//   - Epic Blowout (locations/home.js 197-218): a house party, a player's
-//     home (HOME_<id> or HOUSE_<id>, a POL that is not public) with 12
-//     players or more, 11 of them guests under the influence (Buzzed, Smashed,
-//     Purple Junk or No-No Powder). It is checked when someone comes in while
-//     the owner is there (home.js:55-67) and when someone there gets one of
-//     those buffs (inc_buffs.js:199-201).
+//   - Epic Blowout (locations/home.js 55-68, 197-218; #1307): a house party,
+//     a player's house interior (HOUSE_<id> or HOUSE_<id>_<floor>, a POL with
+//     !is_public; never the exterior HOME_<id> home street) with 12 players or
+//     more, 11 of them guests under the influence (Buzzed, Smashed, Purple Junk
+//     or No-No Powder). It is checked when someone comes in while the owner is
+//     there (home.js:55-67) and when someone there gets one of those buffs
+//     (inc_buffs.js:199-201).
 //
 // The server decides who did what to whom: the target is a real player, on
 // your street, online, within reach, neither of you blocking the other. Each
@@ -614,8 +615,8 @@ func (m *verbs) joined(cl *Client) {
 			}
 		}
 	}
-	// home.js:55-67: someone came in while the owner is there.
-	if owner, _ := homeOwner(street); owner > 0 {
+	// home.js:55-67: someone came in while the owner is there (!is_public: house interior only, #1307).
+	if owner, inside := homeOwner(street); owner > 0 && inside {
 		if o := m.h.ClientLocked(owner); o != nil && o.Street() == street {
 			m.blowout(street)
 		}
@@ -647,18 +648,18 @@ func (m *verbs) influence(cl *Client, frame json.RawMessage) {
 	} else {
 		delete(m.high, cl.ID())
 	}
-	// inc_buffs.js:199-201: a buff applied in a home that is not public.
+	// inc_buffs.js:199-201: a buff applied in a home that is not public (house interior only, #1307).
 	if msg.On && !was {
-		if owner, _ := homeOwner(cl.Street()); owner > 0 {
+		if owner, inside := homeOwner(cl.Street()); owner > 0 && inside {
 			m.blowout(cl.Street())
 		}
 	}
 }
 
-// blowout is home.js checkEpicBlowout (197-218) on a home street.
+// blowout is home.js checkEpicBlowout (197-218) in a house interior (!is_public, #1307).
 func (m *verbs) blowout(street string) {
-	owner, _ := homeOwner(street)
-	if owner <= 0 {
+	owner, inside := homeOwner(street)
+	if owner <= 0 || !inside {
 		return
 	}
 	need, high := blowoutPlayers, blowoutHigh
