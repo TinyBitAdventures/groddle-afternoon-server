@@ -262,3 +262,55 @@ func TestHomeRefreshCarriesTheOwnersYardAndHome(t *testing.T) {
 		t.Fatalf("a visitor refreshed the owner's home: %v", got)
 	}
 }
+
+// #1314 (R34): "home" and "boxes" reach visitors in the owner's apartment, treehouse, upper house
+// floors, ground floor, home street, and Tower floors (and "yard" still reaches street, house,
+// apartment, and treehouse). Another owner's rooms and the sender hear nothing.
+func TestHomeRefreshReachesApartmentTreehouseAndUpperFloors(t *testing.T) {
+	r := newHomeStreetRig(t)
+	owner := r.at(7, "Ada", "APT_7")
+	street := r.at(9, "Bo", "HOME_7")
+	ground := r.at(10, "Cy", "HOUSE_7")
+	floor1 := r.at(11, "Di", "HOUSE_7_1")
+	floor2 := r.at(12, "Ed", "HOUSE_7_2")
+	tower0 := r.at(13, "Fi", "TOWER_7_0")
+	apt := r.at(14, "Gi", "APT_7")
+	tree := r.at(15, "Hi", "TREE_7")
+	otherApt := r.at(16, "Io", "APT_9")
+	otherTree := r.at(17, "Jo", "TREE_9")
+	otherFloor := r.at(18, "Ki", "HOUSE_9_1")
+
+	allHome := []*Client{street, ground, floor1, floor2, tower0, apt, tree}
+	others := []*Client{owner, otherApt, otherTree, otherFloor}
+
+	for _, what := range []string{"home", "boxes"} {
+		r.now = r.now.Add(5 * time.Second)
+		r.do(owner, map[string]any{"t": "home_refresh", "what": what})
+		for _, cl := range allHome {
+			got := kinds(drain(cl), "home_refresh")
+			if len(got) != 1 || got[0]["what"] != what || got[0]["owner"].(float64) != 7 {
+				t.Fatalf("%s did not reach %s (%d): %v", what, cl.Street(), cl.ID(), got)
+			}
+		}
+		for _, cl := range others {
+			if got := kinds(drain(cl), "home_refresh"); len(got) != 0 {
+				t.Fatalf("%s leaked to %s (%d): %v", what, cl.Street(), cl.ID(), got)
+			}
+		}
+	}
+
+	// Verify "yard" still covers HOME_, HOUSE_*, APT_, TREE_ (and does not reach Tower).
+	r.now = r.now.Add(5 * time.Second)
+	r.do(owner, map[string]any{"t": "home_refresh", "what": "yard"})
+	for _, cl := range []*Client{street, ground, floor1, floor2, apt, tree} {
+		got := kinds(drain(cl), "home_refresh")
+		if len(got) != 1 || got[0]["what"] != "yard" || got[0]["owner"].(float64) != 7 {
+			t.Fatalf("yard did not reach %s (%d): %v", cl.Street(), cl.ID(), got)
+		}
+	}
+	for _, cl := range append([]*Client{tower0}, others...) {
+		if got := kinds(drain(cl), "home_refresh"); len(got) != 0 {
+			t.Fatalf("yard leaked to %s (%d): %v", cl.Street(), cl.ID(), got)
+		}
+	}
+}
