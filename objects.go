@@ -1440,7 +1440,7 @@ func (o *objects) finishAct(cl *Client, m objAct, street string, ob *liveObj, be
 	after := o.state(ob)
 	if !v.ok {
 		if cl.Online() {
-			msg := map[string]any{"t": "obj_no", "req": m.Req, "id": m.ID, "verb": m.Verb, "code": v.code, "message": v.message, "obj": after}
+			msg := map[string]any{"t": "obj_no", "req": m.Req, "id": m.ID, "verb": m.Verb, "code": v.code, "message": v.message, "now": o.h.Now().UnixMilli(), "obj": after}
 			if spot.kind == "tree" && m.Verb == "harvest" {
 				// A refused tree harvest says this player's harvests today ("harvests", "limit"): the page
 				// that paid at once takes it back to that count (objects_harvests.go).
@@ -1456,7 +1456,7 @@ func (o *objects) finishAct(cl *Client, m objAct, street string, ob *liveObj, be
 	if v.before != nil {
 		before = v.before
 	}
-	msg := map[string]any{"t": "obj_ok", "req": m.Req, "id": m.ID, "verb": m.Verb, "before": before, "obj": after}
+	msg := map[string]any{"t": "obj_ok", "req": m.Req, "id": m.ID, "verb": m.Verb, "now": o.h.Now().UnixMilli(), "before": before, "obj": after}
 	for k, val := range v.extra {
 		msg[k] = val
 	}

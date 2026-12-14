@@ -144,3 +144,24 @@ func TestAFireDragonIsAWalkerHeldByAPet(t *testing.T) {
 		t.Fatalf("a hugged dragon answered %v", no)
 	}
 }
+
+func TestWalkerPetStampsNowRewindsAtAndWorksOnTallStreets(t *testing.T) {
+	r := newObjRig(t)
+	k := sharedWorld.streets[kittyTestStreet]["kitty:0"]
+	// Even >1000 px vertically away from its spawn spot (tall streets), a walker is still reachable.
+	a := r.player(1, "Ada", kittyTestStreet, k.x+1500, k.y-1500)
+	stopClock := r.now.UnixMilli() - 400
+	r.act(a, 1, "kitty:0", "pet", map[string]any{"at": stopClock})
+	ok := r.only(a, "obj_ok")
+	if got := int64(num(ok["now"])); got != r.now.UnixMilli() {
+		t.Fatalf("obj_ok carries server now %d, got %v", r.now.UnixMilli(), ok["now"])
+	}
+	hold := sharedWorld.rules.Holds["kittyPet"]
+	st := objOf(ok, "kitty:0")
+	if gotHold, gotLag := int64(num(st["hold"])), int64(num(st["lag"])); gotHold != hold || gotLag != hold+400 {
+		t.Fatalf("pet rewinds 400 ms to player's path clock: want hold=%d lag=%d, got hold=%d lag=%d", hold, hold+400, gotHold, gotLag)
+	}
+	if heldClock := r.now.UnixMilli() + hold - int64(num(st["lag"])); heldClock != stopClock {
+		t.Fatalf("frozen path clock = %d, want %d", heldClock, stopClock)
+	}
+}

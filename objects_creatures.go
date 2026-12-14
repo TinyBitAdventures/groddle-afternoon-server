@@ -164,17 +164,27 @@ func (o *objects) holdFor(key string, def time.Duration) time.Duration {
 // street sees it happen (obj_ev) and the animal stands still for everyone meanwhile, as the source
 // stopped the one item for the player at it.
 func (o *objects) tendWalker(ob *liveObj, m objAct) verdict {
+	var hold time.Duration
 	switch {
 	case ob.spot.kind == "kitty" && m.Verb == "pet":
-		o.hold(ob, o.holdFor("kittyPet", 2810*time.Millisecond))
+		hold = o.holdFor("kittyPet", 2810*time.Millisecond)
 	case ob.spot.kind == "crab" && (m.Verb == "flatter" || m.Verb == "hug" || m.Verb == "insult" || m.Verb == "pinch"):
-		o.hold(ob, o.holdFor("crabVerb", 1500*time.Millisecond))
+		hold = o.holdFor("crabVerb", 1500*time.Millisecond)
 	case ob.spot.kind == "dragon" && m.Verb == "pet":
 		// The made Fire Dragon (slice 3): a pet stops it 2 s to lean into your hand (js/fire-dragon.js).
-		o.hold(ob, o.holdFor("dragonPet", 2000*time.Millisecond))
+		hold = o.holdFor("dragonPet", 2000*time.Millisecond)
 	default:
 		return refuse("bad_verb", "You can't do that to a "+creatureLabel[ob.spot.kind]+".")
 	}
+	now := o.h.Now()
+	// Rewind to the player's path clock when no hold is active (matching waitCreature), so a fast
+	// click or a menu wait that expired in transit never shifts the walker forward when the verb lands.
+	if m.At > 0 && !ob.holdEnd.After(now) {
+		if back := now.UnixMilli() - ob.lag - m.At; back > 0 && back <= creatureWaitBack.Milliseconds() {
+			ob.lag += back
+		}
+	}
+	o.hold(ob, hold)
 	return verdict{ok: true, ev: m.Verb}
 }
 
@@ -428,7 +438,7 @@ func creatureReach(spot *objSpot) (float64, float64) {
 		return math.Inf(1), math.Inf(1)
 	}
 	if walker(spot.kind) {
-		return math.Inf(1), creatureReachY
+		return math.Inf(1), math.Inf(1)
 	}
 	return creatureReachX, creatureReachY
 }
