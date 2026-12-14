@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -137,6 +138,67 @@ func TestPetsRowsAreCleaned(t *testing.T) {
 	}
 	if got := cleanPetRows(many); len(got) != petsPerOwner {
 		t.Fatalf("capped to %d", len(got))
+	}
+}
+
+// Capitalized and G1207-punctuated pet names survive cleaning, broadcast and reload, while HTML,
+// control characters, punctuation-only names, overlong names and bad words are blanked.
+func TestPetsNamesMatchG1207Rule(t *testing.T) {
+	valid := [][2]string{
+		{"Sir Oinks", "Sir Oinks"},
+		{"Mr. Piggy", "Mr. Piggy"},
+		{"O'Malley", "O'Malley"},
+		{"O\u2019Malley", "O'Malley"},
+		{"El Jalapeno", "El Jalapeno"},
+		{"Wil-bur", "Wil-bur"},
+		{"  Dr. O\u2019Hare-Smythe  ", "Dr. O'Hare-Smythe"},
+		{strings.Repeat("A", petsNameMax), strings.Repeat("A", petsNameMax)},
+	}
+	for _, tc := range valid {
+		got := cleanPetRows([]petRow{{ID: "a1", Class: "npc_piggy", X: 10, HomeX: 10, Name: tc[0]}})
+		if len(got) != 1 || got[0].Name != tc[1] {
+			t.Errorf("cleanPetRows(%q) = %+v, want name %q", tc[0], got, tc[1])
+		}
+	}
+
+	rejected := []string{
+		"<b>hi</b>",
+		"<script>x</script>",
+		"Sir\nOinks",
+		"Sir\rOinks",
+		"Sir\tOinks",
+		"Sir\x00Oinks",
+		"Sir\x07Oinks",
+		"-'.",
+		"...",
+		"   ",
+		strings.Repeat("A", petsNameMax+1),
+		"Shit",
+		"Mr. Shit",
+	}
+	for _, bad := range rejected {
+		got := cleanPetRows([]petRow{{ID: "a1", Class: "npc_piggy", X: 10, HomeX: 10, Name: bad}})
+		if len(got) != 1 || got[0].Name != "" {
+			t.Errorf("cleanPetRows(%q) = %+v, want blank name", bad, got)
+		}
+	}
+
+	// End-to-end on a block: visitors receive capitalized & punctuated names intact.
+	r := newPetsRig(t, "")
+	ada := joinAt(r.hub, 1, "Ada", petsBlock, 100, 900)
+	bo := joinAt(r.hub, 2, "Bo", petsBlock, 300, 900)
+	frames(bo)
+	send(r.hub, ada, map[string]any{
+		"t":      "pets_put",
+		"street": petsBlock,
+		"rows":   petRows(pig("a1", 600, "Sir Oinks"), pig("a2", 700, "Mr. Piggy"), pig("a3", 800, "O'Malley")),
+	})
+	seen := petsOwners(t, lastOf(t, bo, "pets"))[1]
+	if len(seen) != 3 ||
+		seen[0].(map[string]any)["name"] != "Sir Oinks" ||
+		seen[1].(map[string]any)["name"] != "Mr. Piggy" ||
+		seen[2].(map[string]any)["name"] != "O'Malley" {
+		t.Fatalf("visitor saw %v", seen)
 	}
 }
 

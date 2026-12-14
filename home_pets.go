@@ -70,8 +70,11 @@ const (
 )
 
 var (
-	petIDRe   = regexp.MustCompile(`^a\d{1,6}$`)
-	petNameRe = regexp.MustCompile(`^[a-z0-9 ]{1,32}$`)
+	petIDRe = regexp.MustCompile(`^a\d{1,6}$`)
+	// petNameRe matches the game's G1207 animal naming rule (objects_pigs.go sanitizeAnimalName,
+	// js/animal-husbandry.js ANIMAL_NAME_DROP): up to 32 ASCII letters, digits, spaces and ' - .
+	petNameRe          = regexp.MustCompile(`^[A-Za-z0-9 '.-]{1,32}$`)
+	petNameApostrophes = strings.NewReplacer("\u2018", "'", "\u2019", "'")
 	// petClasses: what can be released, hatched or grown (animal-husbandry-feature ANIMAL_CLASSES).
 	petClasses = map[string]bool{"npc_piggy": true, "npc_chicken": true, "npc_butterfly": true}
 	// petVerbs: a visitor's verbs on someone else's animal (none asks for the owner in the source).
@@ -181,8 +184,8 @@ func cleanPetRows(in []petRow) []petRow {
 			r.HomeX = r.X
 		}
 		r.X, r.HomeX = math.Round(r.X), math.Round(r.HomeX)
-		r.Name = strings.TrimSpace(r.Name)
-		if len(r.Name) > petsNameMax || !petNameRe.MatchString(r.Name) || hasBadWord(r.Name) {
+		r.Name = petNameApostrophes.Replace(strings.TrimSpace(r.Name))
+		if len(r.Name) > petsNameMax || !petNameRe.MatchString(r.Name) || !animalNameOK(r.Name) || hasBadWord(r.Name) {
 			r.Name = ""
 		}
 		seen[r.ID] = true
