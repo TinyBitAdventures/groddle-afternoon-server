@@ -661,6 +661,20 @@ func (h *Hub) RoomLocked(cl *Client) int {
 	return cap(cl.send) - len(cl.send)
 }
 
+// liveClientLocked is whether cl (a game socket or a website socket) is still open in the hub.
+func (h *Hub) liveClientLocked(cl *Client) bool {
+	if cl == nil || cl.closed {
+		return false
+	}
+	if cl.web {
+		if cl.ww == nil || cl.ww.exp.Before(h.now()) {
+			return false
+		}
+		return h.webs[cl.id][cl]
+	}
+	return h.clients[cl.id] == cl
+}
+
 func (h *Hub) closeLocked(cl *Client, why int) {
 	if cl.closed {
 		return

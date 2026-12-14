@@ -195,10 +195,10 @@ func TestReactionsOnlyTheSetAndOnlyLinesItKnows(t *testing.T) {
 	// A street keeps reactKeep lines reactable: the oldest goes.
 	for i := 0; i < reactKeep; i++ {
 		r.do(ada, map[string]any{"t": "chat", "text": "line " + strconv.Itoa(i)})
-		r.now = r.now.Add(time.Second)
+		r.now = r.now.Add(2 * time.Second)
+		drain(ada)
+		drain(bo)
 	}
-	drain(ada)
-	drain(bo)
 	r.react(bo, lid, "sad")
 	if errs := reactErrors(drain(bo)); len(errs) != 1 || !strings.Contains(errs[0], "too old") {
 		t.Fatalf("a line past the street's %d: %v", reactKeep, errs)
@@ -678,5 +678,187 @@ func TestReactionsLocalKeepToTheChatCone(t *testing.T) {
 	}
 	if a := lastReacted(drain(ada), "reacted", lid); a != "-" {
 		t.Fatalf("Ada heard a reaction from under the cone: %q", a)
+	}
+}
+
+type fakeReactSite struct {
+	lines map[int64]keptReactLineAnswer
+	ims   map[oldImKey]keptImReactLineAnswer
+	calls int
+}
+
+func (f *fakeReactSite) keptReactLine(lid int64) (keptReactLineAnswer, bool) {
+	f.calls++
+	if a, ok := f.lines[lid]; ok {
+		return a, true
+	}
+	return keptReactLineAnswer{Status: "refused"}, true
+}
+
+func (f *fakeReactSite) keptImReactLine(a, b, line int64) (keptImReactLineAnswer, bool) {
+	f.calls++
+	if ans, ok := f.ims[oldImKey{a: a, b: b, line: line}]; ok {
+		return ans, true
+	}
+	return keptImReactLineAnswer{Status: "refused"}, true
+}
+
+func TestReactionsOlderChannelAndThreadLinesFromSite(t *testing.T) {
+	const oldChanLid int64 = 1700000000100
+	const oldThreadLid int64 = 1700000000200
+	site := &fakeReactSite{
+		lines: map[int64]keptReactLineAnswer{
+			oldChanLid: {
+				Status: "settled",
+				Room:   "global",
+				Kind:   "channel",
+				Author: 7,
+				R:      reactions{{E: "like", By: []reactBy{{ID: 11, Name: "Cy"}}}},
+			},
+			oldThreadLid: {
+				Status: "settled",
+				Room:   "global",
+				Kind:   "thread",
+				Author: 7,
+			},
+		},
+	}
+	oldRS := reactSiteForTest
+	reactSiteForTest = site
+	r := newLiveRig(t)
+	reactSiteForTest = oldRS
+
+	ada := r.game(7, "Ada", lists{})
+	bo := r.game(9, "Bo", lists{})
+	web := r.web(12, "Di", lists{})
+
+	// Reacting to an old channel line not in RAM hydrates it from the site and keeps prior reactions.
+	r.do(bo, map[string]any{"t": "react", "line": oldChanLid, "e": "heart", "on": true})
+	r.settle(0)
+	if a := lastReacted(drain(ada), "reacted", oldChanLid); a != "like:11 heart:9" {
+		t.Fatalf("Ada heard old channel reaction: %q", a)
+	}
+	if a := lastReacted(drain(bo), "reacted", oldChanLid); a != "like:11 heart:9" {
+		t.Fatalf("Bo heard old channel reaction: %q", a)
+	}
+	if a := lastReacted(drain(web), "reacted", oldChanLid); a != "like:11 heart:9" {
+		t.Fatalf("web reader heard old channel reaction: %q", a)
+	}
+	if site.calls != 1 {
+		t.Fatalf("expected 1 site lookup, got %d", site.calls)
+	}
+
+	// Second reaction on the same hydrated line uses RAM cache (no extra site lookup), including from web.
+	r.now = r.now.Add(time.Second)
+	r.do(web, map[string]any{"t": "react", "line": oldChanLid, "e": "laugh", "on": true})
+	if a := lastReacted(drain(ada), "reacted", oldChanLid); a != "like:11 heart:9 laugh:12" {
+		t.Fatalf("second reaction from web: %q", a)
+	}
+	drain(bo)
+	drain(web)
+	if site.calls != 1 {
+		t.Fatalf("cached hydrated line should not re-query site: calls=%d", site.calls)
+	}
+
+	// Old thread reply hydrated from the site works too (from web socket).
+	r.now = r.now.Add(time.Second)
+	r.do(web, map[string]any{"t": "react", "line": oldThreadLid, "e": "tada", "on": true})
+	r.settle(0)
+	if a := lastReacted(drain(ada), "reacted", oldThreadLid); a != "tada:12" {
+		t.Fatalf("old thread reply reaction: %q", a)
+	}
+	drain(bo)
+	drain(web)
+
+	// Missing/deleted line refused cleanly.
+	r.now = r.now.Add(time.Second)
+	r.do(bo, map[string]any{"t": "react", "line": int64(1700000000999), "e": "like", "on": true})
+	r.settle(0)
+	if errs := reactErrors(drain(bo)); len(errs) != 1 || !strings.Contains(errs[0], "too old") {
+		t.Fatalf("missing old line: %v", errs)
+	}
+
+	// Verify reactions were queued to persist back to the site.
+	r.cs.flush(1)
+	if got := r.sink.reacted[oldChanLid]; len(got) != 3 {
+		t.Fatalf("expected 3 persisted reactions on old channel line, got %+v", got)
+	}
+	if got := r.sink.reacted[oldThreadLid]; len(got) != 1 || got[0].E != "tada" {
+		t.Fatalf("expected persisted reaction on old thread reply, got %+v", got)
+	}
+}
+
+func TestReactionsOlderIMLinesFromSite(t *testing.T) {
+	const oldAt int64 = 1700000000123
+	site := &fakeReactSite{
+		ims: map[oldImKey]keptImReactLineAnswer{
+			{a: 7, b: 9, line: 12}: {
+				Status: "settled",
+				From:   7,
+				At:     oldAt,
+				R:      reactions{{E: "like", By: []reactBy{{ID: 7, Name: "Ada"}}}},
+			},
+		},
+	}
+	oldIS := imReactSiteForTest
+	imReactSiteForTest = site
+	r := newLiveRig(t)
+	imReactSiteForTest = oldIS
+
+	ada := r.game(7, "Ada", lists{})
+	bo := r.game(9, "Bo", lists{})
+	adaWeb := r.web(7, "Ada", lists{})
+	r.do(ada, map[string]any{"t": "im_sync"})
+	r.do(bo, map[string]any{"t": "im_sync"})
+	drain(ada)
+	drain(bo)
+	drain(adaWeb)
+
+	// Reacting to an old IM line not in -im-file hydrates from the site and preserves prior reactions.
+	r.do(bo, map[string]any{"t": "im_react", "with": 7, "line": 12, "e": "heart", "on": true})
+	r.settle(0)
+	if a := reactedText(one(t, drain(bo), "im_reacted")); a != "like:7 heart:9" {
+		t.Fatalf("Bo heard old IM reaction: %q", a)
+	}
+	if a := reactedText(one(t, drain(ada), "im_reacted")); a != "like:7 heart:9" {
+		t.Fatalf("Ada heard old IM reaction: %q", a)
+	}
+	if a := reactedText(one(t, drain(adaWeb), "im_reacted")); a != "like:7 heart:9" {
+		t.Fatalf("Ada web heard old IM reaction: %q", a)
+	}
+	if site.calls != 1 {
+		t.Fatalf("expected 1 IM site lookup, got %d", site.calls)
+	}
+
+	// Rapid second reaction hits oldReacts cache without re-querying site or losing the first reaction.
+	r.now = r.now.Add(time.Second)
+	r.do(bo, map[string]any{"t": "im_react", "with": 7, "line": 12, "e": "laugh", "on": true})
+	if a := reactedText(one(t, drain(ada), "im_reacted")); a != "like:7 heart:9 laugh:9" {
+		t.Fatalf("second old IM reaction: %q", a)
+	}
+	drain(bo)
+	drain(adaWeb)
+	if site.calls != 1 {
+		t.Fatalf("cached old IM line should not re-query site: calls=%d", site.calls)
+	}
+
+	// Unknown IM line is refused cleanly.
+	r.now = r.now.Add(time.Second)
+	r.do(bo, map[string]any{"t": "im_react", "with": 7, "line": 999, "e": "like", "on": true})
+	r.settle(0)
+	if errs := reactErrors(drain(bo)); len(errs) != 1 || !strings.Contains(errs[0], "too old") {
+		t.Fatalf("missing old IM line: %v", errs)
+	}
+
+	// Persisted back to the site with exact at_ms.
+	r.cs.flush(1)
+	found := false
+	for _, e := range r.sink.all() {
+		if e.K == "im_react" && e.A == 7 && e.B == 9 && e.Line == 12 && e.At == oldAt && len(e.R) == 3 {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("expected persisted im_react with exact at_ms=%d and 3 reactions; got %+v", oldAt, r.sink.all())
 	}
 }

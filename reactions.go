@@ -50,20 +50,64 @@ package main
 import (
 	_ "embed"
 	"encoding/json"
+	"log"
+	"net/http"
 	"sort"
 	"strconv"
+	"testing"
 	"time"
 )
 
 const (
 	reactBurst      = 8
 	reactEvery      = 500 * time.Millisecond
-	reactKeep       = 50  // lines a street, party or channel keeps reactable (chanHistory)
-	reactKeepThread = 500 // thread replies a channel keeps reactable (threads.go)
-	reactKeepFor    = 6 * time.Hour
+	reactKeep       = 200 // lines a street, party or channel keeps in RAM (matches drawer LINE_LIMIT; channel/thread fall back to site history)
+	reactKeepThread = 500 // thread replies a channel keeps in RAM (threads.go; older ones fall back to site history)
+	reactKeepFor    = 7 * 24 * time.Hour
 	reactLinesMax   = 20000
 	reactPruneGap   = time.Minute
 )
+
+const (
+	chatRouteReactLine = "/groddle/v1/chat/react-line"
+	reactTextNoSite    = "The chat's history did not answer, so that older line can't take a reaction right now."
+	reactTextWaiting   = "Hold on, still adding your last reaction."
+)
+
+type keptReactLineAnswer struct {
+	Status string    `json:"status"`
+	Room   string    `json:"room"`
+	Kind   string    `json:"kind"`
+	Author int64     `json:"author"`
+	R      reactions `json:"r"`
+}
+
+// reactSite is the site's chat history as reactions asks it for lines older than this server's RAM.
+type reactSite interface {
+	keptReactLine(lid int64) (keptReactLineAnswer, bool)
+}
+
+func (l *httpLedger) keptReactLine(lid int64) (keptReactLineAnswer, bool) {
+	body, err := json.Marshal(map[string]any{"lid": lid})
+	if err != nil {
+		return keptReactLineAnswer{}, false
+	}
+	code, raw, err := l.raw(chatRouteReactLine, body)
+	if err != nil || code != http.StatusOK {
+		if err != nil {
+			log.Printf("reactions: %v", err)
+		}
+		return keptReactLineAnswer{}, false
+	}
+	var a keptReactLineAnswer
+	if json.Unmarshal(raw, &a) != nil || (a.Status != "settled" && a.Status != "refused") {
+		return keptReactLineAnswer{}, false
+	}
+	return a, true
+}
+
+// reactSiteForTest is the site a test's reactions module asks (nil: none).
+var reactSiteForTest reactSite
 
 // reactionKeys are the reactions the game offers, in the order they show: the
 // game's js/chat-reactions.js REACTIONS, written here as data/reactions.json by
@@ -219,10 +263,32 @@ type reacts struct {
 	places  map[string][]int64 // kind:where -> its lines, oldest first
 	rates   map[int64]*bucket
 	prunely time.Time
+	site    reactSite      // nil: only the lines this server holds in RAM take reactions
+	spawn   func(func())   // runs a site call off the hub lock (tests run it in place)
+	asking  map[int64]bool // a player's reaction waiting on the site
 }
 
 func newReacts(h *Hub) Module {
-	return &reacts{h: h, seq: h.Now().UnixMilli(), lines: map[int64]*reactLine{}, places: map[string][]int64{}, rates: map[int64]*bucket{}}
+	m := &reacts{
+		h:      h,
+		seq:    h.Now().UnixMilli(),
+		lines:  map[int64]*reactLine{},
+		places: map[string][]int64{},
+		rates:  map[int64]*bucket{},
+		spawn:  func(fn func()) { go fn() },
+		asking: map[int64]bool{},
+	}
+	if testing.Testing() {
+		m.site = reactSiteForTest
+		if m.site != nil {
+			m.spawn = func(fn func()) { fn() }
+		}
+	} else if site, _ := newLedgerFromFlags(); site != nil {
+		if l, ok := site.(*httpLedger); ok {
+			m.site = l
+		}
+	}
+	return m
 }
 
 func (m *reacts) Register(r *Registry) {
@@ -359,9 +425,56 @@ func (m *reacts) react(cl *Client, frame json.RawMessage) {
 	m.prune(false)
 	l := m.lines[msg.Line]
 	if l == nil {
+		m.askSite(cl, msg)
+		return
+	}
+	m.applyReact(cl, msg, l)
+}
+
+// askSite fetches an older channel or thread line from the site's kept history off the hub lock,
+// hydrates it into m.lines (preserving existing reactions), and runs applyReact under the lock.
+func (m *reacts) askSite(cl *Client, msg reactFrame) {
+	if m.site == nil {
 		m.refuse(cl, "That line is too old to react to now.")
 		return
 	}
+	id := cl.ID()
+	if m.asking[id] {
+		m.refuse(cl, reactTextWaiting)
+		return
+	}
+	m.asking[id] = true
+	site := m.site
+	m.spawn(func() {
+		ans, ok := site.keptReactLine(msg.Line)
+		m.h.After(0, func() {
+			delete(m.asking, id)
+			if !m.h.liveClientLocked(cl) {
+				return
+			}
+			if !ok {
+				log.Printf("reactions: the site did not answer for line %d", msg.Line)
+				m.refuse(cl, reactTextNoSite)
+				return
+			}
+			if ans.Status != "settled" || ans.Room == "" || (ans.Kind != "channel" && ans.Kind != "thread") {
+				m.refuse(cl, "That line is too old to react to now.")
+				return
+			}
+			l := m.lines[msg.Line]
+			if l == nil {
+				l = &reactLine{kind: ans.Kind, where: ans.Room, author: ans.Author, at: m.h.Now(), r: ans.R}
+				m.lines[msg.Line] = l
+				key := l.kind + ":" + l.where
+				m.places[key] = append(m.places[key], msg.Line)
+				m.prune(false)
+			}
+			m.applyReact(cl, msg, l)
+		})
+	})
+}
+
+func (m *reacts) applyReact(cl *Client, msg reactFrame, l *reactLine) {
 	id := cl.ID()
 	if blockedBetween(m.h, id, l.author) {
 		m.refuse(cl, "You can't react to that player's lines.")

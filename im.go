@@ -84,12 +84,63 @@ import (
 	"encoding/json"
 	"flag"
 	"log"
+	"net/http"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"testing"
 	"time"
 )
+
+const (
+	chatRouteImReactLine = "/groddle/v1/chat/im-react-line"
+	oldImReactsMax       = 2000
+)
+
+type oldImKey struct {
+	a, b, line int64
+}
+
+type oldImLine struct {
+	at      int64
+	r       reactions
+	touched time.Time
+}
+
+type keptImReactLineAnswer struct {
+	Status string    `json:"status"`
+	From   int64     `json:"from"`
+	At     int64     `json:"at"`
+	R      reactions `json:"r"`
+}
+
+// imReactSite is the site's IM history as ims asks it for lines older than -im-file's window.
+type imReactSite interface {
+	keptImReactLine(a, b, line int64) (keptImReactLineAnswer, bool)
+}
+
+func (l *httpLedger) keptImReactLine(a, b, line int64) (keptImReactLineAnswer, bool) {
+	body, err := json.Marshal(map[string]any{"a": a, "b": b, "line": line})
+	if err != nil {
+		return keptImReactLineAnswer{}, false
+	}
+	code, raw, err := l.raw(chatRouteImReactLine, body)
+	if err != nil || code != http.StatusOK {
+		if err != nil {
+			log.Printf("im reactions: %v", err)
+		}
+		return keptImReactLineAnswer{}, false
+	}
+	var ans keptImReactLineAnswer
+	if json.Unmarshal(raw, &ans) != nil || (ans.Status != "settled" && ans.Status != "refused") {
+		return keptImReactLineAnswer{}, false
+	}
+	return ans, true
+}
+
+// imReactSiteForTest is the site a test's ims module asks (nil: none).
+var imReactSiteForTest imReactSite
 
 const (
 	imKeep      = 50                  // lines kept a conversation (the drawer shows 200)
@@ -155,18 +206,42 @@ type imFile struct {
 }
 
 type ims struct {
-	h      *Hub
-	convs  map[[2]int64]*imConv
-	by     map[int64]map[[2]int64]bool // player -> their conversations
-	sent   map[int64]*Client           // the socket im_state went to
-	want   map[int64]bool              // asked (im_sync) before their buddy list was in
-	rates  map[string]*bucket
-	path   string
-	saving bool
+	h         *Hub
+	convs     map[[2]int64]*imConv
+	by        map[int64]map[[2]int64]bool // player -> their conversations
+	sent      map[int64]*Client           // the socket im_state went to
+	want      map[int64]bool              // asked (im_sync) before their buddy list was in
+	rates     map[string]*bucket
+	path      string
+	saving    bool
+	site      imReactSite
+	spawn     func(func())
+	asking    map[int64]bool
+	oldReacts map[oldImKey]*oldImLine
 }
 
 func newIMs(h *Hub) Module {
-	m := &ims{h: h, convs: map[[2]int64]*imConv{}, by: map[int64]map[[2]int64]bool{}, sent: map[int64]*Client{}, want: map[int64]bool{}, rates: map[string]*bucket{}}
+	m := &ims{
+		h:         h,
+		convs:     map[[2]int64]*imConv{},
+		by:        map[int64]map[[2]int64]bool{},
+		sent:      map[int64]*Client{},
+		want:      map[int64]bool{},
+		rates:     map[string]*bucket{},
+		spawn:     func(fn func()) { go fn() },
+		asking:    map[int64]bool{},
+		oldReacts: map[oldImKey]*oldImLine{},
+	}
+	if testing.Testing() {
+		m.site = imReactSiteForTest
+		if m.site != nil {
+			m.spawn = func(fn func()) { fn() }
+		}
+	} else if site, _ := newLedgerFromFlags(); site != nil {
+		if l, ok := site.(*httpLedger); ok {
+			m.site = l
+		}
+	}
 	if m.path = statePath(imFileForTest, imFileFlag, "realtime-im.json"); m.path != "" {
 		var f imFile
 		if ok, err := readStateFile("im", m.path, &f); err != nil {
@@ -619,8 +694,7 @@ func (m *ims) react(cl *Client, frame json.RawMessage) {
 		return
 	}
 	id := cl.ID()
-	c := m.convs[pairOf(id, msg.With)]
-	if c == nil || msg.With == id {
+	if msg.With == id {
 		m.h.ErrorLocked(cl, "react", "That line is too old to react to now.")
 		return
 	}
@@ -628,14 +702,18 @@ func (m *ims) react(cl *Client, frame json.RawMessage) {
 		m.h.ErrorLocked(cl, "react", "You can't react to that player's lines.")
 		return
 	}
+	pair := pairOf(id, msg.With)
+	c := m.convs[pair]
 	i := -1
-	for j := range c.Lines {
-		if c.Lines[j].ID == msg.Line {
-			i = j
+	if c != nil {
+		for j := range c.Lines {
+			if c.Lines[j].ID == msg.Line {
+				i = j
+			}
 		}
 	}
-	if i < 0 {
-		m.h.ErrorLocked(cl, "react", "That line is too old to react to now.")
+	if c == nil || i < 0 {
+		m.reactOld(cl, msg, pair)
 		return
 	}
 	l := &c.Lines[i]
@@ -649,24 +727,110 @@ func (m *ims) react(cl *Client, frame json.RawMessage) {
 		m.saveSoon()
 		m.h.storeChatLocked(imReactEntry(c, *l))
 	}
-	r := []reaction(l.R)
+	m.sendImReacted(cl, msg.With, l.ID, l.R, changed)
+}
+
+func (m *ims) sendImReacted(cl *Client, with, lineID int64, rs reactions, changed bool) {
+	id := cl.ID()
+	r := []reaction(rs)
 	if r == nil {
 		r = []reaction{}
 	}
-	m.h.SendLocked(cl, map[string]any{"t": "im_reacted", "with": msg.With, "line": l.ID, "r": r})
+	m.h.SendLocked(cl, map[string]any{"t": "im_reacted", "with": with, "line": lineID, "r": r})
 	if !changed {
 		return
 	}
-	if to := m.ready(msg.With); to != nil && m.sent[msg.With] == to {
-		m.h.SendLocked(to, map[string]any{"t": "im_reacted", "with": id, "line": l.ID, "r": r})
+	if to := m.ready(with); to != nil && m.sent[with] == to {
+		m.h.SendLocked(to, map[string]any{"t": "im_reacted", "with": id, "line": lineID, "r": r})
 	}
 	// web.go: both players' website sockets (the reactor's own tab already has it).
-	for _, side := range [][2]int64{{id, msg.With}, {msg.With, id}} {
+	for _, side := range [][2]int64{{id, with}, {with, id}} {
 		for _, w := range m.h.WebLocked(side[0]) {
 			if w != cl && w.ww != nil {
-				m.h.SendLocked(w, map[string]any{"t": "im_reacted", "with": side[1], "line": l.ID, "r": r})
+				m.h.SendLocked(w, map[string]any{"t": "im_reacted", "with": side[1], "line": lineID, "r": r})
 			}
 		}
+	}
+}
+
+// reactOld handles reactions on IM lines older than -im-file's window via the site's kept history.
+func (m *ims) reactOld(cl *Client, msg reactFrame, pair [2]int64) {
+	key := oldImKey{a: pair[0], b: pair[1], line: msg.Line}
+	if cached := m.oldReacts[key]; cached != nil {
+		m.applyOldImReact(cl, msg, pair, cached)
+		return
+	}
+	if m.site == nil {
+		m.h.ErrorLocked(cl, "react", "That line is too old to react to now.")
+		return
+	}
+	id := cl.ID()
+	if m.asking[id] {
+		m.h.ErrorLocked(cl, "react", reactTextWaiting)
+		return
+	}
+	m.asking[id] = true
+	site := m.site
+	m.spawn(func() {
+		ans, ok := site.keptImReactLine(pair[0], pair[1], msg.Line)
+		m.h.After(0, func() {
+			delete(m.asking, id)
+			if !m.h.liveClientLocked(cl) {
+				return
+			}
+			if !ok {
+				log.Printf("im reactions: the site did not answer for %d:%d line %d", pair[0], pair[1], msg.Line)
+				m.h.ErrorLocked(cl, "react", reactTextNoSite)
+				return
+			}
+			if ans.Status != "settled" || ans.At <= 0 {
+				m.h.ErrorLocked(cl, "react", "That line is too old to react to now.")
+				return
+			}
+			if blockedBetween(m.h, id, msg.With) {
+				m.h.ErrorLocked(cl, "react", "You can't react to that player's lines.")
+				return
+			}
+			cached := m.oldReacts[key]
+			if cached == nil {
+				cached = &oldImLine{at: ans.At, r: ans.R, touched: m.h.Now()}
+				m.oldReacts[key] = cached
+				m.pruneOldReacts()
+			}
+			m.applyOldImReact(cl, msg, pair, cached)
+		})
+	})
+}
+
+func (m *ims) applyOldImReact(cl *Client, msg reactFrame, pair [2]int64, cached *oldImLine) {
+	id := cl.ID()
+	cached.touched = m.h.Now()
+	on := !cached.r.has(msg.E, id)
+	if msg.On != nil {
+		on = *msg.On
+	}
+	next, changed := cached.r.set(msg.E, id, cl.Name(), on)
+	if changed {
+		cached.r = next
+		m.h.storeChatLocked(chatEntry{K: "im_react", A: pair[0], B: pair[1], Line: msg.Line, At: cached.at, R: storeReactions(cached.r)})
+	}
+	m.sendImReacted(cl, msg.With, msg.Line, cached.r, changed)
+}
+
+func (m *ims) pruneOldReacts() {
+	over := len(m.oldReacts) - oldImReactsMax
+	if over <= 0 {
+		return
+	}
+	keys := make([]oldImKey, 0, len(m.oldReacts))
+	for k := range m.oldReacts {
+		keys = append(keys, k)
+	}
+	sort.Slice(keys, func(i, j int) bool {
+		return m.oldReacts[keys[i]].touched.Before(m.oldReacts[keys[j]].touched)
+	})
+	for _, k := range keys[:over] {
+		delete(m.oldReacts, k)
 	}
 }
 
