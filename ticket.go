@@ -39,8 +39,11 @@ type Claims struct {
 	// party's radio lock reads it (birthday.go mayLock).
 	Adm bool `json:"adm,omitempty"`
 	// Team: the character is on the site's team (groddle-afternoon-site src/Team.php, as the Staff plaque):
-	// only the team's sockets may sit down with the laptop out (/code, seats.go codeSeat).
+	// only the team's sockets (or Lab/Adm) may sit down with the laptop out (/code, seats.go codeSeat).
 	Team bool `json:"team,omitempty"`
+	// Lab: the character has Testers' Lab access (>25 pt tester; RealtimeTicket.php): may enter
+	// LAB_TESTERS (tester_lab.go) and sit down with the laptop out (/code, seats.go codeSeat).
+	Lab bool `json:"lab,omitempty"`
 	// Hood: the character wears the Patch Hoodie (src/PatchHoodie.php: the team, unless turned off in the
 	// console). The street hears it with the player (Player.Hood), never from the look a client sends.
 	Hood bool `json:"hood,omitempty"`

@@ -122,6 +122,11 @@ var (
 	bdayPickRe = regexp.MustCompile(`^(region:[0-9]{1,6}|track:[A-Za-z0-9_.-]{1,80})$`)
 )
 
+// validRadioPick reports whether pick is a valid shared radio selection (a region library or theme track).
+func validRadioPick(pick string) bool {
+	return bdayPickRe.MatchString(pick)
+}
+
 type bdayGift struct {
 	C string `json:"c"`
 	N int    `json:"n"`
@@ -746,7 +751,7 @@ func (m *birthday) radio(cl *Client, frame json.RawMessage) {
 	}
 	pick := r.Pick
 	if *msg.On && msg.Pick != "" {
-		if !bdayPickRe.MatchString(msg.Pick) {
+		if !validRadioPick(msg.Pick) {
 			m.refuseRadio(cl, "pick", "", 0)
 			return
 		}

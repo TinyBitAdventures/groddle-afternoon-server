@@ -153,6 +153,7 @@ type Client struct {
 	lvl    int  // Claims.Lvl: the ledger's level when the ticket was made (0: not given)
 	adm    bool // Claims.Adm: a site administrator (birthday.go: the party radio's lock)
 	team   bool // Claims.Team: on the site's team (seats.go: the /code seat)
+	lab    bool // Claims.Lab || Claims.Adm: Testers' Lab access (tester_lab.go, seats.go: /code)
 	hood   bool // Claims.Hood: wears the Patch Hoodie (Player.Hood)
 	send   chan []byte
 	done   chan struct{}
@@ -294,7 +295,7 @@ func (h *Hub) Stats() (players, streets int) {
 // Connect adds a character, closing any socket it already had, and the game socket of any other
 // character of the same login (closeOtherCharacter): that one goes offline as if it had left.
 func (h *Hub) Connect(c Claims) *Client {
-	cl := &Client{id: c.Sub, acct: c.login(), name: c.Name, lvl: c.Lvl, adm: c.Adm, team: c.Team, hood: c.Hood, send: make(chan []byte, sendBuffer), done: make(chan struct{}), chatTokens: chatBurst, chatAt: h.now(), at: h.now()}
+	cl := &Client{id: c.Sub, acct: c.login(), name: c.Name, lvl: c.Lvl, adm: c.Adm, team: c.Team, lab: c.Lab || c.Adm, hood: c.Hood, send: make(chan []byte, sendBuffer), done: make(chan struct{}), chatTokens: chatBurst, chatAt: h.now(), at: h.now()}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.noteConnectLocked(cl)

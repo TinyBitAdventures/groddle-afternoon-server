@@ -16,8 +16,8 @@ package main
 //   - a home scene key the game moves through between homes (RH_HOME_INT, RH_HOME_EXT, RH_HOME_TREE ...);
 //   - an instance a module names and gates itself: a home (homes.go HOME_, HOUSE_, TOWER_, APT_,
 //     TREE_), a Party Space or the birthday room (PARTY_), a race (RACE_), a Game of Crowns
-//     (CROWNS_), Math Mayhem (MAYHEM_), a train (TRAIN_), a hall's club room (HALLCLUB_), its Library (HALLLIB_) and a
-//     Bureaucratic Hall's scene (data/halls.json).
+//     (CROWNS_), Math Mayhem (MAYHEM_), a train (TRAIN_), a hall's club room (HALLCLUB_), its Library (HALLLIB_),
+//     the Testers' Lab (LAB_TESTERS) and a Bureaucratic Hall's scene (data/halls.json).
 //
 // Anything else is "unknown". A street still being built (a street project's) is never refused: a
 // player who stood on one before it closed may still be there, and the server can't tell (the
@@ -178,6 +178,9 @@ func moduleInstance(street string) bool {
 	}
 	if id, ok := strings.CutPrefix(street, hallLibPrefix); ok { // group_hall_library.go
 		return hallClubIDRe.MatchString(id)
+	}
+	if street == testerLabStreet { // tester_lab.go
+		return true
 	}
 	return hallScenes[street]
 }

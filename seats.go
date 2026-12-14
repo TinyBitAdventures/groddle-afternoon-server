@@ -36,8 +36,9 @@ package main
 //
 // The laptop (/code, ours, Austin 2026-12-12: "The /code command put my avatar in sit mode with a laptop
 // out and coding happening"): a sit on the ground whose f is codeSeat ("code") draws the Glitch with a
-// laptop open on its lap. Only a team socket (Claims.Team, the site's word) may take it; anyone else's
-// is answered bad_seat and changes nothing, so no one else is ever drawn with it.
+// laptop open on its lap. Only a team, lab (>25 pt tester), or admin socket (Claims.Team, Claims.Lab,
+// Claims.Adm — the site's word) may take it; anyone else's is answered bad_seat and changes nothing,
+// so no one else is ever drawn with it.
 //
 // Trust: the server does not know a home's furniture or where a piece stands; it checks only the
 // shape of f and pose and that the player is on a street, so a seat is the player's own word about
@@ -150,7 +151,7 @@ func (m *seats) seat(cl *Client, frame json.RawMessage) {
 		}
 		return
 	}
-	if !seatFurnitureRe.MatchString(in.F) || !wordRe.MatchString(in.Pose) || (in.F == codeSeat && !cl.team) {
+	if !seatFurnitureRe.MatchString(in.F) || !wordRe.MatchString(in.Pose) || (in.F == codeSeat && !(cl.team || cl.lab || cl.adm)) {
 		m.h.ErrorLocked(cl, "bad_seat", "That seat can't be used.")
 		return
 	}

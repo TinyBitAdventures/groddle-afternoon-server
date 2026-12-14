@@ -65,6 +65,34 @@ func TestCodeSeatIsRefusedToAPlayer(t *testing.T) {
 	}
 }
 
+func TestCodeSeatAllowedForLabTestersAndRefusedForPlainPlayers(t *testing.T) {
+	r := newSeatRig(t)
+	tester := r.hub.Connect(Claims{Sub: 2, Name: "Tess", Lab: true})
+	player := r.hub.Connect(Claims{Sub: 9, Name: "Ada"})
+	r.join(tester, seatStreet, 0)
+	r.join(player, seatStreet, 0)
+	drain(tester)
+	drain(player)
+
+	r.sit(tester, codeSeat, "sit_ground", 1)
+	got := kinds(drain(player), "seated")
+	if len(got) != 1 {
+		t.Fatalf("the player should see the lab tester sit with the laptop, got %v", got)
+	}
+	s := seatOf(t, got[0])
+	if s["f"] != codeSeat || s["pose"] != "sit_ground" || s["side"].(float64) != 1 {
+		t.Fatalf("unexpected laptop seat from lab tester: %v", s)
+	}
+
+	r.sit(player, codeSeat, "sit_ground", 1)
+	if errs := kinds(drain(player), "error"); len(errs) != 1 || errs[0]["code"] != "bad_seat" {
+		t.Fatalf("a plain player's /code seat should still be refused bad_seat, got %v", errs)
+	}
+	if seen := kinds(drain(tester), "seated"); len(seen) != 0 {
+		t.Fatalf("the lab tester should not see a plain player take /code, got %v", seen)
+	}
+}
+
 func TestHoodRidesOnTheTeamPlayerOnly(t *testing.T) {
 	r := newSeatRig(t)
 	team := r.hub.Connect(Claims{Sub: 1, Name: "Austin", Team: true, Hood: true})
