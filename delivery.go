@@ -198,6 +198,7 @@ var deliveries = map[string]delivery{
 	"ground_back":            {deliverSite, "settled in the site's ledger under its op; the page applies it once by op, and what the save has not applied comes back from the site (Ledger.php pending, catchUp on load)", ""},
 	"ground_bemoaned":        {deliverSite, "settled in the site's ledger under its op; the page applies it once by op, and what the save has not applied comes back from the site (Ledger.php pending, catchUp on load)", ""},
 	"ground_dropped":         {deliverSite, "settled in the site's ledger under its op; the page applies it once by op, and what the save has not applied comes back from the site (Ledger.php pending, catchUp on load)", ""},
+	"ground_carried":         {deliverSite, "settled in the site's ledger under its op; the page applies it once by op, and what the save has not applied comes back from the site (Ledger.php pending, catchUp on load)", ""},
 	"ground_eaten":           {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"ground_gone":            {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"ground_left":            {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},

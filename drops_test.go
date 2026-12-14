@@ -34,6 +34,10 @@ type fakeDropSite struct {
 	lost   int         // G1327: this many shift answers settle at the site but never come back
 	// G1327: the shift op that last moved each row
 	shiftedBy map[string]string
+	// Lane roofkeep: each carry asked, the op that last carried each row, and how many answers get lost
+	carries   []carryCall
+	carriedBy map[string]string
+	carryLost int
 	// #891: each Write on asked, and the answer to give (none: settled with the words)
 	writes      []dropWriteCall
 	writeAnswer dropAnswer
@@ -91,6 +95,44 @@ func (f *fakeDropSite) dropShift(c shiftCall) dropAnswer {
 		}
 	}
 	return dropAnswer{Status: "settled", Moved: moved}
+}
+
+// dropCarry is LedgerDrop::carryStacks on the rows in ground: each named row still on the ground on the
+// carry's street goes where it is sent, once per op (asked again, it answers as recorded).
+func (f *fakeDropSite) dropCarry(c carryCall) dropAnswer {
+	f.carries = append(f.carries, c)
+	if f.silent {
+		return dropAnswer{}
+	}
+	if f.carriedBy == nil {
+		f.carriedBy = map[string]string{}
+	}
+	seen := false
+	for _, op := range f.carriedBy {
+		seen = seen || op == c.Op
+	}
+	if !seen {
+		for _, mv := range c.Moves {
+			for i := range f.ground {
+				row := &f.ground[i]
+				if row.ID == mv.Drop && row.Street == c.Street {
+					row.Street, row.X, row.Y = mv.Street, float64(mv.X), float64(mv.Y)
+					f.carriedBy[row.ID] = c.Op
+				}
+			}
+		}
+	}
+	if f.carryLost > 0 {
+		f.carryLost--
+		return dropAnswer{}
+	}
+	out := []carriedRow{}
+	for _, row := range f.ground {
+		if f.carriedBy[row.ID] == c.Op {
+			out = append(out, carriedRow{ID: row.ID, Street: row.Street, X: int(row.X), Y: int(row.Y)})
+		}
+	}
+	return dropAnswer{Status: "settled", Carried: out}
 }
 
 // fakePileCap is LedgerDrop::pileCap for a stack this server names: a pile at home holds dropPileMax of

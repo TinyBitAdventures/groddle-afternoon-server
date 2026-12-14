@@ -402,6 +402,8 @@ type dropAnswer struct {
 	Y      *int       `json:"y,omitempty"`
 	// A shift (drops_shift.go): every stack it moved and where it lies now.
 	Moved []shiftedRow `json:"moved,omitempty"`
+	// Lane roofkeep (drops_carry.go): every stack a carry moved and where it lies now.
+	Carried []carriedRow `json:"carried,omitempty"`
 	// #891: a note's words as the site keeps them (a drop or a Write on; drops_notes.go).
 	T json.RawMessage `json:"t,omitempty"`
 	// #964: a tool's points as the site keeps them (a wear, or one refused as stale; drops_wear.go).
@@ -418,6 +420,7 @@ type dropSite interface {
 	dropPlace(c dropCall) dropAnswer      // G605: a stack the street makes (a Plop, a Piglet), under the player whose act made it
 	dropMove(c moveCall) dropAnswer       // the owner's floor-to-floor move in their house or Tower
 	dropShift(c shiftCall) dropAnswer     // G1327: the owner's un-expand moves the stacks in the last stretch (drops_shift.go)
+	dropCarry(c carryCall) dropAnswer     // lane roofkeep: the owner's house changed, what lay on it goes onto the new one (drops_carry.go)
 	dropWrite(c dropWriteCall) dropAnswer // #891: Write on, on a note lying on the ground (drops_notes.go)
 	dropWear(c dropWearCall) dropAnswer   // #964: the owner's Crafty Bot wore a tool on their floor (drops_wear.go)
 }
@@ -561,6 +564,7 @@ func (m *drops) Register(r *Registry) {
 	r.Handle("ground_pickup", m.pickupFrame)
 	r.Handle("ground_move", m.moveFrame)
 	r.Handle("ground_shift", m.shiftFrame)
+	r.Handle("ground_carry", m.carryFrame)   // lane roofkeep (drops_carry.go)
 	r.Handle("ground_write", m.writeFrame)   // #891 (drops_notes.go)
 	r.Handle("ground_wear", m.wearFrame)     // #964 (drops_wear.go)
 	r.Handle("ground_bemoan", m.bemoanFrame) // #1023 (drops_cones.go)
