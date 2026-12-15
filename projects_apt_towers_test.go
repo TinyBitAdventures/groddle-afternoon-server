@@ -63,8 +63,8 @@ func TestAptTowerRestoresAreInTheTable(t *testing.T) {
 				t.Fatalf("%s phase %d: %+v", tw.job, i, cls)
 			}
 		}
-		if job.Phases[1].Delay != 600 || job.Phases[2].Delay != 600 {
-			t.Fatalf("ten minutes between phases: %+v", job.Phases)
+		if job.Phases[1].Delay != 28800 || job.Phases[2].Delay != 28800 {
+			t.Fatalf("eight hours between online tower phases: %+v", job.Phases)
 		}
 	}
 	cls, _ := table.class(table.Jobs[aptTowers[0].job], 0)
@@ -72,9 +72,53 @@ func TestAptTowerRestoresAreInTheTable(t *testing.T) {
 	for _, q := range cls.Reqs {
 		need[q.ID] = q.Need
 	}
-	// soloNeed over 50: 600 units of clearing -> 12, 1,000 planks -> 20, 60 sammiches -> 2.
-	if need["rat1"] != 12 || need["rat2"] != 20 || need["rat5"] != 2 {
-		t.Fatalf("remake amounts: %v", need)
+	// Online tower pacing over divisor 10: 600 units of clearing -> 60, 1,000 planks -> 100, 60 sammiches -> 6.
+	if need["rat1"] != 60 || need["rat2"] != 100 || need["rat5"] != 6 {
+		t.Fatalf("online tower pacing amounts: %v", need)
+	}
+}
+
+// Tower restorations use a tighter 15% per-player phase cap (vs 25% on regular street projects),
+// auto-lifting after 12 hours, so 7+ players share each phase.
+func TestAptTowerPhaseCapIsFifteenPercent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "projects.json")
+	start := time.Unix(1_700_000_000, 0)
+	r := newCapRig(t, path, newFakeProjectLedger(), start)
+	r.m.ledger = nil
+	r.m.trusted = true
+	if r.m.towerCapFrac != 0.15 || r.m.capFrac != 0.25 {
+		t.Fatalf("cap defaults: capFrac=%v towerCapFrac=%v, want 0.25 and 0.15", r.m.capFrac, r.m.towerCapFrac)
+	}
+	aptTowersStarted(r, "sabudana")
+	tw := aptTowers[1]
+	ada := r.player(1, "Ada", tw.lobby)
+	drain(ada)
+	// Phase 1 rat2 (plank) needs 100 -> 15% cap = 15 planks per player.
+	r.do(ada, map[string]any{"t": "project_give", "job": tw.job, "req": "rat2", "n": 20, "option": "restored"})
+	if got := r.m.st.Jobs[tw.job].Got["rat2"]; got != 15 {
+		t.Fatalf("15%% cap clamps 20 planks to 15: got %d (msgs: %v)", got, drain(ada))
+	}
+	drain(ada)
+	// Further planks from the same player are refused until the 12h window expires.
+	r.now = r.now.Add(time.Second)
+	r.do(ada, map[string]any{"t": "project_give", "job": tw.job, "req": "rat2", "n": 1, "option": "restored"})
+	errs := kinds(drain(ada), "error")
+	if len(errs) != 1 {
+		t.Fatalf("expected cap refusal after reaching 15%% share: %v", errs)
+	}
+	// Another player can contribute their own 15% share.
+	bo := r.player(2, "Bo", tw.street)
+	drain(bo)
+	r.do(bo, map[string]any{"t": "project_give", "job": tw.job, "req": "rat2", "n": 15, "option": "restored"})
+	if got := r.m.st.Jobs[tw.job].Got["rat2"]; got != 30 {
+		t.Fatalf("second player contributes 15 more planks (30 total): got %d", got)
+	}
+	// After 12 hours, the cap lifts automatically so a quiet day never stalls.
+	r.now = start.Add(12*time.Hour + time.Minute)
+	drain(ada)
+	r.do(ada, map[string]any{"t": "project_give", "job": tw.job, "req": "rat2", "n": 10, "option": "restored"})
+	if got := r.m.st.Jobs[tw.job].Got["rat2"]; got != 40 {
+		t.Fatalf("after 12h cap lift, Ada can contribute again (40 total): got %d (msgs: %v)", got, drain(ada))
 	}
 }
 

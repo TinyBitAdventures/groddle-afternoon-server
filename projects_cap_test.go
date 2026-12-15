@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"math"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -308,14 +309,14 @@ func TestProjectCapAppliesToAptTowersAndGlitchmasAndResetsPerPhase(t *testing.T)
 	r.m.trusted = true
 	aptTowersStarted(r, "gregarious")
 
-	tw := aptTowers[0] // apt-gregarious: kind="upgrade", rat2 need=20 (cap 5), rat5 need=2 (uncapped)
+	tw := aptTowers[0] // apt-gregarious: tower restoration (divisor 10, 15% cap): rat2 need=100 (cap 15), rat5 need=6 (cap 1)
 	a := r.player(1, "Ada", tw.lobby)
 	drain(a)
 
-	// rat2 (need 20 -> cap 5) clamps Ada's 20 to 5, then refuses.
+	// rat2 (need 100 -> 15% cap = 15) clamps Ada's 20 to 15, then refuses.
 	r.do(a, map[string]any{"t": "project_give", "job": tw.job, "req": "rat2", "n": 20, "option": "restored"})
-	if got := r.m.st.Jobs[tw.job].Got["rat2"]; got != 5 {
-		t.Fatalf("Gregarious rat2 clamped to 5, got %d", got)
+	if got := r.m.st.Jobs[tw.job].Got["rat2"]; got != 15 {
+		t.Fatalf("Gregarious rat2 clamped to 15, got %d", got)
 	}
 	drain(a)
 	r.now = r.now.Add(time.Second)
@@ -324,7 +325,7 @@ func TestProjectCapAppliesToAptTowersAndGlitchmasAndResetsPerPhase(t *testing.T)
 		t.Fatalf("Gregarious rat2 refused at cap: %v", errs)
 	}
 
-	// rat5 (need 2 < 4) is in group 2 on Gregarious; unlock earlier group so rat5 is open, then give all 2 at once.
+	// rat5 (need 6 >= 4 -> 15% cap = 1) is in group 2 on Gregarious; unlock earlier group so rat5 is open, then verify 15% cap.
 	job := r.m.t.Jobs[tw.job]
 	row := r.m.row(tw.job)
 	for _, v := range r.m.reqs(job, row) {
@@ -333,18 +334,18 @@ func TestProjectCapAppliesToAptTowersAndGlitchmasAndResetsPerPhase(t *testing.T)
 		}
 	}
 	r.now = r.now.Add(time.Second)
-	r.do(a, map[string]any{"t": "project_give", "job": tw.job, "req": "rat5", "n": 2, "option": "restored"})
-	if got := r.m.st.Jobs[tw.job].Got["rat5"]; got != 2 {
-		t.Fatalf("Gregarious rat5 (need 2) uncapped, got %d (errs %v)", got, errorsOf(drain(a)))
+	r.do(a, map[string]any{"t": "project_give", "job": tw.job, "req": "rat5", "n": 3, "option": "restored"})
+	if got := r.m.st.Jobs[tw.job].Got["rat5"]; got != 1 {
+		t.Fatalf("Gregarious rat5 (need 6) clamped to 1 at 15%% cap, got %d (errs %v)", got, errorsOf(drain(a)))
 	}
 
-	// Advance Phase 1 -> Phase 2 (10-minute delay): Phase 2 resets ByReq and sets PhaseOpened = Ready.
+	// Advance Phase 1 -> Phase 2 (8-hour delay): Phase 2 resets ByReq and sets PhaseOpened = Ready.
 	row.Got = fullGot(r, job, 0)
 	r.m.settleIfComplete(tw.job, 1)
 	if row.Phase != 1 || row.ByReq != nil || row.PhaseOpened != row.Ready || row.Ready == 0 {
 		t.Fatalf("phase 2 transition: phase=%d byReq=%v phaseOpened=%d ready=%d", row.Phase, row.ByReq, row.PhaseOpened, row.Ready)
 	}
-	// Move past the 10-minute delay: Phase 2 opens and Ada has a fresh cap.
+	// Move past the 8-hour delay: Phase 2 opens and Ada has a fresh 15% cap.
 	r.now = time.UnixMilli(row.Ready).Add(time.Second)
 	cls2, _ := r.m.t.class(job, 1)
 	var itemReq projReq
@@ -359,7 +360,7 @@ func TestProjectCapAppliesToAptTowersAndGlitchmasAndResetsPerPhase(t *testing.T)
 	}
 	drain(a)
 	r.do(a, map[string]any{"t": "project_give", "job": tw.job, "req": itemReq.ID, "n": itemReq.Need, "option": "restored"})
-	wantCap := int64((itemReq.Need + 3) / 4) // ceil(need * 0.25)
+	wantCap := max(int64(1), int64(math.Ceil(float64(itemReq.Need)*0.15))) // ceil(need * 0.15)
 	if got := row.Got[itemReq.ID]; got != wantCap {
 		t.Fatalf("phase 2 fresh cap for %s (need %d): got %d want %d", itemReq.ID, itemReq.Need, got, wantCap)
 	}

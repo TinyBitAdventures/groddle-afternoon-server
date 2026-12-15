@@ -128,9 +128,10 @@ const (
 	projectBoardSize   = 10 // items/include/jobs.js getJobLeaderboard 538: the top ten
 	projectMaxN        = 1_000_000
 	projectMaxID       = 40
-	projectCapFraction = 0.25           // Call #4: max 25% per player per requirement in each phase
-	projectCapMinNeed  = 4              // requirements smaller than 4 stay uncapped
-	projectCapWindow   = 12 * time.Hour // cap lifts automatically 12 hours after a phase opens
+	projectCapFraction      = 0.25           // Call #4: max 25% per player per requirement in each phase
+	projectTowerCapFraction = 0.15           // Tower restorations: max 15% per player per requirement (7+ players per phase)
+	projectCapMinNeed       = 4              // requirements smaller than 4 stay uncapped
+	projectCapWindow        = 12 * time.Hour // cap lifts automatically 12 hours after a phase opens
 )
 
 // Words players read: js/street-jobs.js (the solo board's), main.js where marked, or ours.
@@ -467,8 +468,10 @@ type projects struct {
 	// The Glitchmas Tree's season timers (glitchmas_tree.go).
 	treeStarting, treeEnding func() bool
 	// Call #4: per-player contribution cap per requirement in each phase on community street projects.
-	// Production default: 0.25 (25%) for 12 hours after the phase opens. Setting capFrac <= 0 disables it.
-	capFrac   float64
+	// Production default: 0.25 (25%) for community projects, 0.15 (15%) for tower restorations, for 12 hours
+	// after the phase opens. Setting capFrac <= 0 disables both.
+	capFrac      float64
+	towerCapFrac float64
 	capWindow time.Duration
 }
 
@@ -517,7 +520,7 @@ func newProjectsWith(h *Hub, t projTable, path string) *projects {
 	m := &projects{h: h, t: t, offer: map[string][]string{}, upJobs: map[string][]string{}, st: newProjState(), path: path,
 		boot: strconv.FormatInt(h.Now().UnixMilli(), 36), spawn: func(fn func()) { go fn() }, rng: rand.Float64,
 		workAt: map[int64]time.Time{}, giveAt: map[int64]time.Time{}, secret: homesSecretForTest,
-		capFrac: projectCapFraction, capWindow: projectCapWindow}
+		capFrac: projectCapFraction, towerCapFrac: projectTowerCapFraction, capWindow: projectCapWindow}
 	m.pace = newOwedPacer(h, m.owedItems)
 	ids := make([]string, 0, len(t.Jobs))
 	for id := range t.Jobs {
@@ -1007,11 +1010,25 @@ func (m *projects) playerHeldForReq(jobID string, phase int, reqID string, playe
 	return n
 }
 
+// capFractionFor returns the active per-player share fraction for job (0 disables the cap).
+// Tower restorations use towerCapFrac (15%) so more players can participate across each phase;
+// regular community street projects use capFrac (25%).
+func (m *projects) capFractionFor(job projJob) float64 {
+	if m.capFrac <= 0 || m.capFrac >= 1 {
+		return 0
+	}
+	if job.Tower != "" && m.towerCapFrac > 0 && m.towerCapFrac < 1 {
+		return m.towerCapFrac
+	}
+	return m.capFrac
+}
+
 // reqCap computes a player's per-requirement share cap for the current phase (Call #4).
 // Returns active=false when the cap does not apply (non-community project, tiny requirement need < 4,
 // finished project, disabled cap, or >= capWindow elapsed since the phase opened).
 func (m *projects) reqCap(jobID string, job projJob, r *projRow, req projReq, player, now int64) (capMax, capLeft, liftsAt int64, active bool) {
-	if m.capFrac <= 0 || m.capFrac >= 1 || !isCommunityProject(job) {
+	frac := m.capFractionFor(job)
+	if frac <= 0 || !isCommunityProject(job) {
 		return 0, 0, 0, false
 	}
 	if r != nil && r.Done > 0 {
@@ -1030,7 +1047,7 @@ func (m *projects) reqCap(jobID string, job projJob, r *projRow, req projReq, pl
 			return 0, 0, 0, false
 		}
 	}
-	capMax = max(int64(1), int64(math.Ceil(float64(req.Need)*m.capFrac)))
+	capMax = max(int64(1), int64(math.Ceil(float64(req.Need)*frac)))
 	var used int64
 	if player != 0 {
 		phase := 0
@@ -1073,7 +1090,7 @@ func projectCapRefusal(liftsAt, now int64) string {
 
 // capJSON computes the active per-requirement cap snapshot for reader on jobID.
 func (m *projects) capJSON(jobID string, job projJob, r *projRow, reader int64) (capMap, capLeftMap map[string]int64, liftsAt int64) {
-	if reader == 0 || m.capFrac <= 0 || m.capFrac >= 1 || !isCommunityProject(job) || (r != nil && r.Done > 0) {
+	if reader == 0 || m.capFractionFor(job) <= 0 || !isCommunityProject(job) || (r != nil && r.Done > 0) {
 		return nil, nil, 0
 	}
 	phase := 0
