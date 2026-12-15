@@ -109,12 +109,13 @@ const (
 	creatureHold = 2500 * time.Millisecond
 	// creatureWait is how long one "wait" holds a Chicken or Butterfly while a player is at it; the
 	// page sends it again while its menu or a verb stays open (creatureWaitEvery in the game), so it
-	// walks on about a second after the player leaves it (npc_chicken.js onWaitEnd 1621-1628).
-	creatureWait = 1200 * time.Millisecond
-	// creatureWaitBack is how far back the first "wait" of a hold may set the path: the player's
+	// walks on a couple of seconds after the player leaves it (npc_chicken.js onWaitEnd 1621-1628),
+	// wide enough to cover a slow connection's round trip without letting the animal snap ahead.
+	creatureWait = 2500 * time.Millisecond
+	// creatureWaitBack is how far back a "wait" or animal verb may set the path: the player's
 	// screen stopped the animal when its menu opened, a trip to the server and a frame or two before
-	// the wait got here, so the hold starts where that screen stopped it (lane CHICKLOOP).
-	creatureWaitBack = 2 * time.Second
+	// the message got here, so the hold starts where that screen stopped it (lane CHICKLOOP).
+	creatureWaitBack = 4 * time.Second
 	// batterflyChew: the Batterfly's chew sheet, 120 frames at 30 fps (animal-husbandry-feature).
 	batterflyChew  = 4 * time.Second
 	creatureReachX = pigReachX
@@ -176,14 +177,9 @@ func (o *objects) tendWalker(ob *liveObj, m objAct) verdict {
 	default:
 		return refuse("bad_verb", "You can't do that to a "+creatureLabel[ob.spot.kind]+".")
 	}
-	now := o.h.Now()
 	// Rewind to the player's path clock when no hold is active (matching waitCreature), so a fast
 	// click or a menu wait that expired in transit never shifts the walker forward when the verb lands.
-	if m.At > 0 && !ob.holdEnd.After(now) {
-		if back := now.UnixMilli() - ob.lag - m.At; back > 0 && back <= creatureWaitBack.Milliseconds() {
-			ob.lag += back
-		}
-	}
+	o.rewindCreature(ob, m.At)
 	o.hold(ob, hold)
 	return verdict{ok: true, ev: m.Verb}
 }
@@ -232,6 +228,19 @@ func (ob *liveObj) use(user int64, verb string) {
 	ob.tally[verb]++
 }
 
+// rewindCreature sets an unheld animal's path clock back to at (the server path clock where the
+// player's screen stopped it), at most creatureWaitBack, never forward, and never while a hold is
+// already active (someone else's hold, a verb, an egg). Call before hold so the hold freezes the
+// animal where the player paused it even if a prior wait expired in transit on a slow connection.
+func (o *objects) rewindCreature(ob *liveObj, at int64) {
+	now := o.h.Now()
+	if at > 0 && !ob.holdEnd.After(now) {
+		if back := now.UnixMilli() - ob.lag - at; back > 0 && back <= creatureWaitBack.Milliseconds() {
+			ob.lag += back
+		}
+	}
+}
+
 // hold stills the animal's path for d from now, for everyone (lag grows by the time held).
 func (o *objects) hold(ob *liveObj, d time.Duration) {
 	now := o.h.Now()
@@ -264,12 +273,7 @@ func (o *objects) hold(ob *liveObj, d time.Duration) {
 func (o *objects) waitCreature(street string, spot *objSpot, at int64) {
 	ob := o.get(street, spot)
 	before, lag := ob.holdEnd, ob.lag
-	now := o.h.Now()
-	if at > 0 && !ob.holdEnd.After(now) {
-		if back := now.UnixMilli() - ob.lag - at; back > 0 && back <= creatureWaitBack.Milliseconds() {
-			ob.lag += back
-		}
-	}
+	o.rewindCreature(ob, at)
 	o.hold(ob, creatureWait)
 	if !ob.holdEnd.Equal(before) || ob.lag != lag {
 		o.broadcast(street, 0, ob)
@@ -467,11 +471,12 @@ func (o *objects) tendCreature(street string, ob *liveObj, m objAct, perks map[s
 		return refuse("needs_massage", butterflyNoWarmup)
 	}
 	roll := o.roll()
+	o.rewindCreature(ob, m.At)
+	o.hold(ob, creatureHold)
 	if roll*100 >= rate {
 		return verdict{ok: true, extra: map[string]any{"roll": roll, "success": false}}
 	}
 	ob.use(user, m.Verb)
-	o.hold(ob, creatureHold)
 	v := verdict{ok: true, extra: map[string]any{"roll": roll, "success": true, "uses": ob.usesOf(user, m.Verb), "limit": limit}}
 	if c := creatureItem[m.Verb]; c != "" {
 		v.got = creditItem(c, amount)
@@ -517,6 +522,7 @@ func (o *objects) askIncubate(cl *Client, m objAct, street string, spot *objSpot
 			o.finishAct(cl, m, street, ob, before, refuse("busy", "Too slow! Someone else got to me first."))
 			return
 		}
+		o.rewindCreature(ob, m.At)
 		o.startIncubation(street, ob, m.C, cl.ID(), time.Duration(o.w.rules.Incubate.Ms)*time.Millisecond)
 		v := verdict{ok: true, ev: "incubate"}
 		if use != nil {
@@ -598,6 +604,7 @@ func (o *objects) askBatterfly(cl *Client, m objAct, street string, spot *objSpo
 		if guano > 0 {
 			ob.food = 0
 		}
+		o.rewindCreature(ob, m.At)
 		o.hold(ob, batterflyChew)
 		v := verdict{ok: true, ev: "feed", got: creditItem("guano", guano), extra: map[string]any{"guano": guano}}
 		if use != nil {

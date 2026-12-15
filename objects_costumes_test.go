@@ -214,3 +214,23 @@ func TestACostumeOutlivesARestartButNotTheSeason(t *testing.T) {
 		t.Fatalf("a costume read after the season reads %v", c)
 	}
 }
+
+func TestAskDressRewindsAndHoldsOnSlowConnection(t *testing.T) {
+	seasonDateForTest = "2026-11-26"
+	defer func() { seasonDateForTest = "" }()
+	r, l := usesRig(t)
+	ch := sharedWorld.streets[defaultStreet]["chicken:1"]
+	a := r.player(1, "Ada", defaultStreet, ch.x, ch.y)
+	l.give(1, "turkey_tailfan", 1)
+	stopClock := r.now.UnixMilli() - 2800
+	r.act(a, 1, "chicken:1", "dress", map[string]any{"c": "turkey_tailfan", "at": stopClock})
+	r.advance(0)
+	ok := r.only(a, "obj_ok")
+	st := objOf(ok, "chicken:1")
+	if st["cos"] != "turkey_tailfan" || int64(num(st["hold"])) != creatureHold.Milliseconds() {
+		t.Fatalf("askDress answered %v", ok)
+	}
+	if frozen := r.now.UnixMilli() + int64(num(st["hold"])) - int64(num(st["lag"])); frozen != stopClock {
+		t.Fatalf("askDress frozen path clock = %d, want %d", frozen, stopClock)
+	}
+}

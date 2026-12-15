@@ -160,6 +160,7 @@ func (o *objects) askDress(cl *Client, m objAct, street string, spot *objSpot) {
 			return
 		}
 		ob.costume = m.C
+		o.rewindCreature(ob, m.At)
 		o.hold(ob, creatureHold)
 		o.armCostumes()
 		v := verdict{ok: true, ev: "dress"}

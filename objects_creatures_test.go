@@ -301,7 +301,7 @@ func TestAButterflyIsReachedWhereThePageDrawsItOnATallStreet(t *testing.T) {
 	r.send(a, map[string]any{"t": "obj_sync"})
 	r.drain(a)
 	r.act(a, 1, "butterfly:0", "wait", nil)
-	if c := objOf(r.only(a, "objs"), "butterfly:0"); num(c["hold"]) != 1200 {
+	if c := objOf(r.only(a, "objs"), "butterfly:0"); num(c["hold"]) != float64(creatureWait.Milliseconds()) {
 		t.Fatalf("the wait holds it for everyone: %v", c)
 	}
 	r.act(a, 2, "butterfly:0", "massage", nil)
@@ -330,17 +330,18 @@ func TestAChickenWaitsForEveryoneWhileAPlayerIsAtIt(t *testing.T) {
 	r.send(b, map[string]any{"t": "obj_sync"})
 	r.drain(a)
 	r.drain(b)
+	waitMs := float64(creatureWait.Milliseconds())
 	r.act(a, 1, "chicken:0", "wait", nil)
 	for _, cl := range []*Client{a, b} {
 		m := r.only(cl, "objs")
-		if c := objOf(m, "chicken:0"); num(c["hold"]) != 1200 || num(c["lag"]) != 1200 {
+		if c := objOf(m, "chicken:0"); num(c["hold"]) != waitMs || num(c["lag"]) != waitMs {
 			t.Fatalf("the wait as heard: %v", m)
 		}
 	}
 	// Ada's menu stays open: each wait holds it on from now, the lag grows by what is new.
 	r.now = r.now.Add(700 * time.Millisecond)
 	r.act(a, 2, "chicken:0", "wait", nil)
-	if c := objOf(r.only(b, "objs"), "chicken:0"); num(c["hold"]) != 1200 || num(c["lag"]) != 1900 {
+	if c := objOf(r.only(b, "objs"), "chicken:0"); num(c["hold"]) != waitMs || num(c["lag"]) != waitMs+700 {
 		t.Fatalf("a second wait: %v", c)
 	}
 	r.drain(a)
@@ -355,7 +356,7 @@ func TestAChickenWaitsForEveryoneWhileAPlayerIsAtIt(t *testing.T) {
 	}
 	cy := r.player(3, "Cy", bfStreet, bf.x, bf.y)
 	r.act(cy, 1, "batterfly:0", "wait", nil)
-	if c := objOf(r.only(cy, "objs"), "batterfly:0"); num(c["hold"]) != 1200 {
+	if c := objOf(r.only(cy, "objs"), "batterfly:0"); num(c["hold"]) != waitMs {
 		t.Fatalf("a Batterfly's wait: %v", c)
 	}
 	far := r.player(4, "Di", defaultStreet, ch.x+creatureReachX+10, ch.y)
@@ -366,7 +367,7 @@ func TestAChickenWaitsForEveryoneWhileAPlayerIsAtIt(t *testing.T) {
 	// Once nobody is at it, the hold runs out and the path goes on from where it stood.
 	r.now = r.now.Add(5 * time.Second)
 	r.send(a, map[string]any{"t": "obj_sync"})
-	if c := objOf(r.only(a, "objs"), "chicken:0"); num(c["hold"]) != 0 || num(c["lag"]) != 1900 {
+	if c := objOf(r.only(a, "objs"), "chicken:0"); num(c["hold"]) != 0 || num(c["lag"]) != waitMs+700 {
 		t.Fatalf("after the wait: %v", c)
 	}
 }
@@ -386,10 +387,11 @@ func TestAWaitHoldsTheChickenWhereThePlayersScreenStoppedIt(t *testing.T) {
 	r.drain(b)
 	// The path's clock on the server: now minus lag (nothing held yet, lag 0).
 	clock := func(lag float64) int64 { return r.now.UnixMilli() - int64(lag) }
+	waitMs := float64(creatureWait.Milliseconds())
 	// Ada's screen stopped it 180 ms ago (its path clock then); the wait arrives now.
 	r.act(a, 1, "chicken:0", "wait", map[string]any{"at": clock(0) - 180})
 	c := objOf(r.only(b, "objs"), "chicken:0")
-	if num(c["hold"]) != 1200 || num(c["lag"]) != 1380 {
+	if num(c["hold"]) != waitMs || num(c["lag"]) != waitMs+180 {
 		t.Fatalf("the first wait: %v", c)
 	}
 	// Where it stands for everyone: the hold's end minus lag = where Ada's screen stopped it.
@@ -402,7 +404,7 @@ func TestAWaitHoldsTheChickenWhereThePlayersScreenStoppedIt(t *testing.T) {
 	r.now = r.now.Add(700 * time.Millisecond)
 	r.act(a, 2, "chicken:0", "wait", map[string]any{"at": frozen})
 	c = objOf(r.only(b, "objs"), "chicken:0")
-	if got := r.now.UnixMilli() + int64(num(c["hold"])) - int64(num(c["lag"])); got != frozen || num(c["lag"]) != 2080 {
+	if got := r.now.UnixMilli() + int64(num(c["hold"])) - int64(num(c["lag"])); got != frozen || num(c["lag"]) != waitMs+880 {
 		t.Fatalf("a second wait: %v", c)
 	}
 	r.drain(a)
@@ -419,20 +421,20 @@ func TestAWaitHoldsTheChickenWhereThePlayersScreenStoppedIt(t *testing.T) {
 	r.send(a, map[string]any{"t": "obj_sync"})
 	c = objOf(r.only(a, "objs"), "chicken:0")
 	// The path's clock is now = where it stood plus the time since the last hold ran out.
-	if lastEnd := r.now.Add(-5*time.Second).UnixMilli() + 1200; num(c["hold"]) != 0 || clock(num(c["lag"])) != frozen+r.now.UnixMilli()-lastEnd {
+	if lastEnd := r.now.Add(-5*time.Second).UnixMilli() + creatureWait.Milliseconds(); num(c["hold"]) != 0 || clock(num(c["lag"])) != frozen+r.now.UnixMilli()-lastEnd {
 		t.Fatalf("after the waits: %v", c)
 	}
 	held := int64(num(c["lag"]))
 	// A stale or forged "at" moves nothing: from the future, or further back than creatureWaitBack.
 	r.act(a, 3, "chicken:0", "wait", map[string]any{"at": clock(float64(held)) + 500})
-	if c = objOf(r.only(b, "objs"), "chicken:0"); num(c["lag"]) != float64(held)+1200 {
+	if c = objOf(r.only(b, "objs"), "chicken:0"); num(c["lag"]) != float64(held)+waitMs {
 		t.Fatalf("a wait from the future: %v", c)
 	}
 	r.drain(a)
 	r.now = r.now.Add(5 * time.Second)
 	held = int64(num(c["lag"]))
 	r.act(a, 4, "chicken:0", "wait", map[string]any{"at": clock(float64(held)) - creatureWaitBack.Milliseconds() - 1})
-	if c = objOf(r.only(b, "objs"), "chicken:0"); num(c["lag"]) != float64(held)+1200 {
+	if c = objOf(r.only(b, "objs"), "chicken:0"); num(c["lag"]) != float64(held)+waitMs {
 		t.Fatalf("a wait from too long ago: %v", c)
 	}
 	r.drain(a)
@@ -440,7 +442,7 @@ func TestAWaitHoldsTheChickenWhereThePlayersScreenStoppedIt(t *testing.T) {
 	r.now = r.now.Add(5 * time.Second)
 	held = int64(num(c["lag"]))
 	r.act(a, 5, "chicken:0", "wait", nil)
-	if c = objOf(r.only(b, "objs"), "chicken:0"); num(c["lag"]) != float64(held)+1200 {
+	if c = objOf(r.only(b, "objs"), "chicken:0"); num(c["lag"]) != float64(held)+waitMs {
 		t.Fatalf("a wait without at: %v", c)
 	}
 }
@@ -599,5 +601,232 @@ func TestABatterflyIsReachedAnywhereItFliesOnItsStreet(t *testing.T) {
 	r.act(far, 1, "batterfly:0", "pickup", nil)
 	if no := r.only(far, "obj_no"); no["code"] != "far" {
 		t.Fatalf("a far pickup answered %v", no)
+	}
+}
+
+func TestSlowConnectionWaitAndRewindBounds(t *testing.T) {
+	if creatureWait != 2500*time.Millisecond || creatureWaitBack != 4*time.Second {
+		t.Fatalf("wait window = %v / back = %v, want 2.5s / 4s", creatureWait, creatureWaitBack)
+	}
+	r := newObjRig(t)
+	ch := sharedWorld.streets[defaultStreet]["chicken:0"]
+	a := r.player(1, "Ada", defaultStreet, ch.x, ch.y)
+	r.send(a, map[string]any{"t": "obj_sync"})
+	r.drain(a)
+
+	// A slow wait arriving 3.5 s after the client paused (within 4 s creatureWaitBack) rewinds cleanly.
+	stopClock := r.now.UnixMilli() - 3500
+	r.act(a, 1, "chicken:0", "wait", map[string]any{"at": stopClock})
+	c := objOf(r.only(a, "objs"), "chicken:0")
+	if gotHold, gotLag := int64(num(c["hold"])), int64(num(c["lag"])); gotHold != 2500 || gotLag != 6000 {
+		t.Fatalf("3.5s rewind wait: hold=%d lag=%d, want 2500/6000", gotHold, gotLag)
+	}
+	if frozen := r.now.UnixMilli() + int64(num(c["hold"])) - int64(num(c["lag"])); frozen != stopClock {
+		t.Fatalf("frozen path clock = %d, want %d", frozen, stopClock)
+	}
+
+	// Past the 4 s bound (4001 ms): does not rewind.
+	r.now = r.now.Add(10 * time.Second)
+	ob := r.mod.get(defaultStreet, ch)
+	lagBefore := ob.lag
+	r.mod.rewindCreature(ob, r.now.UnixMilli()-lagBefore-creatureWaitBack.Milliseconds()-1)
+	if ob.lag != lagBefore {
+		t.Fatalf("rewind past creatureWaitBack shifted lag from %d to %d", lagBefore, ob.lag)
+	}
+	// Future at: does not advance or rewind.
+	r.mod.rewindCreature(ob, r.now.UnixMilli()-lagBefore+100)
+	if ob.lag != lagBefore {
+		t.Fatalf("future at shifted lag from %d to %d", lagBefore, ob.lag)
+	}
+	// Active hold: rewindCreature is a no-op so another player's stale at cannot shift it.
+	r.mod.hold(ob, time.Second)
+	lagHeld := ob.lag
+	r.mod.rewindCreature(ob, r.now.UnixMilli()-lagHeld-500)
+	if ob.lag != lagHeld {
+		t.Fatalf("active hold shifted lag from %d to %d", lagHeld, ob.lag)
+	}
+}
+
+func TestSlowConnectionAnimalVerbsRewindAndHold(t *testing.T) {
+	// 1. tendCreature hit AND miss (squeeze on Chicken, massage on Butterfly)
+	r := newObjRig(t)
+	ch := sharedWorld.streets[defaultStreet]["chicken:0"]
+	bf := sharedWorld.streets[defaultStreet]["butterfly:0"]
+	pig := sharedWorld.streets[defaultStreet]["pig:2"]
+	a := r.player(1, "Ada", defaultStreet, ch.x, ch.y)
+	b := r.player(2, "Bo", defaultStreet, bf.x, bf.y)
+	pCl := r.player(3, "Cy", defaultStreet, pig.x, pig.y)
+
+	// Hit squeeze after 1.8 s transit delay (no active hold)
+	r.mod.roll = func() float64 { return 0.1 }
+	stopHit := r.now.UnixMilli() - 1800
+	r.act(a, 1, "chicken:0", "squeeze", map[string]any{"at": stopHit})
+	ok := r.only(a, "obj_ok")
+	st := objOf(ok, "chicken:0")
+	if ok["success"] != true || int64(num(st["hold"])) != creatureHold.Milliseconds() {
+		t.Fatalf("hit squeeze: %v", ok)
+	}
+	if frozen := r.now.UnixMilli() + int64(num(st["hold"])) - int64(num(st["lag"])); frozen != stopHit {
+		t.Fatalf("hit squeeze frozen = %d, want %d", frozen, stopHit)
+	}
+
+	// Missed squeeze after wait expired (3 s later): rewinds AND holds creatureHold without consuming a use
+	r.now = r.now.Add(10 * time.Second)
+	r.mod.roll = func() float64 { return 0.99 }
+	obCh := r.mod.get(defaultStreet, ch)
+	stopMiss := r.now.UnixMilli() - obCh.lag - 2200
+	r.act(b, 1, "chicken:0", "squeeze", map[string]any{"at": stopMiss})
+	ok = r.only(b, "obj_ok")
+	st = objOf(ok, "chicken:0")
+	if ok["success"] != false || ok["uses"] != nil || int64(num(st["hold"])) != creatureHold.Milliseconds() {
+		t.Fatalf("missed squeeze must rewind and hold without using: %v", ok)
+	}
+	if frozen := r.now.UnixMilli() + int64(num(st["hold"])) - int64(num(st["lag"])); frozen != stopMiss {
+		t.Fatalf("missed squeeze frozen = %d, want %d", frozen, stopMiss)
+	}
+
+	// Butterfly massage and milk: both rewind and hold creatureHold
+	stopBf := r.now.UnixMilli() - 1500
+	r.act(b, 2, "butterfly:0", "massage", map[string]any{"at": stopBf})
+	ok = r.only(b, "obj_ok")
+	st = objOf(ok, "butterfly:0")
+	if ok["success"] != true || int64(num(st["hold"])) != creatureHold.Milliseconds() {
+		t.Fatalf("massage hit: %v", ok)
+	}
+	if frozen := r.now.UnixMilli() + int64(num(st["hold"])) - int64(num(st["lag"])); frozen != stopBf {
+		t.Fatalf("massage hit frozen = %d, want %d", frozen, stopBf)
+	}
+	r.now = r.now.Add(10 * time.Second)
+	obBf := r.mod.get(defaultStreet, bf)
+	stopMilk := r.now.UnixMilli() - obBf.lag - 1900
+	r.act(b, 3, "butterfly:0", "milk", map[string]any{"at": stopMilk})
+	ok = r.only(b, "obj_ok")
+	st = objOf(ok, "butterfly:0")
+	if ok["success"] != true || int64(num(st["hold"])) != creatureHold.Milliseconds() {
+		t.Fatalf("milk hit: %v", ok)
+	}
+	if frozen := r.now.UnixMilli() + int64(num(st["hold"])) - int64(num(st["lag"])); frozen != stopMilk {
+		t.Fatalf("milk hit frozen = %d, want %d", frozen, stopMilk)
+	}
+
+	// 2. tendPig: pet (hit + miss), nibble (hit), feed (no ledger), name
+	r.mod.roll = func() float64 { return 0.0 }
+	stopPig := r.now.UnixMilli() - 2000
+	r.act(pCl, 1, "pig:2", "pet", map[string]any{"at": stopPig})
+	ok = r.only(pCl, "obj_ok")
+	st = objOf(ok, "pig:2")
+	if ok["success"] != true || int64(num(st["hold"])) != creatureHold.Milliseconds() {
+		t.Fatalf("pig pet hit: %v", ok)
+	}
+	if frozen := r.now.UnixMilli() + int64(num(st["hold"])) - int64(num(st["lag"])); frozen != stopPig {
+		t.Fatalf("pig pet frozen = %d, want %d", frozen, stopPig)
+	}
+
+	r.now = r.now.Add(10 * time.Second)
+	obPig := r.mod.get(defaultStreet, pig)
+	stopNibble := r.now.UnixMilli() - obPig.lag - 1900
+	r.act(pCl, 2, "pig:2", "nibble", map[string]any{"at": stopNibble})
+	ok = r.only(pCl, "obj_ok")
+	st = objOf(ok, "pig:2")
+	if ok["success"] != true || int64(num(st["hold"])) != creatureHold.Milliseconds() {
+		t.Fatalf("pig nibble hit: %v", ok)
+	}
+	if frozen := r.now.UnixMilli() + int64(num(st["hold"])) - int64(num(st["lag"])); frozen != stopNibble {
+		t.Fatalf("pig nibble frozen = %d, want %d", frozen, stopNibble)
+	}
+
+	r.now = r.now.Add(10 * time.Second)
+	obPig = r.mod.get(defaultStreet, pig)
+	stopFeed := r.now.UnixMilli() - obPig.lag - 2400
+	r.act(pCl, 3, "pig:2", "feed", map[string]any{"at": stopFeed})
+	ok = r.only(pCl, "obj_ok")
+	st = objOf(ok, "pig:2")
+	if int64(num(st["hold"])) != creatureHold.Milliseconds() {
+		t.Fatalf("pig feed: %v", ok)
+	}
+	if frozen := r.now.UnixMilli() + int64(num(st["hold"])) - int64(num(st["lag"])); frozen != stopFeed {
+		t.Fatalf("pig feed frozen = %d, want %d", frozen, stopFeed)
+	}
+
+	r.now = r.now.Add(10 * time.Second)
+	obPig = r.mod.get(defaultStreet, pig)
+	stopName := r.now.UnixMilli() - obPig.lag - 1700
+	r.act(pCl, 4, "pig:2", "name", map[string]any{"name": "Wilbur", "perks": []string{"ak5"}, "at": stopName})
+	ok = r.only(pCl, "obj_ok")
+	st = objOf(ok, "pig:2")
+	if int64(num(st["hold"])) != creatureHold.Milliseconds() {
+		t.Fatalf("pig name: %v", ok)
+	}
+	if frozen := r.now.UnixMilli() + int64(num(st["hold"])) - int64(num(st["lag"])); frozen != stopName {
+		t.Fatalf("pig name frozen = %d, want %d", frozen, stopName)
+	}
+
+	// Missed pig pet rewinds without holding (preserving TestStreetPiggiesWalkAPath contract)
+	r.now = r.now.Add(10 * time.Second)
+	r.mod.roll = func() float64 { return 0.9999 }
+	obPig = r.mod.get(defaultStreet, pig)
+	stopPigMiss := r.now.UnixMilli() - obPig.lag - 1600
+	r.act(pCl, 5, "pig:2", "pet", map[string]any{"at": stopPigMiss})
+	ok = r.only(pCl, "obj_ok")
+	st = objOf(ok, "pig:2")
+	if ok["success"] != false || int64(num(st["hold"])) != 0 {
+		t.Fatalf("pig pet miss: %v", ok)
+	}
+	if clockNow := r.now.UnixMilli() - int64(num(st["lag"])); clockNow != stopPigMiss {
+		t.Fatalf("pig pet miss clock = %d, want %d", clockNow, stopPigMiss)
+	}
+
+	// 3. Ledger-backed verbs: askIncubate, askBatterfly, and askFeed
+	r2, l := usesRig(t)
+	ch1 := sharedWorld.streets[defaultStreet]["chicken:1"]
+	incCl := r2.player(1, "Ada", defaultStreet, ch1.x, ch1.y)
+	l.give(1, "chicken_egg", 1)
+	stopInc := r2.now.UnixMilli() - 2500
+	r2.act(incCl, 1, "chicken:1", "incubate", map[string]any{"c": "chicken_egg", "at": stopInc})
+	r2.advance(0)
+	ok = r2.only(incCl, "obj_ok")
+	st = objOf(ok, "chicken:1")
+	if int64(num(st["hold"])) != 60000 {
+		t.Fatalf("askIncubate: %v", ok)
+	}
+	if frozen := r2.now.UnixMilli() + int64(num(st["hold"])) - int64(num(st["lag"])); frozen != stopInc {
+		t.Fatalf("askIncubate frozen = %d, want %d", frozen, stopInc)
+	}
+
+	var batStreet string
+	var batSpot *objSpot
+	for tsid, spots := range sharedWorld.streets {
+		if s := spots["batterfly:0"]; s != nil && (batStreet == "" || tsid < batStreet) {
+			batStreet, batSpot = tsid, s
+		}
+	}
+	batCl := r2.player(2, "Bo", batStreet, batSpot.x, batSpot.y)
+	l.give(2, "grain", 5)
+	stopBat := r2.now.UnixMilli() - 3100
+	r2.act(batCl, 1, "batterfly:0", "feed", map[string]any{"c": "grain", "n": 5, "at": stopBat})
+	r2.advance(0)
+	ok = r2.only(batCl, "obj_ok")
+	st = objOf(ok, "batterfly:0")
+	if int64(num(st["hold"])) != batterflyChew.Milliseconds() {
+		t.Fatalf("askBatterfly: %v", ok)
+	}
+	if frozen := r2.now.UnixMilli() + int64(num(st["hold"])) - int64(num(st["lag"])); frozen != stopBat {
+		t.Fatalf("askBatterfly frozen = %d, want %d", frozen, stopBat)
+	}
+
+	// askFeed on Piggy with ledger (crop goes through ledger)
+	pig2 := sharedWorld.streets[defaultStreet]["pig:2"]
+	pigCl := r2.player(3, "Cy", defaultStreet, pig2.x, pig2.y)
+	l.give(3, "corn", 1)
+	stopAskFeed := r2.now.UnixMilli() - 2900
+	r2.act(pigCl, 1, "pig:2", "feed", map[string]any{"c": "corn", "n": 1, "at": stopAskFeed})
+	r2.advance(0)
+	ok = r2.only(pigCl, "obj_ok")
+	st = objOf(ok, "pig:2")
+	if int64(num(st["hold"])) != creatureHold.Milliseconds() {
+		t.Fatalf("askFeed: %v", ok)
+	}
+	if frozen := r2.now.UnixMilli() + int64(num(st["hold"])) - int64(num(st["lag"])); frozen != stopAskFeed {
+		t.Fatalf("askFeed frozen = %d, want %d", frozen, stopAskFeed)
 	}
 }

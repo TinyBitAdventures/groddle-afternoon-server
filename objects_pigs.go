@@ -166,6 +166,8 @@ func (o *objects) nameAnimal(street string, ob *liveObj, m objAct, perks map[str
 		return refuse("unchanged", "") // 43: value != this.user_name
 	}
 	ob.userName, ob.namer, ob.namedAt = name, user, now
+	o.rewindCreature(ob, m.At)
+	o.hold(ob, creatureHold)
 	return verdict{ok: true, extra: map[string]any{"name": name}, ev: "name"}
 }
 
@@ -740,6 +742,7 @@ func (o *objects) tendPig(street string, ob *liveObj, m objAct, perks map[string
 		// ak_piggy_pet: the success roll comes first (inc_skill_packages.js), then onPetComplete.
 		roll := o.roll()
 		success := roll*100 < rate
+		o.rewindCreature(ob, m.At)
 		if success {
 			ob.mood = min(pigMoodMax, ob.mood+1)
 			ob.petted = true
@@ -766,6 +769,7 @@ func (o *objects) tendPig(street string, ob *liveObj, m objAct, perks map[string
 			return refuse("daily_limit", dailyLimitLine("nibble", "Piggy", limit))
 		}
 		roll := o.roll()
+		o.rewindCreature(ob, m.At)
 		v := verdict{ok: true, extra: map[string]any{"roll": roll, "success": roll*100 < rate}}
 		if roll*100 < rate {
 			ob.use(user, "nibble")
@@ -779,6 +783,7 @@ func (o *objects) tendPig(street string, ob *liveObj, m objAct, perks map[string
 		if perks["sate"] && ob.hunger != 0 {
 			ob.hunger, ob.croak = 0, false
 		}
+		o.rewindCreature(ob, m.At)
 		o.hold(ob, creatureHold)
 		return verdict{ok: true, ev: "feed"}
 	case "eat":
@@ -840,6 +845,7 @@ func (o *objects) askFeed(cl *Client, m objAct, street string, spot *objSpot, pe
 		return
 	case (!food.Sates || ob.hunger == 0) && o.plopSeed(m.C) == "":
 		// Nothing but the feed itself changes: the food is the player's own to lose.
+		o.rewindCreature(ob, m.At)
 		o.hold(ob, creatureHold)
 		o.finishAct(cl, m, street, ob, before, verdict{ok: true, ev: "feed"})
 		return
@@ -857,6 +863,7 @@ func (o *objects) askFeed(cl *Client, m objAct, street string, spot *objSpot, pe
 			ob.hunger, ob.croak = 0, false
 		}
 		o.feedCrops(street, ob, m.C, m.N, cl.ID(), name)
+		o.rewindCreature(ob, m.At)
 		o.hold(ob, creatureHold)
 		v := verdict{ok: true, ev: "feed"}
 		if use != nil {
