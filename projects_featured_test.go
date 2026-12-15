@@ -42,6 +42,7 @@ func newFpRig(t *testing.T, path string) *fpRig {
 			t.Fatal(err)
 		}
 		r.m = newProjectsWith(h, table, path)
+		r.m.capFrac = 0 // legacy single-player featured rig; Call #4 cap is tested in projects_cap_test.go
 		r.m.trusted = true // no ledger: gives count as sent
 		r.m.spawn = func(fn func()) { fn() }
 		r.m.rng = func() float64 { return 0.01 }

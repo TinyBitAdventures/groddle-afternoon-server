@@ -395,6 +395,9 @@ func (m *projects) treeDev(cl *Client, frame json.RawMessage) {
 		return
 	case "skip":
 		r.Ready = 0
+		if r.PhaseOpened > m.ms() {
+			r.PhaseOpened = m.ms()
+		}
 	case "give", "fill":
 		if r.Done > 0 {
 			m.refuse(cl, projectTextDone)

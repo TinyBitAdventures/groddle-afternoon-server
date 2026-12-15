@@ -128,6 +128,9 @@ const (
 	projectBoardSize   = 10 // items/include/jobs.js getJobLeaderboard 538: the top ten
 	projectMaxN        = 1_000_000
 	projectMaxID       = 40
+	projectCapFraction = 0.25           // Call #4: max 25% per player per requirement in each phase
+	projectCapMinNeed  = 4              // requirements smaller than 4 stay uncapped
+	projectCapWindow   = 12 * time.Hour // cap lifts automatically 12 hours after a phase opens
 )
 
 // Words players read: js/street-jobs.js (the solo board's), main.js where marked, or ours.
@@ -301,11 +304,12 @@ type projRow struct {
 	Phase   int              `json:"phase"`
 	Got     map[string]int64 `json:"got,omitempty"`
 	Per     []projPhaseRec   `json:"per"`
-	Started int64            `json:"started,omitempty"` // ms
-	Ready   int64            `json:"ready,omitempty"`   // ms: the current phase opens
-	Done    int64            `json:"done,omitempty"`    // ms
-	Option  string           `json:"option,omitempty"`
-	Hall    *projHall        `json:"hall,omitempty"` // a group hall's claim (group_halls.go)
+	Started     int64                      `json:"started,omitempty"`     // ms
+	PhaseOpened int64                      `json:"phaseOpened,omitempty"` // ms: when the current phase opened (Call #4 cap clock)
+	Ready       int64                      `json:"ready,omitempty"`       // ms: the current phase opens
+	Done        int64                      `json:"done,omitempty"`        // ms
+	Option      string                     `json:"option,omitempty"`
+	Hall        *projHall                  `json:"hall,omitempty"` // a group hall's claim (group_halls.go)
 	// A Tower floor's (kind "tower"): what each player put in, by class ("$" currants), so a cancel
 	// gives it back to whoever gave it (home_projects.go towerCancel; Austin 2026-12-05).
 	Gave map[int64]map[string]int64 `json:"gave,omitempty"`
@@ -315,8 +319,11 @@ type projRow struct {
 	Hung []treeOrnament `json:"hung,omitempty"`
 	// A hall upgrade's start (kind "hallup", group_hall_upgrades.go): the founder or an officer
 	// started it (stage 1, Austin 2026-12-07); nil until then.
-	UpStart *hallUpStart     `json:"upStart,omitempty"`
-	held    map[string]int64 // asked of the ledger, not answered (from gives)
+	UpStart *hallUpStart `json:"upStart,omitempty"`
+	// Call #4: units each player put into each requirement of the current phase (reqID -> playerID -> units).
+	// Reset when the phase advances; persisted so restarts keep each player's share cap.
+	ByReq map[string]map[int64]int64 `json:"byReq,omitempty"`
+	held  map[string]int64           // asked of the ledger, not answered (from gives)
 }
 
 // projGive is an item or currant contribution the site has been asked to take out of a ledger.
@@ -357,6 +364,20 @@ func (r *projRow) noteGave(player int64, key string, n int64) {
 		r.Gave[player] = map[string]int64{}
 	}
 	r.Gave[player][key] += n
+}
+
+// noteReq records n units a player put into reqID during the current phase (projRow.ByReq).
+func (r *projRow) noteReq(reqID string, player, n int64) {
+	if n <= 0 || reqID == "" || player == 0 {
+		return
+	}
+	if r.ByReq == nil {
+		r.ByReq = map[string]map[int64]int64{}
+	}
+	if r.ByReq[reqID] == nil {
+		r.ByReq[reqID] = map[int64]int64{}
+	}
+	r.ByReq[reqID][player] += n
 }
 
 func (g *projGive) goods() tradeGoods {
@@ -445,6 +466,10 @@ type projects struct {
 	pace *owedPacer
 	// The Glitchmas Tree's season timers (glitchmas_tree.go).
 	treeStarting, treeEnding func() bool
+	// Call #4: per-player contribution cap per requirement in each phase on community street projects.
+	// Production default: 0.25 (25%) for 12 hours after the phase opens. Setting capFrac <= 0 disables it.
+	capFrac   float64
+	capWindow time.Duration
 }
 
 func newProjects(h *Hub) Module {
@@ -491,7 +516,8 @@ func newProjectsWith(h *Hub, t projTable, path string) *projects {
 	}
 	m := &projects{h: h, t: t, offer: map[string][]string{}, upJobs: map[string][]string{}, st: newProjState(), path: path,
 		boot: strconv.FormatInt(h.Now().UnixMilli(), 36), spawn: func(fn func()) { go fn() }, rng: rand.Float64,
-		workAt: map[int64]time.Time{}, giveAt: map[int64]time.Time{}, secret: homesSecretForTest}
+		workAt: map[int64]time.Time{}, giveAt: map[int64]time.Time{}, secret: homesSecretForTest,
+		capFrac: projectCapFraction, capWindow: projectCapWindow}
 	m.pace = newOwedPacer(h, m.owedItems)
 	ids := make([]string, 0, len(t.Jobs))
 	for id := range t.Jobs {
@@ -949,6 +975,134 @@ func (m *projects) contribute(r *projRow, id int64, name string, cost int64, opt
 	}
 }
 
+// isCommunityProject reports whether job is a shared community project subject to the per-player
+// phase share cap (street builds, street/tower upgrades, and seasonal projects; NOT personal home
+// restorations, personal Tower floors, or group hall projects).
+func isCommunityProject(job projJob) bool {
+	return job.Kind == "street" || job.Kind == "upgrade" || job.Kind == "season"
+}
+
+// phaseOpenedAt is when r's current phase opened/started (ms), or 0 if phase 0 has no activity yet.
+func (m *projects) phaseOpenedAt(r *projRow) int64 {
+	if r == nil {
+		return 0
+	}
+	if r.PhaseOpened > 0 {
+		return r.PhaseOpened
+	}
+	if r.Phase > 0 && r.Ready > 0 {
+		return r.Ready
+	}
+	return r.Started
+}
+
+// playerHeldForReq counts units of reqID currently held in-flight with the ledger for player.
+func (m *projects) playerHeldForReq(jobID string, phase int, reqID string, player int64) int64 {
+	var n int64
+	for _, g := range m.st.Gives {
+		if g.Job == jobID && g.Phase == phase && g.Req == reqID && g.Player == player {
+			n += g.N
+		}
+	}
+	return n
+}
+
+// reqCap computes a player's per-requirement share cap for the current phase (Call #4).
+// Returns active=false when the cap does not apply (non-community project, tiny requirement need < 4,
+// finished project, disabled cap, or >= capWindow elapsed since the phase opened).
+func (m *projects) reqCap(jobID string, job projJob, r *projRow, req projReq, player, now int64) (capMax, capLeft, liftsAt int64, active bool) {
+	if m.capFrac <= 0 || m.capFrac >= 1 || !isCommunityProject(job) {
+		return 0, 0, 0, false
+	}
+	if r != nil && r.Done > 0 {
+		return 0, 0, 0, false
+	}
+	if req.Need < projectCapMinNeed {
+		return 0, 0, 0, false
+	}
+	if m.capWindow <= 0 {
+		return 0, 0, 0, false
+	}
+	opened := m.phaseOpenedAt(r)
+	if opened > 0 {
+		liftsAt = opened + m.capWindow.Milliseconds()
+		if now >= liftsAt {
+			return 0, 0, 0, false
+		}
+	}
+	capMax = max(int64(1), int64(math.Ceil(float64(req.Need)*m.capFrac)))
+	var used int64
+	if player != 0 {
+		phase := 0
+		if r != nil {
+			phase = r.Phase
+			if r.ByReq != nil {
+				used += r.ByReq[req.ID][player]
+			}
+		}
+		used += m.playerHeldForReq(jobID, phase, req.ID, player)
+	}
+	if liftsAt == 0 && used > 0 {
+		liftsAt = now + m.capWindow.Milliseconds()
+	}
+	capLeft = max(int64(0), capMax-used)
+	return capMax, capLeft, liftsAt, true
+}
+
+// projectCapRefusal formats the friendly refusal message when a player has reached their phase share.
+func projectCapRefusal(liftsAt, now int64) string {
+	rem := time.Duration(max(int64(0), liftsAt-now)) * time.Millisecond
+	if rem <= time.Minute {
+		return "You have reached your share of this phase so other players can join in. The limit lifts in 1 minute."
+	}
+	if rem < time.Hour {
+		mins := int(math.Ceil(rem.Minutes()))
+		unit := "minutes"
+		if mins == 1 {
+			unit = "minute"
+		}
+		return fmt.Sprintf("You have reached your share of this phase so other players can join in. The limit lifts in %d %s.", mins, unit)
+	}
+	hours := int(math.Ceil(rem.Hours()))
+	unit := "hours"
+	if hours == 1 {
+		unit = "hour"
+	}
+	return fmt.Sprintf("You have reached your share of this phase so other players can join in. The limit lifts in %d %s.", hours, unit)
+}
+
+// capJSON computes the active per-requirement cap snapshot for reader on jobID.
+func (m *projects) capJSON(jobID string, job projJob, r *projRow, reader int64) (capMap, capLeftMap map[string]int64, liftsAt int64) {
+	if reader == 0 || m.capFrac <= 0 || m.capFrac >= 1 || !isCommunityProject(job) || (r != nil && r.Done > 0) {
+		return nil, nil, 0
+	}
+	phase := 0
+	if r != nil {
+		phase = r.Phase
+	}
+	cls, ok := m.t.class(job, phase)
+	if !ok {
+		return nil, nil, 0
+	}
+	now := m.ms()
+	for _, q := range cls.Reqs {
+		cMax, cLeft, lift, active := m.reqCap(jobID, job, r, q, reader, now)
+		if !active {
+			continue
+		}
+		if capMap == nil {
+			capMap = map[string]int64{}
+			capLeftMap = map[string]int64{}
+		}
+		capMap[q.ID] = cMax
+		capLeftMap[q.ID] = cLeft
+		if lift > liftsAt {
+			liftsAt = lift
+		}
+	}
+	return capMap, capLeftMap, liftsAt
+}
+
 // —— Handlers ——
 
 func (m *projects) refuse(cl *Client, text string) { m.h.ErrorLocked(cl, "project", text) }
@@ -1006,14 +1160,22 @@ func (m *projects) give(cl *Client, frame json.RawMessage) {
 	if currants {
 		want = msg.Currants
 	}
-	n := min(want, req.Need-req.got-req.held, projectMaxN)
-	if n <= 0 {
+	left := req.Need - req.got - req.held
+	if want <= 0 || left <= 0 {
 		if currants {
 			m.refuse(cl, projectTextNoCurrants)
 		} else {
 			m.refuse(cl, projectTextNoNeed)
 		}
 		return
+	}
+	n := min(want, left, projectMaxN)
+	if _, capLeft, liftsAt, capped := m.reqCap(msg.Job, job, r, req.projReq, cl.ID(), now.UnixMilli()); capped {
+		if capLeft <= 0 {
+			m.refuse(cl, projectCapRefusal(liftsAt, now.UnixMilli()))
+			return
+		}
+		n = min(n, capLeft)
 	}
 	if m.ledger == nil && !m.trusted {
 		m.refuse(cl, projectTextNoLedger)
@@ -1110,6 +1272,10 @@ func (m *projects) counted(g *projGive) {
 		m.hallGiveBack(g)
 	} else if r := m.row(g.Job); r.Phase == g.Phase && r.Done == 0 && (g.Claim == "" || (r.Hall != nil && r.Hall.Claim == g.Claim)) {
 		r.Got[g.Req] += g.N
+		r.noteReq(g.Req, g.Player, g.N)
+		if r.PhaseOpened == 0 {
+			r.PhaseOpened = m.ms()
+		}
 		m.contribute(r, g.Player, g.Name, g.Cost, g.Option)
 		if job.Kind == "tower" || job.Kind == "hall" {
 			r.noteGave(g.Player, g.goodsKey(), g.N) // a hall's: mailed back if its claim runs out (group_hall_rules.go)
@@ -1170,6 +1336,11 @@ func (m *projects) work(cl *Client, frame json.RawMessage) {
 		m.refuse(cl, projectTextWorkDone)
 		return
 	}
+	now := m.h.Now()
+	if _, capLeft, liftsAt, capped := m.reqCap(msg.Job, job, m.st.Jobs[msg.Job], req.projReq, cl.ID(), now.UnixMilli()); capped && capLeft <= 0 {
+		m.refuse(cl, projectCapRefusal(liftsAt, now.UnixMilli()))
+		return
+	}
 	// items/include/jobs.js startJobWork: one unit every 1,500 ms. The pace rule: workAt is when
 	// the next unit is due, and a unit may come up to projectWorkSlack before it. Each unit moves
 	// workAt on by one unit from where it was, never from earlier than now less the slack. So a
@@ -1178,7 +1349,6 @@ func (m *projects) work(cl *Client, frame json.RawMessage) {
 	// now refused it and ended the run). A cheater gains nothing: workAt only ever moves on by a
 	// whole unit per unit taken, so over any run the units come no faster than one per 1,500 ms,
 	// ahead of that by at most twice the slack in all.
-	now := m.h.Now()
 	unit := time.Duration(m.t.WorkUnitMs) * time.Millisecond
 	next, ok := m.workAt[cl.ID()]
 	if ok && now.Before(next.Add(-projectWorkSlack)) {
@@ -1191,6 +1361,10 @@ func (m *projects) work(cl *Client, frame json.RawMessage) {
 	m.workAt[cl.ID()] = next.Add(unit)
 	r := m.row(msg.Job)
 	r.Got[req.ID]++
+	r.noteReq(req.ID, cl.ID(), 1)
+	if r.PhaseOpened == 0 {
+		r.PhaseOpened = m.ms()
+	}
 	m.contribute(r, cl.ID(), cl.Name(), req.Cost, m.option(job, msg.Option))
 	m.h.SendLocked(cl, map[string]any{"t": "project_worked", "job": msg.Job, "req": req.ID, "cost": req.Cost, "left": req.Need - req.got - 1})
 	m.crewUnit(cl) // projects_crew.go: the bubble stays while units count
@@ -1564,7 +1738,13 @@ func (m *projects) settleIfComplete(jobID string, by ...int64) {
 	} else {
 		r.Phase = phase + 1
 		r.Got = map[string]int64{}
+		r.ByReq = nil
 		r.Ready = next
+		if next > 0 {
+			r.PhaseOpened = next
+		} else {
+			r.PhaseOpened = now
+		}
 		if r.Hall != nil {
 			r.Hall.Until = 0 // quest.js onJobTimeout 1359: only the claimed phase has the clock
 			r.Gave = nil     // group_hall_rules.go: what goes back by mail is the current phase's
@@ -1664,6 +1844,13 @@ func (m *projects) rowJSON(jobID string, r *projRow, reader int64) map[string]an
 	if job.Kind == "season" {
 		out["scale"] = seasonScaleOf(job) // glitchmas_tree.go: the game sizes its board from it
 		treeRowJSON(out, r)               // and hangs the top helpers' ornaments
+	}
+	if capMap, capLeftMap, liftsAt := m.capJSON(jobID, job, r, reader); len(capMap) > 0 {
+		out["cap"] = capMap
+		out["capLeft"] = capLeftMap
+		if liftsAt > 0 {
+			out["capLiftsAt"] = liftsAt
+		}
 	}
 	if r == nil {
 		return out

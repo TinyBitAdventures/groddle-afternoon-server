@@ -97,6 +97,7 @@ func newProjRig(t *testing.T, path string, led *fakeProjectLedger, now time.Time
 			t.Fatal(err)
 		}
 		r.m = newProjectsWith(h, table, path)
+		r.m.capFrac = 0 // legacy single-player test rig; Call #4 cap is tested in projects_cap_test.go
 		r.m.ledger = led
 		r.m.spawn = func(fn func()) { fn() }
 		r.m.rng = func() float64 { return 0.01 } // the first line of every drop table
