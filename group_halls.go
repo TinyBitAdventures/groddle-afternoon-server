@@ -358,6 +358,8 @@ func (m *projects) claimed(a *hallAsk, ans hallAnswer) {
 // once on another goroutine, and its expiry deletes from m.st.Jobs, so it must not start while
 // this loop still ranges over the map.
 func (m *projects) armHalls() {
+	m.h.mu.Lock()
+	defer m.h.mu.Unlock()
 	type armed struct {
 		id   string
 		hall *projHall

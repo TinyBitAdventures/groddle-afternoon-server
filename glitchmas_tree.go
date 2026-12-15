@@ -238,6 +238,7 @@ func (m *projects) seasonSync(cl *Client) {
 func (m *projects) registerTree(r *Registry) {
 	r.OnConnect(func(*Client) { m.treeWake() })
 	r.Handle("project_tree_dev", m.treeDev)
+	r.Handle("project_tree_claim", m.treeClaim)
 	// For tests: this season's tree (its id, size and row), "" when none stands.
 	r.Provide("projects.tree", func() (string, float64) {
 		for id, j := range m.st.Seasons {
@@ -493,6 +494,54 @@ func (m *projects) treeKeepsakes(jobID string, lit bool) {
 		log.Printf("glitchmas tree: %s keepsakes owed to %d helpers (lit %v)", jobID, n, lit)
 		m.save()
 	}
+}
+
+const (
+	treeTextKeptVisitor = "Happy Glitchmas! A little felt Glitchmas Tree for your home came with the post."
+	treeTextAlreadyKept = "You already took a Glitchmas Tree this Glitchmas."
+	treeTextNotLitYet   = "The Glitchmas Tree is not lit yet. Help string its lights!"
+)
+
+// treeClaim handles project_tree_claim (#1331, Austin 2026-12-15): any player who missed the town tree
+// lighting can still claim 1 free felt Glitchmas Tree + String of Lights from the lit tree during Glitchmas.
+func (m *projects) treeClaim(cl *Client, _ json.RawMessage) {
+	m.treeWake()
+	id := ""
+	for _, j := range m.seasonOffer(cl.Street()) {
+		id = j
+	}
+	if id == "" {
+		m.refuse(cl, projectTextNotHere)
+		return
+	}
+	r := m.st.Jobs[id]
+	if r == nil || r.Done == 0 {
+		m.refuse(cl, treeTextNotLitYet)
+		return
+	}
+	if m.st.SeasonTold == nil {
+		m.st.SeasonTold = map[string]bool{}
+	}
+	key := id + "/kept/" + strconv.FormatInt(cl.ID(), 10)
+	if m.st.SeasonTold[key] {
+		m.refuse(cl, treeTextAlreadyKept)
+		return
+	}
+	m.st.SeasonTold[key] = true
+	year := strings.TrimPrefix(id, "xmas-tree-")
+	msg := map[string]any{
+		"t":      "project_keepsake",
+		"id":     treeKeepsakeID(id, cl.ID()),
+		"job":    id,
+		"season": year,
+		"item":   treeKeepsake,
+		"lit":    true,
+		"badge":  false,
+		"text":   treeTextKeptVisitor,
+	}
+	m.owe(cl.ID(), treeKeepsakeID(id, cl.ID()), msg)
+	m.save()
+	log.Printf("glitchmas tree: %s latecomer keepsake claimed by %s (%d)", id, cl.Name(), cl.ID())
 }
 
 // treeOrnament is one helper's own ornament on the tree (G1375 slice 3): its variant (pack 1's A four,

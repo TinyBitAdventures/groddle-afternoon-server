@@ -507,3 +507,55 @@ func TestTreeHelpersHangOneOrnamentEachKeptAndSent(t *testing.T) {
 		t.Fatal("only the tree")
 	}
 }
+
+func TestGlitchmasTreeLatecomerClaim(t *testing.T) {
+	r := newTreeRig(t, pacific(2026, time.December, 16, 12, 0), 20)
+	const id = "xmas-tree-2026"
+	helper := r.player(1, "Ada", treeStreet)
+	latecomer := r.player(2, "Bo", treeStreet)
+	away := r.player(3, "Cy", "GLI32G31A1D1B1F")
+	drain(helper)
+	drain(latecomer)
+	drain(away)
+
+	// Refused before the tree is lit.
+	r.do(latecomer, map[string]any{"t": "project_tree_claim"})
+	if errs := errorsOf(drain(latecomer)); len(errs) != 1 || errs[0] != treeTextNotLitYet {
+		t.Fatalf("claim before lit should be refused with %q, got %v", treeTextNotLitYet, errs)
+	}
+
+	// Refused away from the tree street.
+	r.do(away, map[string]any{"t": "project_tree_claim"})
+	if errs := errorsOf(drain(away)); len(errs) != 1 || errs[0] != projectTextNotHere {
+		t.Fatalf("claim away from tree should be refused, got %v", errs)
+	}
+
+	// Mark tree lit with Ada as a helper who already got her keepsake.
+	row := r.m.row(id)
+	row.Done = r.m.ms()
+	row.Per = []projPhaseRec{{Mine: []projContrib{{ID: 1, Name: "Ada", Cost: 100}}}}
+	r.m.treeKeepsakes(id, true)
+	drain(helper)
+
+	// Helper who already received the keepsake cannot claim a second one.
+	r.do(helper, map[string]any{"t": "project_tree_claim"})
+	if errs := errorsOf(drain(helper)); len(errs) != 1 || errs[0] != treeTextAlreadyKept {
+		t.Fatalf("helper second claim should be refused, got %v", errs)
+	}
+
+	// Latecomer on the tree street claims 1 free lit keepsake without the Tree Lighter badge.
+	r.do(latecomer, map[string]any{"t": "project_tree_claim"})
+	msgs := kinds(drain(latecomer), "project_keepsake")
+	if len(msgs) != 1 {
+		t.Fatalf("expected 1 project_keepsake for latecomer, got %v", msgs)
+	}
+	if msgs[0]["item"] != treeKeepsake || msgs[0]["lit"] != true || msgs[0]["badge"] != false || msgs[0]["text"] != treeTextKeptVisitor {
+		t.Fatalf("unexpected latecomer keepsake payload: %v", msgs[0])
+	}
+
+	// Latecomer cannot claim twice in the same season.
+	r.do(latecomer, map[string]any{"t": "project_tree_claim"})
+	if errs := errorsOf(drain(latecomer)); len(errs) != 1 || errs[0] != treeTextAlreadyKept {
+		t.Fatalf("latecomer second claim should be refused, got %v", errs)
+	}
+}
