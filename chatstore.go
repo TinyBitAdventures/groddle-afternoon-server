@@ -107,6 +107,9 @@ type chatEntry struct {
 	Parent int64 `json:"parent,omitempty"`
 	// By is the administrator who deleted a line (a "delete"), or the moderator of a "purge".
 	By int64 `json:"by,omitempty"`
+	// Prev and PrevAt carry the replaced text and its timestamp on an author's "edit" (chatedit.go).
+	Prev   string `json:"prev,omitempty"`
+	PrevAt int64  `json:"prev_at,omitempty"`
 	// A "flag" (modsignals.go): the signal, its count and its window in seconds; no words.
 	Signal string `json:"signal,omitempty"`
 	N      int    `json:"n,omitempty"`

@@ -118,16 +118,24 @@ var chanSecretForTest []byte
 
 func init() { modules = append(modules, newChannels) }
 
+type chatRevision struct {
+	Text       string `json:"text"`
+	At         int64  `json:"at"`
+	ReplacedAt int64  `json:"replacedAt"`
+}
+
 type chanLine struct {
-	ID   int64      `json:"id"`
-	Name string     `json:"name"`
-	Text string     `json:"text"`
-	At   int64      `json:"at"`
-	Lid  int64      `json:"lid,omitempty"`  // reactions.go
-	R    []reaction `json:"r,omitempty"`    // in a history sent to one player: the reactions they may see
-	Web  bool       `json:"web,omitempty"`  // said from the website's /chat/ (webchat.go)
-	Th   *threadSum `json:"th,omitempty"`   // in a history sent to one player: its thread's replies as they may see them (threads.go)
-	Note bool       `json:"note,omitempty"` // the server's own notice (notice below): no speaker, shown as a note
+	ID        int64          `json:"id"`
+	Name      string         `json:"name"`
+	Text      string         `json:"text"`
+	At        int64          `json:"at"`
+	Edited    int64          `json:"edited,omitempty"`    // chatedit.go: when the author last edited this line
+	Revisions []chatRevision `json:"revisions,omitempty"` // chatedit.go: prior versions for all viewers
+	Lid       int64          `json:"lid,omitempty"`       // reactions.go
+	R         []reaction     `json:"r,omitempty"`         // in a history sent to one player: the reactions they may see
+	Web       bool           `json:"web,omitempty"`       // said from the website's /chat/ (webchat.go)
+	Th        *threadSum     `json:"th,omitempty"`        // in a history sent to one player: its thread's replies as they may see them (threads.go)
+	Note      bool           `json:"note,omitempty"`      // the server's own notice (notice below): no speaker, shown as a note
 }
 
 type chanRoom struct {

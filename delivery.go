@@ -89,6 +89,7 @@ var deliveries = map[string]delivery{
 	"charades_started":       {deliverSite, "the ledger used the charge; the page reads the jar's charges from the ledger answer it waits for", ""},
 	"charades_won":           {deliverOwed, "the charades prize (iMG, currants the ledger credits)", ""},
 	"chat_deleted":           {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
+	"chat_edited":            {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"chat_purged":            {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"cone":                   {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"crown_challenged":       {deliverGame, "a step of a game under way, to those in it; a racer who drops has the module's grace to come back, and the end is owed (race_end) or acked (crown_reward, mayhem_reward)", ""},
