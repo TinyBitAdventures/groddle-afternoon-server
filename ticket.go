@@ -44,6 +44,9 @@ type Claims struct {
 	// Lab: the character has Testers' Lab access (>25 pt tester; RealtimeTicket.php): may enter
 	// LAB_TESTERS (tester_lab.go) and sit down with the laptop out (/code, seats.go codeSeat).
 	Lab bool `json:"lab,omitempty"`
+	// LabTier: the character's Testers' Lab tier (1..5; RealtimeTicket.php): 0 or absent falls back
+	// to Lab (tier 1); Adm is always tier 5.
+	LabTier int `json:"labTier,omitempty"`
 	// Hood: the character wears the Patch Hoodie (src/PatchHoodie.php: the team, unless turned off in the
 	// console). The street hears it with the player (Player.Hood), never from the look a client sends.
 	Hood bool `json:"hood,omitempty"`

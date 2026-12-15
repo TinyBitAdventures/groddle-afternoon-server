@@ -48,29 +48,32 @@ func TestTesterLabGateJoin(t *testing.T) {
 		t.Fatalf("refused player should remain on %s, got %q", gateNormal, plain.Street())
 	}
 
-	// Tester (Lab: true) is allowed in and immediately receives lab_state.
+	// Tester (Lab: true) is allowed in and immediately receives lab_state (tier 1, may_lock false).
 	r.join(tester, testerLabStreet)
 	if tester.Street() != testerLabStreet {
 		t.Fatalf("Lab tester should enter %s, got %q (%v)", testerLabStreet, tester.Street(), drain(tester))
 	}
 	st := one2(t, drain(tester), "lab_state")
-	if len(st["taken"].([]any)) != 0 || st["buttonCount"].(float64) != 0 {
+	if len(st["taken"].([]any)) != 0 || st["buttonCount"].(float64) != 0 || st["tier"].(float64) != 1 || st["may_lock"] != false {
 		t.Fatalf("initial lab_state: %v", st)
 	}
 
-	// Admin (Adm: true) is allowed in and receives lab_state.
+	// Admin (Adm: true) is allowed in and receives lab_state (tier 5, may_lock true).
 	r.join(admin, testerLabStreet)
 	if admin.Street() != testerLabStreet {
 		t.Fatalf("Adm should enter %s, got %q (%v)", testerLabStreet, admin.Street(), drain(admin))
 	}
-	_ = one2(t, drain(admin), "lab_state")
+	ast := one2(t, drain(admin), "lab_state")
+	if ast["tier"].(float64) != 5 || ast["may_lock"] != true {
+		t.Fatalf("admin lab_state: %v", ast)
+	}
 }
 
 func TestTesterLabKeepsakesAndPersistence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "realtime-tester-lab.json")
 	r := newLabRig(t, path)
 
-	tester := r.hub.Connect(Claims{Sub: 1, Name: "Tess", Lab: true})
+	tester := r.hub.Connect(Claims{Sub: 1, Name: "Tess", LabTier: 2})
 	plain := r.hub.Connect(Claims{Sub: 2, Name: "Ada"})
 	r.join(plain, gateNormal)
 	drain(plain)
@@ -287,12 +290,24 @@ func TestTesterLabCodeSeatUnlock(t *testing.T) {
 	drain(admin)
 	drain(plain)
 
-	// Lab: true may sit in codeSeat.
+	// Lab: true and LabTier: 2 may sit in codeSeat.
+	tier2 := r.hub.Connect(Claims{Sub: 4, Name: "T2", LabTier: 2})
+	r.join(tier2, gateNormal)
+	drain(tier2)
+	drain(plain)
+
 	r.do(tester, map[string]any{"t": "seat", "f": codeSeat, "pose": "sit_ground", "side": 1})
 	if got := kinds(drain(plain), "seated"); len(got) != 1 || got[0]["seat"].(map[string]any)["f"] != codeSeat {
 		t.Fatalf("Lab tester should sit in codeSeat, got %v", got)
 	}
 	drain(admin)
+
+	r.do(tier2, map[string]any{"t": "seat", "f": codeSeat, "pose": "sit_ground", "side": 1})
+	if got := kinds(drain(plain), "seated"); len(got) != 1 || got[0]["seat"].(map[string]any)["f"] != codeSeat {
+		t.Fatalf("LabTier 2 tester should sit in codeSeat, got %v", got)
+	}
+	drain(admin)
+	drain(tester)
 
 	// Adm: true may sit in codeSeat.
 	r.do(admin, map[string]any{"t": "seat", "f": codeSeat, "pose": "sit_ground", "side": -1})
@@ -308,5 +323,242 @@ func TestTesterLabCodeSeatUnlock(t *testing.T) {
 	}
 	if got := kinds(drain(tester), "seated"); len(got) != 0 {
 		t.Fatalf("refused plain player should not broadcast seated, got %v", got)
+	}
+}
+
+func TestTesterLabTierResolution(t *testing.T) {
+	r := newLabRig(t, "")
+	cases := []struct {
+		name        string
+		claims      Claims
+		wantTier    int
+		wantLab     bool
+		wantMayLock bool
+	}{
+		{"plain", Claims{Sub: 10, Name: "Plain"}, 0, false, false},
+		{"negative tier", Claims{Sub: 11, Name: "Neg", LabTier: -3}, 0, false, false},
+		{"legacy lab", Claims{Sub: 12, Name: "Legacy", Lab: true}, 1, true, false},
+		{"legacy lab with negative tier", Claims{Sub: 13, Name: "LegNeg", Lab: true, LabTier: -1}, 1, true, false},
+		{"tier 1", Claims{Sub: 14, Name: "T1", LabTier: 1}, 1, true, false},
+		{"tier 2", Claims{Sub: 15, Name: "T2", LabTier: 2}, 2, true, false},
+		{"tier 3", Claims{Sub: 16, Name: "T3", LabTier: 3}, 3, true, false},
+		{"tier 4", Claims{Sub: 17, Name: "T4", LabTier: 4}, 4, true, false},
+		{"tier 5", Claims{Sub: 18, Name: "T5", LabTier: 5}, 5, true, true},
+		{"tier clamped high", Claims{Sub: 19, Name: "High", LabTier: 99}, 5, true, true},
+		{"admin", Claims{Sub: 20, Name: "Adm", Adm: true}, 5, true, true},
+		{"admin overrides lower tier", Claims{Sub: 21, Name: "AdmLow", Adm: true, LabTier: 2}, 5, true, true},
+	}
+
+	for _, tc := range cases {
+		cl := r.hub.Connect(tc.claims)
+		if cl.labTier != tc.wantTier || cl.lab != tc.wantLab {
+			t.Fatalf("%s: got labTier=%d lab=%v, want labTier=%d lab=%v", tc.name, cl.labTier, cl.lab, tc.wantTier, tc.wantLab)
+		}
+		drain(cl)
+		if !tc.wantLab {
+			r.join(cl, testerLabStreet)
+			if errs := kinds(drain(cl), "error"); len(errs) != 1 || errs[0]["code"] != streetGateCode {
+				t.Fatalf("%s: should be refused %s, got %v", tc.name, testerLabStreet, errs)
+			}
+			continue
+		}
+		r.join(cl, testerLabStreet)
+		st := one2(t, drain(cl), "lab_state")
+		if int(st["tier"].(float64)) != tc.wantTier || st["may_lock"] != tc.wantMayLock {
+			t.Fatalf("%s OnJoin lab_state: got tier=%v may_lock=%v, want %d %v", tc.name, st["tier"], st["may_lock"], tc.wantTier, tc.wantMayLock)
+		}
+		r.do(cl, map[string]any{"t": "lab_sync"})
+		st2 := one2(t, drain(cl), "lab_state")
+		if int(st2["tier"].(float64)) != tc.wantTier || st2["may_lock"] != tc.wantMayLock {
+			t.Fatalf("%s lab_sync lab_state: got tier=%v may_lock=%v, want %d %v", tc.name, st2["tier"], st2["may_lock"], tc.wantTier, tc.wantMayLock)
+		}
+	}
+}
+
+func TestTesterLabTierGatedKeepsakes(t *testing.T) {
+	r := newLabRig(t, "")
+	t1 := r.hub.Connect(Claims{Sub: 1, Name: "T1", Lab: true})
+	t2 := r.hub.Connect(Claims{Sub: 2, Name: "T2", LabTier: 2})
+	t3 := r.hub.Connect(Claims{Sub: 3, Name: "T3", LabTier: 3})
+	t4 := r.hub.Connect(Claims{Sub: 4, Name: "T4", LabTier: 4})
+	for _, cl := range []*Client{t1, t2, t3, t4} {
+		r.join(cl, testerLabStreet)
+		drain(cl)
+	}
+
+	// Tier 1: gets blueprints, refused goggles/gameserver/depression_button with why="tier" and needTier.
+	r.do(t1, map[string]any{"t": "lab_keepsake", "c": "artifact_roll_of_blueprints"})
+	if ok := one2(t, drain(t1), "lab_keepsake_ok"); ok["c"] != "artifact_roll_of_blueprints" {
+		t.Fatalf("tier 1 blueprints: %v", ok)
+	}
+	for c, need := range map[string]int{"artifact_goggles": 2, "gameserver": 3, "depression_button": 4} {
+		r.do(t1, map[string]any{"t": "lab_keepsake", "c": c})
+		m := one2(t, drain(t1), "lab_keepsake_refused")
+		if m["why"] != "tier" || m["c"] != c || int(m["needTier"].(float64)) != need {
+			t.Fatalf("tier 1 %s refusal: %v (want needTier %d)", c, m, need)
+		}
+	}
+
+	// Tier 2: gets goggles, refused gameserver.
+	r.do(t2, map[string]any{"t": "lab_keepsake", "c": "artifact_goggles"})
+	if ok := one2(t, drain(t2), "lab_keepsake_ok"); ok["c"] != "artifact_goggles" {
+		t.Fatalf("tier 2 goggles: %v", ok)
+	}
+	r.do(t2, map[string]any{"t": "lab_keepsake", "c": "gameserver"})
+	if m := one2(t, drain(t2), "lab_keepsake_refused"); m["why"] != "tier" || int(m["needTier"].(float64)) != 3 {
+		t.Fatalf("tier 2 gameserver refusal: %v", m)
+	}
+
+	// Tier 3: gets gameserver, refused depression_button.
+	r.do(t3, map[string]any{"t": "lab_keepsake", "c": "gameserver"})
+	if ok := one2(t, drain(t3), "lab_keepsake_ok"); ok["c"] != "gameserver" {
+		t.Fatalf("tier 3 gameserver: %v", ok)
+	}
+	r.do(t3, map[string]any{"t": "lab_keepsake", "c": "depression_button"})
+	if m := one2(t, drain(t3), "lab_keepsake_refused"); m["why"] != "tier" || int(m["needTier"].(float64)) != 4 {
+		t.Fatalf("tier 3 depression_button refusal: %v", m)
+	}
+
+	// Tier 4: gets depression_button.
+	r.do(t4, map[string]any{"t": "lab_keepsake", "c": "depression_button"})
+	if ok := one2(t, drain(t4), "lab_keepsake_ok"); ok["c"] != "depression_button" {
+		t.Fatalf("tier 4 depression_button: %v", ok)
+	}
+}
+
+func TestTesterLabRadioLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "realtime-tester-lab.json")
+	r := newLabRig(t, path)
+
+	t5 := r.hub.Connect(Claims{Sub: 1, Name: "Chief", LabTier: 5})
+	t2 := r.hub.Connect(Claims{Sub: 2, Name: "Beta", LabTier: 2})
+	adm := r.hub.Connect(Claims{Sub: 3, Name: "Austin", Adm: true})
+	plain := r.hub.Connect(Claims{Sub: 4, Name: "Ada"})
+
+	r.join(plain, gateNormal)
+	drain(plain)
+
+	// Non-lab player refused with forbidden.
+	r.do(plain, map[string]any{"t": "lab_radio_lock", "locked": true})
+	if m := one2(t, drain(plain), "lab_radio_refused"); m["why"] != "forbidden" {
+		t.Fatalf("plain lock: %v", m)
+	}
+
+	// Tier 5 outside LAB_TESTERS refused with room.
+	r.join(t5, gateNormal)
+	drain(t5)
+	r.do(t5, map[string]any{"t": "lab_radio_lock", "locked": true})
+	if m := one2(t, drain(t5), "lab_radio_refused"); m["why"] != "room" {
+		t.Fatalf("outside room lock: %v", m)
+	}
+
+	r.now = r.now.Add(time.Second)
+	for _, cl := range []*Client{t5, t2, adm} {
+		r.join(cl, testerLabStreet)
+		drain(cl)
+	}
+
+	// Missing locked bool refused with invalid.
+	r.do(t5, map[string]any{"t": "lab_radio_lock"})
+	if m := one2(t, drain(t5), "lab_radio_refused"); m["why"] != "invalid" {
+		t.Fatalf("missing locked: %v", m)
+	}
+
+	// Tier 2 cannot lock -> refused with why="lock".
+	r.do(t2, map[string]any{"t": "lab_radio_lock", "locked": true})
+	if m := one2(t, drain(t2), "lab_radio_refused"); m["why"] != "lock" || m["text"] != labTextNoLock {
+		t.Fatalf("tier 2 lock attempt: %v", m)
+	}
+	if len(kinds(drain(t5), "lab_radio")) != 0 {
+		t.Fatal("failed lock should not broadcast")
+	}
+
+	// Tier 5 locks radio -> broadcasts locked=true, locked_by="Chief".
+	r.do(t5, map[string]any{"t": "lab_radio_lock", "locked": true})
+	for _, cl := range []*Client{t5, t2, adm} {
+		rad := one2(t, drain(cl), "lab_radio")["radio"].(map[string]any)
+		if rad["locked"] != true || rad["locked_by"] != "Chief" {
+			t.Fatalf("%s locked view: %v", cl.Name(), rad)
+		}
+	}
+
+	// Locked: Tier 2 radio change refused with why="locked".
+	r.do(t2, map[string]any{"t": "lab_radio", "on": true, "pick": "region:56"})
+	if m := one2(t, drain(t2), "lab_radio_refused"); m["why"] != "locked" || m["text"] != "Chief locked the radio." {
+		t.Fatalf("locked radio refusal: %v", m)
+	}
+	if len(kinds(drain(t5), "lab_radio")) != 0 {
+		t.Fatal("refused locked radio change should not broadcast")
+	}
+
+	// Locked: Tier 5 and Admin may still change radio without rate-limit wait.
+	r.do(t5, map[string]any{"t": "lab_radio", "on": true, "pick": "region:56"})
+	r.do(t5, map[string]any{"t": "lab_radio", "on": true, "pick": "region:63"})
+	r.do(adm, map[string]any{"t": "lab_radio", "on": false})
+	if rads := kinds(drain(t2), "lab_radio"); len(rads) != 3 || rads[2]["radio"].(map[string]any)["by"] != "Austin" {
+		t.Fatalf("keepers' radio changes while locked: %v", rads)
+	}
+	drain(t5)
+	drain(adm)
+
+	// Verify lock state persists across a hub restart.
+	r2 := newLabRig(t, path)
+	t5b := r2.hub.Connect(Claims{Sub: 1, Name: "Chief", LabTier: 5})
+	drain(t5b)
+	r2.do(t5b, map[string]any{"t": "lab_sync"})
+	st := one2(t, drain(t5b), "lab_state")
+	rad := st["radio"].(map[string]any)
+	if rad["locked"] != true || rad["locked_by"] != "Chief" {
+		t.Fatalf("persisted radio lock: %v", rad)
+	}
+
+	// Tier 5 unlocks radio -> broadcasts locked=false, locked_by="", then Tier 2 change succeeds.
+	r.do(t5, map[string]any{"t": "lab_radio_lock", "locked": false})
+	for _, cl := range []*Client{t5, t2, adm} {
+		rad := one2(t, drain(cl), "lab_radio")["radio"].(map[string]any)
+		if rad["locked"] != false || rad["locked_by"] != "" {
+			t.Fatalf("%s unlocked view: %v", cl.Name(), rad)
+		}
+	}
+
+	r.do(t2, map[string]any{"t": "lab_radio", "on": true, "pick": "region:56"})
+	for _, cl := range []*Client{t5, t2, adm} {
+		rad := one2(t, drain(cl), "lab_radio")["radio"].(map[string]any)
+		if rad["on"] != true || rad["pick"] != "region:56" || rad["by"] != "Beta" {
+			t.Fatalf("%s radio after unlock: %v", cl.Name(), rad)
+		}
+	}
+}
+
+func TestTesterLabWeirdDoorStreets(t *testing.T) {
+	r := newLabRig(t, "")
+	plain := r.hub.Connect(Claims{Sub: 1, Name: "Ada"})
+	t3 := r.hub.Connect(Claims{Sub: 2, Name: "T3", LabTier: 3})
+	t4 := r.hub.Connect(Claims{Sub: 3, Name: "T4", LabTier: 4})
+	adm := r.hub.Connect(Claims{Sub: 4, Name: "Austin", Adm: true})
+
+	// Three Weird Door rooms are already unrefused streets in data/streets.json.
+	for _, s := range []string{"GA9L33D5CNE3I0J", "GA96OS42D6F3M9P", "GIFPV9EMLT72DP4"} {
+		if gateRefused(t, r.spaceRig, t4, s) {
+			t.Fatalf("Weird Door room %s should be joinable by Tier 4", s)
+		}
+	}
+
+	// Institute of Ocular Testing (GNV1T7PCUM53T25) is refused as "quest" for plain and Tier 1-3,
+	// but allowed for Tier 4+ and Admins.
+	const ocular = "GNV1T7PCUM53T25"
+	r.join(plain, gateNormal)
+	r.join(t3, gateNormal)
+	if !gateRefused(t, r.spaceRig, plain, ocular) {
+		t.Fatalf("plain player should be refused %s", ocular)
+	}
+	if !gateRefused(t, r.spaceRig, t3, ocular) {
+		t.Fatalf("tier 3 tester should be refused %s", ocular)
+	}
+	if gateRefused(t, r.spaceRig, t4, ocular) {
+		t.Fatalf("tier 4 tester should be allowed into %s", ocular)
+	}
+	if gateRefused(t, r.spaceRig, adm, ocular) {
+		t.Fatalf("admin should be allowed into %s", ocular)
 	}
 }

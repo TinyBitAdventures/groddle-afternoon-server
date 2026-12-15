@@ -143,6 +143,9 @@ func (g *streetGate) refusal(cl *Client, street string) string {
 		return "unknown"
 	}
 	if why := streetRefused[key]; why != "" {
+		if labWeirdDoorStreets[key] && (cl.labTier >= 4 || cl.adm) {
+			return ""
+		}
 		return why
 	}
 	for _, tpl := range partyTemplates {

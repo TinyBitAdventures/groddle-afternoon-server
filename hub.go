@@ -153,7 +153,8 @@ type Client struct {
 	lvl    int  // Claims.Lvl: the ledger's level when the ticket was made (0: not given)
 	adm    bool // Claims.Adm: a site administrator (birthday.go: the party radio's lock)
 	team   bool // Claims.Team: on the site's team (seats.go: the /code seat)
-	lab    bool // Claims.Lab || Claims.Adm: Testers' Lab access (tester_lab.go, seats.go: /code)
+	lab     bool // labTier >= 1: Testers' Lab access (tester_lab.go, seats.go: /code)
+	labTier int  // 1..5 Testers' Lab progression tier (Claims.Adm -> 5, Claims.LabTier clamped 1..5, legacy Claims.Lab -> 1)
 	hood   bool // Claims.Hood: wears the Patch Hoodie (Player.Hood)
 	send   chan []byte
 	done   chan struct{}
@@ -295,7 +296,16 @@ func (h *Hub) Stats() (players, streets int) {
 // Connect adds a character, closing any socket it already had, and the game socket of any other
 // character of the same login (closeOtherCharacter): that one goes offline as if it had left.
 func (h *Hub) Connect(c Claims) *Client {
-	cl := &Client{id: c.Sub, acct: c.login(), name: c.Name, lvl: c.Lvl, adm: c.Adm, team: c.Team, lab: c.Lab || c.Adm, hood: c.Hood, send: make(chan []byte, sendBuffer), done: make(chan struct{}), chatTokens: chatBurst, chatAt: h.now(), at: h.now()}
+	labTier := 0
+	switch {
+	case c.Adm:
+		labTier = 5
+	case c.LabTier > 0:
+		labTier = min(5, max(1, c.LabTier))
+	case c.Lab:
+		labTier = 1
+	}
+	cl := &Client{id: c.Sub, acct: c.login(), name: c.Name, lvl: c.Lvl, adm: c.Adm, team: c.Team, lab: labTier >= 1, labTier: labTier, hood: c.Hood, send: make(chan []byte, sendBuffer), done: make(chan struct{}), chatTokens: chatBurst, chatAt: h.now(), at: h.now()}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.noteConnectLocked(cl)
