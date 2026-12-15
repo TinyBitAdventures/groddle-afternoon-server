@@ -349,6 +349,10 @@ func (m *mayhem) refuse(cl *Client, why, text string) {
 }
 
 func mayhemPrivate(street string) bool {
+	// events.go (O10): Host an Event rooms (PARTY_EV_*) may launch Math Mayhem via Crown Game Teleporter.
+	if strings.HasPrefix(street, "PARTY_EV_") {
+		return false
+	}
 	for _, p := range mayhemPrivatePrefix {
 		if strings.HasPrefix(street, p) {
 			return true

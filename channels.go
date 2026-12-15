@@ -136,6 +136,7 @@ type chanLine struct {
 	Web       bool           `json:"web,omitempty"`       // said from the website's /chat/ (webchat.go)
 	Th        *threadSum     `json:"th,omitempty"`        // in a history sent to one player: its thread's replies as they may see them (threads.go)
 	Note      bool           `json:"note,omitempty"`      // the server's own notice (notice below): no speaker, shown as a note
+	Event     map[string]any `json:"event,omitempty"`     // events.go: optional interactive Host an Event card attached to channel_note
 }
 
 type chanRoom struct {
@@ -188,6 +189,7 @@ func (m *channels) Register(r *Registry) {
 	r.Provide("channels.audience", m.audience)
 	r.Provide("channels.self", m) // webchat.go, chatdelete.go
 	r.Provide("channels.notice", m.notice)
+	r.Provide("channels.noticeEvent", m.noticeEvent)
 	// group_hall_streets.go (G1312): whether the site's signed list has a player in a group.
 	r.Provide("channels.inGroup", m.inGroup)
 	// greeters.go: the greeter word in a player's list, whether they have a room open, and a line said as them.
@@ -232,6 +234,10 @@ func (m *channels) inGroup(id, group int64) bool {
 // note) for whoever opens the chat later. Nobody can react to it or reply to it (no lid), and it
 // is not sent to the site's long-term chat history, which keeps players' lines.
 func (m *channels) notice(room, text string) {
+	m.noticeEvent(room, text, nil)
+}
+
+func (m *channels) noticeEvent(room, text string, event map[string]any) {
 	if !chanRooms[room] || text == "" {
 		return
 	}
@@ -241,7 +247,7 @@ func (m *channels) notice(room, text string) {
 		m.rooms[room] = r
 	}
 	at := m.h.Now().UnixMilli()
-	r.history = append(r.history, chanLine{Text: text, At: at, Note: true})
+	r.history = append(r.history, chanLine{Text: text, At: at, Note: true, Event: event})
 	if over := len(r.history) - chanHistory; over > 0 {
 		r.history = append([]chanLine{}, r.history[over:]...)
 	}
@@ -258,7 +264,11 @@ func (m *channels) notice(room, text string) {
 				ch = name
 			}
 		}
-		m.send(id, map[string]any{"t": "channel_note", "channel": ch, "text": text, "at": at})
+		frame := map[string]any{"t": "channel_note", "channel": ch, "text": text, "at": at}
+		if event != nil {
+			frame["event"] = event
+		}
+		m.send(id, frame)
 	}
 }
 

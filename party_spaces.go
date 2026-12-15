@@ -688,6 +688,10 @@ func (m *parties) spaceGate(cl *Client, street string) (bool, string, string) {
 	if owns, ok := m.h.ProvidedLocked("birthday.owns").(func(string) bool); ok && owns(street) {
 		return true, "", ""
 	}
+	// events.go: Host an Event instances (PARTY_EV_*) are gated by events.go directly.
+	if owns, ok := m.h.ProvidedLocked("events.owns").(func(string) bool); ok && owns(street) {
+		return true, "", ""
+	}
 	if p := m.spaces.byStreet[street]; p != nil && p.space != nil && m.of[cl.ID()] == p {
 		return true, "", ""
 	}

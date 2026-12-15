@@ -508,6 +508,10 @@ func (m *crowns) count(inv *crownInvite, skip int64) {
 }
 
 func crownsPrivate(street string) bool {
+	// events.go (O10): Host an Event rooms (PARTY_EV_*) may launch Crowns via Crown Game Teleporter.
+	if strings.HasPrefix(street, "PARTY_EV_") {
+		return false
+	}
 	for _, p := range crownsPrivatePrefix {
 		if strings.HasPrefix(street, p) {
 			return true
