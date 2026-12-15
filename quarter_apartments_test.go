@@ -43,6 +43,10 @@ func TestApartmentFloorsAreDataWithEightDoorsEach(t *testing.T) {
 	if d.Streets[aptGregarious2].Label != "Gregarious Towers, floor 2" || d.Streets[aptSabudana4].Label != "Sabudana Drama Towers, floor 4" {
 		t.Fatalf("labels: %q %q", d.Streets[aptGregarious2].Label, d.Streets[aptSabudana4].Label)
 	}
+	bog, ok := d.Streets["GQF0100000001"]
+	if !ok || bog.Kind != "apartment" || bog.Label != "Froughtful Villa Apartments" || bog.Parent != "GTJ103U2KJK1BLG" || len(bog.Lots) != 10 {
+		t.Fatalf("Froughtful Villa Apartments in data/quarters.json: ok=%v %+v", ok, bog)
+	}
 }
 
 // One of each kind (Austin 2026-11-30): a player may hold one Quarter lot and one apartment at once.
