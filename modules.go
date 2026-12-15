@@ -95,6 +95,24 @@ func (cl *Client) Street() string      { return cl.street }
 func (cl *Client) Pos() (x, y float64) { return cl.player.X, cl.player.Y }
 func (cl *Client) Online() bool        { return !cl.closed }
 
+// NearRecentPos reports whether fn(px, py) holds for cl's current position or any recent position
+// cl held on its current street within window of now (#1367).
+func (cl *Client) NearRecentPos(now time.Time, window time.Duration, fn func(px, py float64) bool) bool {
+	if fn(cl.player.X, cl.player.Y) {
+		return true
+	}
+	for i := len(cl.posHist) - 1; i >= 0; i-- {
+		s := cl.posHist[i]
+		if now.Sub(s.at) > window {
+			break
+		}
+		if fn(s.x, s.y) {
+			return true
+		}
+	}
+	return false
+}
+
 // SendLocked queues a message for one client.
 func (h *Hub) SendLocked(cl *Client, msg any) { h.queueLocked(cl, msg) }
 

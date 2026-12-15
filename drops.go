@@ -914,16 +914,19 @@ func (m *drops) dropFrame(cl *Client, frame json.RawMessage) {
 		m.refuseDrop(cl, ref, "full", dropTextFull)
 		return
 	}
-	// Where it lands: where the client put it, near the dropper; else at their feet (takeable.js 166-172).
+	// Where it lands: where the client put it, near the dropper (or a recent position on this street
+	// within posHistWindow, #1367); else at their feet (takeable.js 166-172).
 	// The owner in their own house or Tower sets it anywhere there (Decoration Mode: takeable_drop takes
 	// msg.drop_x and drop_y as they come, takeable.js 166-172).
 	px, py := cl.Pos()
 	x, y := px, py-dropLift
 	anywhere := dropIndoors(street) && dropHomeOwner(street) == cl.ID()
-	if msg.X != nil && msg.Y != nil && !math.IsNaN(*msg.X) && !math.IsNaN(*msg.Y) && math.Abs(*msg.X) <= 1e6 && math.Abs(*msg.Y) <= 1e6 && (anywhere || math.Hypot(*msg.X-px, *msg.Y-py) <= dropPlaceNear) {
-		x, y = *msg.X, *msg.Y
-		if !anywhere && !dropFloatAt(cls, px, py, x, y) {
-			x, y = px, py-dropLift
+	if msg.X != nil && msg.Y != nil && !math.IsNaN(*msg.X) && !math.IsNaN(*msg.Y) && math.Abs(*msg.X) <= 1e6 && math.Abs(*msg.Y) <= 1e6 {
+		mx, my := *msg.X, *msg.Y
+		if anywhere || cl.NearRecentPos(m.h.Now(), posHistWindow, func(rx, ry float64) bool {
+			return math.Hypot(mx-rx, my-ry) <= dropPlaceNear && dropFloatAt(cls, rx, ry, mx, my)
+		}) {
+			x, y = mx, my
 		}
 	}
 	// On a home street the stack is kept from the house (the header, "A home street").

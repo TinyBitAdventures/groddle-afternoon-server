@@ -92,7 +92,11 @@ const (
 	maxAnim     = 24
 	sendBuffer  = 64
 	movesPerSec = 20
-	chatBurst   = 5
+	// #1367 (R31): how long a client keeps recent positions on its current street, so a drop queued
+	// behind save/network latency while the player walked on still settles where they dropped it.
+	posHistWindow = 20 * time.Second
+	posHistCap    = movesPerSec * 20
+	chatBurst     = 5
 	chatEvery   = time.Second
 	typingEvery = 4 * time.Second // ChatArea.as:65 ACTIVITY_TIMER 4000
 
@@ -145,6 +149,12 @@ type Player struct {
 	Hood bool `json:"hood,omitempty"`
 }
 
+// posSample is one position a client held on its current street (#1367).
+type posSample struct {
+	at   time.Time
+	x, y float64
+}
+
 // Client is one signed-in socket. The hub owns every field but send and done.
 type Client struct {
 	id     int64
@@ -161,9 +171,10 @@ type Client struct {
 	closed bool
 	why    int // close code once closed
 
-	street string
-	player Player
-	tpTo   string // the street an administrator's teleport sent this player to, for its one join (teleport.go, streetgate.go)
+	street  string
+	player  Player
+	posHist []posSample // recent positions on street within posHistWindow (#1367)
+	tpTo    string      // the street an administrator's teleport sent this player to, for its one join (teleport.go, streetgate.go)
 
 	moveWindow time.Time
 	moveCount  int
@@ -413,8 +424,14 @@ func (h *Hub) Handle(cl *Client, frame []byte) {
 		if cl.street == "" || !h.allowMoveLocked(cl) {
 			return
 		}
-		h.watchMoveLocked(cl, coord(m.X), coord(m.Y)) // movewatch.go: a log, never a refusal
-		cl.player.X, cl.player.Y, cl.player.Dir, cl.player.Anim = coord(m.X), coord(m.Y), sign(m.Dir), word(m.Anim, cl.player.Anim)
+		nx, ny := coord(m.X), coord(m.Y)
+		now := h.now()
+		h.watchMoveLocked(cl, nx, ny) // movewatch.go: a log, never a refusal
+		if nx != cl.player.X || ny != cl.player.Y {
+			cl.recordPos(now, cl.player.X, cl.player.Y)
+		}
+		cl.player.X, cl.player.Y, cl.player.Dir, cl.player.Anim = nx, ny, sign(m.Dir), word(m.Anim, cl.player.Anim)
+		cl.recordPos(now, nx, ny)
 		h.broadcastLocked(cl, map[string]any{"t": "moved", "id": cl.id, "x": cl.player.X, "y": cl.player.Y, "dir": cl.player.Dir, "anim": cl.player.Anim})
 	case "chat":
 		text := cleanChat(m.Text)
@@ -508,6 +525,8 @@ func (h *Hub) joinLocked(cl *Client, m *joinAsk) {
 	h.leaveLocked(cl)
 	cl.street = m.Street
 	cl.player = Player{ID: cl.id, Name: cl.name, X: coord(m.X), Y: coord(m.Y), Dir: sign(m.Dir), Anim: word(m.Anim, "idle"), Look: m.Look, Hood: cl.hood}
+	cl.clearPosHist()
+	cl.recordPos(h.now(), cl.player.X, cl.player.Y)
 	h.watchJoinLocked(cl) // movewatch.go: a log, never a refusal
 	room := h.streets[m.Street]
 	if room == nil {
@@ -612,6 +631,7 @@ func (h *Hub) leaveLocked(cl *Client) {
 	}
 	street := cl.street
 	cl.street = ""
+	cl.clearPosHist()
 	for _, fn := range h.onLeave {
 		fn(cl, street)
 	}
@@ -693,6 +713,32 @@ func (h *Hub) closeLocked(cl *Client, why int) {
 	cl.closed = true
 	cl.why = why
 	close(cl.done)
+}
+
+func (cl *Client) clearPosHist() {
+	cl.posHist = nil
+}
+
+func (cl *Client) recordPos(now time.Time, x, y float64) {
+	if n := len(cl.posHist); n > 0 {
+		if last := &cl.posHist[n-1]; last.x == x && last.y == y {
+			last.at = now
+			return
+		}
+	}
+	cut := 0
+	for cut < len(cl.posHist) && now.Sub(cl.posHist[cut].at) > posHistWindow {
+		cut++
+	}
+	if cut > 0 {
+		copy(cl.posHist, cl.posHist[cut:])
+		cl.posHist = cl.posHist[:len(cl.posHist)-cut]
+	}
+	if len(cl.posHist) >= posHistCap {
+		copy(cl.posHist, cl.posHist[1:])
+		cl.posHist = cl.posHist[:posHistCap-1]
+	}
+	cl.posHist = append(cl.posHist, posSample{at: now, x: x, y: y})
 }
 
 func (h *Hub) allowMoveLocked(cl *Client) bool {
