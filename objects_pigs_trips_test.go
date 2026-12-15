@@ -241,7 +241,7 @@ func TestAPiggyAwayForFoodIsPettedWhereItIs(t *testing.T) {
 	r.advance(time.Duration(ob.trip.Leg)*time.Millisecond + time.Second) // at the tree, eating
 	at := r.mod.pigX(street, ob)
 	away := math.Copysign(1, at-pig.x)
-	beside := at + away*200 // beside it, on the far side from its spot
+	beside := at + away*350 // beside it, on the far side from its spot (> pigReachX from pig.x)
 	if math.Abs(beside-pig.x) <= pigReachX || math.Abs(at-pig.x) < 1000 {
 		t.Fatalf("the test wants a Piggy well away from its spot: spot %v, now %v", pig.x, at)
 	}
