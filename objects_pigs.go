@@ -125,47 +125,16 @@ func (o *objects) nameState(ob *liveObj, m map[string]any) {
 	m["name"], m["namer"], m["named"] = ob.userName, ob.namer, max(0, o.h.Now().Sub(ob.namedAt).Milliseconds())
 }
 
-// sanitizeAnimalName is onInputBoxResponse 41 (substr(0, 32), then only a-z, 0-9 and spaces) and the
-// word filter after it, as the game's js/animal-husbandry.js animalNameAsSaved does. G1207 (Austin
-// 2026-11-23, an invention): an apostrophe, a hyphen and a period are kept too, a curly apostrophe
-// (U+2018, U+2019) as the straight one. The 32 count as the game's substr counts them (UTF-16 units),
-// so a name cut here is the name the game's hint showed.
+// sanitizeAnimalName cleans a street animal's name by the unified NFC Unicode object naming rule
+// (Report #1320 / I487, object_names.go, js/object-names.js) and then runs the word filter.
 func sanitizeAnimalName(raw string) string {
-	var b strings.Builder
-	units := 0
-	for _, r := range raw {
-		n := 1
-		if r > 0xFFFF {
-			n = 2
-		}
-		if units+n > pigNameMax {
-			break
-		}
-		units += n
-		if r == '\u2018' || r == '\u2019' {
-			r = '\''
-		}
-		if r < 0x80 && animalNameByte(byte(r)) {
-			b.WriteRune(r)
-		}
-	}
-	return filterWords(b.String())
+	return filterWords(sanitizeObjectName(raw, pigNameMax))
 }
 
-// animalNameByte is a character an animal's name keeps (G1207: letters, numbers, spaces and ' - .).
-func animalNameByte(c byte) bool {
-	return isWordLetter(c) || isWordDigit(c) || c == ' ' || c == '\'' || c == '-' || c == '.'
-}
-
-// animalNameOK is a saved name with a letter or a number in it (the game's ANIMAL_NAME_NEEDS):
-// "-'." alone is no name.
+// animalNameOK is a saved name with at least one Unicode letter or number (object_names.go):
+// "-'." or "¡!?" alone is no name.
 func animalNameOK(name string) bool {
-	for i := 0; i < len(name); i++ {
-		if isWordLetter(name[i]) || isWordDigit(name[i]) {
-			return true
-		}
-	}
-	return false
+	return objectNameOK(name)
 }
 
 // nameSingle is each nameable street animal's name_single (npc_piggy.js 5, npc_chicken.js,

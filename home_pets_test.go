@@ -332,3 +332,29 @@ func TestPetsOnTheAlakol1300Block(t *testing.T) {
 		t.Fatalf("the 1200 block shows %v", got)
 	}
 }
+
+// Report #1320 / I487: unified NFC Unicode rule for Quarter/Treehouse pet names.
+func TestPetsAcceptUnifiedUnicodeNamesAndRejectInvalid(t *testing.T) {
+	valid := []struct{ in, want string }{
+		{"El Jalapeño", "El Jalapeño"},
+		{"¡Hola, Señor Piña!", "¡Hola, Señor Piña!"},
+		{"¿Qué tal?", "¿Qué tal?"},
+		{"Café-au-Lait", "Café-au-Lait"},
+		{"Dr. Milkshake", "Dr. Milkshake"},
+		{"Mr. O'Malley", "Mr. O'Malley"},
+		{"Mr. O\u2019Malley", "Mr. O'Malley"},
+		{"  El   Jalapeño  ", "El Jalapeño"},
+	}
+	for _, tc := range valid {
+		got := cleanPetRows([]petRow{{ID: "a1", Class: "npc_piggy", X: 100, HomeX: 100, Name: tc.in}})
+		if len(got) != 1 || got[0].Name != tc.want {
+			t.Errorf("cleanPetRows(%q) = %+v, want name %q", tc.in, got, tc.want)
+		}
+	}
+	for _, bad := range []string{"¡!?", "-'.", "<b>hi</b>", "Oink \U0001F437", "Sir\nOinks", "Sir\tOinks", "Sir\x00Oinks", strings.Repeat("ñ", 33)} {
+		got := cleanPetRows([]petRow{{ID: "a1", Class: "npc_piggy", X: 100, HomeX: 100, Name: bad}})
+		if len(got) != 1 || got[0].Name != "" {
+			t.Errorf("cleanPetRows(%q) = %+v, want blank name", bad, got)
+		}
+	}
+}

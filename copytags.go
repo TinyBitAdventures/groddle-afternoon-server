@@ -427,20 +427,10 @@ func scriptText(raw json.RawMessage, n int) string {
 	return cleanCopyPhrase(s, n)
 }
 
-// cleanCopyName keeps a Cubimal name's characters, at most max of them, then the word filter.
+// cleanCopyName keeps a Cubimal name's characters (unified NFC Unicode object-name rule plus
+// grawlix symbols, object_names.go), at most max code points, then the word filter.
 func cleanCopyName(s string, max int) string {
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c == ' ' || isWordLetter(c) || isWordDigit(c) || strings.IndexByte(wordFilterSymbols, c) >= 0 {
-			b.WriteByte(c)
-		}
-	}
-	out := b.String()
-	if len(out) > max {
-		out = out[:max]
-	}
-	return strings.Trim(filterWords(out), " ")
+	return sanitizeCopyObjectName(s, max)
 }
 
 // cleanCopyPhrase is one pumpkin phrase: one line, no control characters or angle brackets, at most n characters.

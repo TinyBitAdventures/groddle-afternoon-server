@@ -10,7 +10,7 @@
   {
    "kind": "name",
    "in": "  Mister  Fuzz  ",
-   "out": "Mister  Fuzz"
+   "out": "Mister Fuzz"
   },
   {
    "kind": "name",
@@ -25,7 +25,37 @@
   {
    "kind": "name",
    "in": "Ünïcödé Nämé",
-   "out": "ncd Nm"
+   "out": "Ünïcödé Nämé"
+  },
+  {
+   "kind": "name",
+   "in": "El Jalapeño",
+   "out": "El Jalapeño"
+  },
+  {
+   "kind": "name",
+   "in": "¡Hola, Señor Piña!",
+   "out": "¡Hola, Señor Piña!"
+  },
+  {
+   "kind": "name",
+   "in": "¿Qué tal?",
+   "out": "¿Qué tal?"
+  },
+  {
+   "kind": "name",
+   "in": "Café-au-Lait",
+   "out": "Café-au-Lait"
+  },
+  {
+   "kind": "name",
+   "in": "Mr. O’Malley",
+   "out": "Mr. O'Malley"
+  },
+  {
+   "kind": "name",
+   "in": "¡!?",
+   "out": null
   },
   {
    "kind": "name",
@@ -72,12 +102,12 @@
   {
    "kind": "name",
    "in": "f.u.c.k",
-   "out": "#!@$"
+   "out": "#!@$%&*"
   },
   {
    "kind": "name",
    "in": "Tab\there",
-   "out": "Tabhere"
+   "out": "Tab here"
   },
   {
    "kind": "name",
