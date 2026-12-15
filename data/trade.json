@@ -82,6 +82,7 @@
 "bag_cubimal_case":{"max":1,"name":"Cubimal Case","plural":"Cubimal Cases"},
 "bag_elemental_pouch":{"max":1,"name":"Elemental Pouch","plural":"Elemental Pouches"},
 "bag_furniture_cabinet":{"max":1,"name":"Cabinet","plural":"Cabinets","float":true},
+"bag_furniture_refrigerator":{"max":1,"name":"Refrigerator","plural":"Refrigerators"},
 "bag_furniture_sdb":{"max":1,"name":"Storage Display Box","plural":"Storage Display Boxes","float":true},
 "bag_furniture_smallcabinet":{"max":1,"name":"Small Cabinet","plural":"Small Cabinets","float":true},
 "bag_furniture_wallcabinet":{"max":1,"name":"Wall Cabinet","plural":"Wall Cabinets","float":true},
