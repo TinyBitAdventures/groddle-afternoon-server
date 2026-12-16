@@ -89,7 +89,7 @@ func webIMService(h *Hub, body []byte) (int, any) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if a := h.adminOf(); a != nil && a.bans[c.Player] {
+	if h.adminOf().isBannedLocked(c.Player) {
 		return http.StatusForbidden, map[string]string{"status": "banned"}
 	}
 	m, _ := h.provided["ims.self"].(*ims)

@@ -80,7 +80,7 @@ func webSayService(h *Hub, body []byte) (int, any) {
 	if m == nil {
 		return http.StatusServiceUnavailable, map[string]string{"status": "bad"}
 	}
-	if a := h.adminOf(); a != nil && a.bans[c.Player] {
+	if h.adminOf().isBannedLocked(c.Player) {
 		return http.StatusForbidden, map[string]string{"status": "banned"}
 	}
 	groups := map[int64]bool{}

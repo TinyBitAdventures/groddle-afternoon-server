@@ -400,6 +400,8 @@ func TestHallNoteRoutesToTheRightStreets(t *testing.T) {
 	r := newHallSocialRig(t)
 	ada := r.at(hsMember, "Ada", hsRoom)
 	bo := r.at(hsOther, "Bo", hsLot)
+	r.lists[3] = map[int64]bool{hsGroup: true}
+	cy := r.at(3, "Cy", hsHall)
 	r.service(hallNoteService, map[string]any{"group": hsGroup, "job": hsJob, "kind": "decor", "rev": 4})
 	if got := kinds(drain(ada), "hall_decor"); len(got) != 1 || got[0]["rev"].(float64) != 4 {
 		t.Fatalf("decor to the room: %v", got)
@@ -414,9 +416,19 @@ func TestHallNoteRoutesToTheRightStreets(t *testing.T) {
 	if len(kinds(drain(ada), "hall_shop")) != 0 {
 		t.Fatal("shop reached the room")
 	}
+	drain(cy)
 	r.service(hallNoteService, map[string]any{"group": hsGroup, "job": hsJob, "kind": "cabinet"})
 	if got := kinds(drain(ada), "hall_cabinet"); len(got) != 1 {
 		t.Fatalf("cabinet to the room: %v", got)
+	}
+	if code := r.service(hallNoteService, map[string]any{"group": hsGroup, "job": hsJob, "kind": "board_notes"}); code != http.StatusOK {
+		t.Fatalf("board_notes status: %d", code)
+	}
+	if got := kinds(drain(cy), "hall_board_notes"); len(got) != 1 || got[0]["job"] != hsJob || got[0]["group"].(float64) != float64(hsGroup) {
+		t.Fatalf("board_notes to the hall street: %v", got)
+	}
+	if len(kinds(drain(ada), "hall_board_notes")) != 0 || len(kinds(drain(bo), "hall_board_notes")) != 0 {
+		t.Fatal("board_notes reached room or lot street")
 	}
 	if h := r.history("group:12"); len(h) != 1 || h[0].Text != "Ada put 5 Apples in the hall's shop." {
 		t.Fatalf("Activity line: %+v", h)

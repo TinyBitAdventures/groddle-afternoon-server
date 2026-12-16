@@ -14,7 +14,7 @@ package main
 //	boot    {"player":7,"reason":"…"}                 200 {"status":"sent"} | {"status":"offline"}
 //	ban     {"player":7,"reason":"…"}                 200 {"status":"sent"} (was online: signed out) | {"status":"banned"}
 //	unban   {"player":7}                              200 {"status":"unbanned"}
-//	bans    {"players":[7,9]}                         200 {"status":"ok","count":2}   the whole list, replacing this server's
+//	bans    {"players":[7,9],"expires":{"9":1730003600000}} 200 {"status":"ok","count":2}   the whole list, replacing this server's (expires optional)
 //	give    {"player":7,"op":"admin-give-<16 hex>","items":[{"c":"cherry","n":3}],"currants":50,"text":"An administrator gave you 3 Cherries and 50 currants."}
 //	                                                  200 {"status":"sent"} | {"status":"offline"} (the site's ledger already holds it; their next load applies it)
 //	refill  {"player":7}                              200 {"status":"sent"} | {"status":"offline"}
@@ -55,6 +55,7 @@ import (
 	"net/http"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -434,7 +435,8 @@ func adminUnban(h *Hub, body []byte) (int, any) {
 
 func adminBans(h *Hub, body []byte) (int, any) {
 	var c struct {
-		Players []int64 `json:"players"`
+		Players []int64          `json:"players"`
+		Expires map[string]int64 `json:"expires"` // optional player_id -> Unix ms (or Unix seconds) temp-ban expiry
 	}
 	if json.Unmarshal(body, &c) != nil || c.Players == nil {
 		return http.StatusBadRequest, adminBad
@@ -446,22 +448,49 @@ func adminBans(h *Hub, body []byte) (int, any) {
 		}
 		next[id] = true
 	}
+	parsedUntil := map[int64]int64{}
+	for k, exp := range c.Expires {
+		id, err := strconv.ParseInt(k, 10, 64)
+		if err != nil || id <= 0 || exp < 0 {
+			return http.StatusBadRequest, adminBad
+		}
+		if exp > 0 && next[id] {
+			if exp < 1e12 {
+				exp *= 1000
+			}
+			parsedUntil[id] = exp
+		}
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	m := h.adminOf()
 	if m == nil {
 		return http.StatusBadRequest, adminBad
 	}
-	changed := len(next) != len(m.bans)
+	nowMs := h.now().UnixMilli()
+	nextUntil := map[int64]int64{}
+	for id, exp := range parsedUntil {
+		if exp <= nowMs {
+			delete(next, id)
+			continue
+		}
+		nextUntil[id] = exp
+	}
+	changed := len(next) != len(m.bans) || len(nextUntil) != len(m.banUntil)
 	for id := range next {
-		changed = changed || !m.bans[id]
+		changed = changed || !m.bans[id] || m.banUntil[id] != nextUntil[id]
+	}
+	for id, exp := range m.banUntil {
+		changed = changed || nextUntil[id] != exp
 	}
 	if changed {
 		m.bans = next
+		m.banUntil = nextUntil
 		m.saveLocked()
 	}
 	// Anyone the list names who is connected now goes (a server that had lost its file).
 	for id := range next {
+		h.closeWebLocked(id, closeBanned)
 		for _, cl := range h.bannedLiveLocked(id) {
 			h.bootLocked(cl, "", true)
 		}

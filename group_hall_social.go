@@ -25,7 +25,7 @@ package main
 // Site to server (signed, teleport.go serviceHandlers):
 //
 //	POST ?call=hall_open {"group":12,"job":"692","name":"Ada Pals","until":1730000000000,"by":"Ada","announce":true}   until 0: closed
-//	POST ?call=hall_note {"group":12,"job":"692","kind":"decor|shop|cabinet","rev":3,"uid":2,"text":"Ada put 5 Apples in the hall's shop."}
+//	POST ?call=hall_note {"group":12,"job":"692","kind":"decor|shop|cabinet|library|board_notes","rev":3,"uid":2,"text":"Ada put 5 Apples in the hall's shop."}
 //
 // Server to site (the ledger, ServiceCall signed): POST groddle/v1/ledger/hall-cabinet, groddle/v1/ledger/hall-sdb.
 //
@@ -550,7 +550,7 @@ func hallNoteService(h *Hub, body []byte) (int, any) {
 		return hallFeaturesOffAnswer()
 	}
 	var c hallNoteCall
-	if json.Unmarshal(body, &c) != nil || c.Group <= 0 || !hallJobRe.MatchString(c.Job) || (c.Kind != "decor" && c.Kind != "shop" && c.Kind != "cabinet" && c.Kind != "library" && c.Kind != "") {
+	if json.Unmarshal(body, &c) != nil || c.Group <= 0 || !hallJobRe.MatchString(c.Job) || (c.Kind != "decor" && c.Kind != "shop" && c.Kind != "cabinet" && c.Kind != "library" && c.Kind != "board_notes" && c.Kind != "") {
 		return http.StatusBadRequest, map[string]string{"status": "bad"}
 	}
 	h.mu.Lock()
@@ -582,6 +582,9 @@ func hallNoteService(h *Hub, body []byte) (int, any) {
 	case "library":
 		// group_hall_library.go: a book shelved or taken out, a bay named; the room and the hall street see it.
 		m.sendStreets(map[string]any{"t": "hall_library", "job": c.Job, "group": c.Group}, hallLibStreet(c.Job), job.Street)
+	case "board_notes":
+		// #1357: Member Notes on the Group Hall Bulletin Board (HallSocial.php); the hall street sees it.
+		m.sendStreets(map[string]any{"t": "hall_board_notes", "job": c.Job, "group": c.Group}, job.Street)
 	}
 	return http.StatusOK, map[string]string{"status": "ok"}
 }

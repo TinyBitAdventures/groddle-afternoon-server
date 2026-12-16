@@ -241,6 +241,72 @@ func TestAdminBansListReplacesAndBootsTheNamed(t *testing.T) {
 	}
 }
 
+func TestAdminBansSyncPreservesTempBanExpiries(t *testing.T) {
+	dir := t.TempDir()
+	bansFileForTest = filepath.Join(dir, "bans.json")
+	t.Cleanup(func() { bansFileForTest = "" })
+	ws, base := startTeleportServer(t)
+
+	futureMs := time.Now().Add(time.Hour).UnixMilli()
+	futureSec := time.Now().Add(2 * time.Hour).Unix()
+	pastMs := time.Now().Add(-time.Minute).UnixMilli()
+
+	// Sync permanent ban (2), future temp-ban in ms (3), future temp-ban in sec (4), already-expired temp-ban (5).
+	code, out := siteCall(t, base, "bans", map[string]any{
+		"players": []int{2, 3, 4, 5},
+		"expires": map[string]int64{
+			"3": futureMs,
+			"4": futureSec,
+			"5": pastMs,
+		},
+	}, "")
+	mustStatus(t, code, out, 200, "ok")
+	if out["count"] != 3.0 {
+		t.Fatalf("count %v, want 3 (expired id 5 dropped)", out)
+	}
+	// Expired temp-ban (5) can sign in immediately.
+	signIn(t, ws, 5, "Five")
+	// Active temp-bans (3, 4) and permanent ban (2) are refused.
+	for _, id := range []int64{2, 3, 4} {
+		again := dial(t, ws)
+		again.send(map[string]any{"t": "auth", "ticket": ticketFor(t, id, "P")})
+		if c := again.closeCode(); c != closeBanned {
+			t.Fatalf("id %d closed with %d, want %d", id, c, closeBanned)
+		}
+	}
+	// Verify state file persisted expires for 3 and 4 (normalized to ms) and not for 2.
+	raw, err := os.ReadFile(bansFileForTest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved struct {
+		Banned  []int64         `json:"banned"`
+		Expires map[int64]int64 `json:"expires"`
+	}
+	if err := json.Unmarshal(raw, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if saved.Expires[3] != futureMs || saved.Expires[4] != futureSec*1000 || saved.Expires[2] != 0 {
+		t.Fatalf("saved expires %+v", saved.Expires)
+	}
+	// Upgrading 3 to permanent via bans sync without expires entry clears its expiry.
+	code, out = siteCall(t, base, "bans", map[string]any{"players": []int{3}}, "")
+	mustStatus(t, code, out, 200, "ok")
+	raw, _ = os.ReadFile(bansFileForTest)
+	if string(raw) != `{"banned":[3]}` {
+		t.Fatalf("after permanent sync: %s", raw)
+	}
+	// Bad expires entries return 400.
+	for _, bad := range []map[string]any{
+		{"players": []int{3}, "expires": map[string]int64{"nope": futureMs}},
+		{"players": []int{3}, "expires": map[string]int64{"3": -1}},
+	} {
+		if code, out := siteCall(t, base, "bans", bad, ""); code != 400 || out["status"] != "bad" {
+			t.Fatalf("bad expires %v: %d %v", bad, code, out)
+		}
+	}
+}
+
 func TestAdminBansSurviveARestart(t *testing.T) {
 	dir := t.TempDir()
 	bansFileForTest = filepath.Join(dir, "bans.json")
