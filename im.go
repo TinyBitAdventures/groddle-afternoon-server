@@ -179,11 +179,13 @@ func stripMarkup(s string) string {
 func init() { modules = append(modules, newIMs) }
 
 type imLine struct {
-	ID   int64     `json:"id"`
-	From int64     `json:"from"`
-	Text string    `json:"text"`
-	At   int64     `json:"at"`          // Unix ms
-	R    reactions `json:"r,omitempty"` // reactions.go: the two players' reactions on it
+	ID        int64          `json:"id"`
+	From      int64          `json:"from"`
+	Text      string         `json:"text"`
+	At        int64          `json:"at"`                  // Unix ms
+	Edited    int64          `json:"edited,omitempty"`    // Unix ms of last author edit (imedit.go)
+	Revisions []chatRevision `json:"revisions,omitempty"` // prior versions oldest first (imedit.go)
+	R         reactions      `json:"r,omitempty"`         // reactions.go: the two players' reactions on it
 	// Parent is the line whose thread this replies in (threads.go), 0 for a line of the conversation.
 	Parent int64 `json:"parent,omitempty"`
 }
@@ -442,6 +444,12 @@ func (m *ims) who(c *imConv, id int64) map[string]any {
 
 func lineMsg(l imLine) map[string]any {
 	msg := map[string]any{"id": l.ID, "from": l.From, "text": l.Text, "at": l.At}
+	if l.Edited > 0 {
+		msg["edited"] = l.Edited
+	}
+	if len(l.Revisions) > 0 {
+		msg["revisions"] = l.Revisions
+	}
 	if len(l.R) > 0 {
 		msg["r"] = l.R
 	}

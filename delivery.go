@@ -280,6 +280,7 @@ var deliveries = map[string]delivery{
 	"home_yard_acted":        {deliverSite, "settled at the site (HomeYard.php): the asker waits hello's wait (R26); the owner's game reads the acts it has not applied from the site (homes/yard waiting)", ""},
 	"home_yard_done":         {deliverSite, "settled at the site (HomeYard.php): the asker waits hello's wait (R26); the owner's game reads the acts it has not applied from the site (homes/yard waiting)", ""},
 	"im":                     {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
+	"im_edited":              {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"im_no":                  {deliverAnswer, "the answer to this socket's own request, decided in the same moment in the hub: a page that lost its socket asks again (or the act did nothing)", ""},
 	"im_reacted":             {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"im_state":               {deliverAnswer, "the answer to this socket's own request, decided in the same moment in the hub: a page that lost its socket asks again (or the act did nothing)", ""},
