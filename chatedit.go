@@ -79,7 +79,7 @@ func chatEditService(h *Hub, body []byte) (int, any) {
 	if ch == nil {
 		return http.StatusServiceUnavailable, map[string]string{"status": "bad"}
 	}
-	if a := h.adminOf(); a != nil && a.bans[c.By] {
+	if h.adminOf().isBannedLocked(c.By) {
 		return http.StatusForbidden, map[string]string{"status": "banned"}
 	}
 	th, _ := h.provided["threads.self"].(*threads)

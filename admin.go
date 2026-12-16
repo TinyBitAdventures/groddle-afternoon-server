@@ -98,27 +98,37 @@ type adminQueued struct {
 }
 
 type admin struct {
-	h      *Hub
-	path   string
-	bans   map[int64]bool
-	since  map[int64]time.Time // when each connected character's session began
-	queued map[int64][]adminQueued
+	h        *Hub
+	path     string
+	bans     map[int64]bool
+	banUntil map[int64]int64 // optional temp-ban expiry in Unix ms (0/absent = permanent)
+	since    map[int64]time.Time // when each connected character's session began
+	queued   map[int64][]adminQueued
 }
 
 func newAdmin(h *Hub) Module {
-	m := &admin{h: h, bans: map[int64]bool{}, since: map[int64]time.Time{}, queued: map[int64][]adminQueued{}}
+	m := &admin{h: h, bans: map[int64]bool{}, banUntil: map[int64]int64{}, since: map[int64]time.Time{}, queued: map[int64][]adminQueued{}}
 	m.path = statePath(bansFileForTest, bansFileFlag, "realtime-bans.json")
 	if m.path != "" {
 		var file struct {
-			Banned []int64 `json:"banned"`
+			Banned  []int64         `json:"banned"`
+			Expires map[int64]int64 `json:"expires"`
 		}
 		if ok, err := readStateFile("bans", m.path, &file); err != nil {
 			log.Printf("bans %s: %v (bans are kept in memory only)", m.path, err)
 			m.path = ""
 		} else if ok {
+			nowMs := h.now().UnixMilli()
 			for _, id := range file.Banned {
 				if id > 0 {
+					exp := file.Expires[id]
+					if exp > 0 && exp <= nowMs {
+						continue
+					}
 					m.bans[id] = true
+					if exp > 0 {
+						m.banUntil[id] = exp
+					}
 				}
 			}
 		}
@@ -155,15 +165,43 @@ func (m *admin) saveLocked() {
 	if m.path == "" {
 		return
 	}
+	nowMs := m.h.now().UnixMilli()
 	ids := make([]int64, 0, len(m.bans))
+	expires := map[int64]int64{}
 	for id := range m.bans {
+		if exp := m.banUntil[id]; exp > 0 && exp <= nowMs {
+			delete(m.bans, id)
+			delete(m.banUntil, id)
+			continue
+		}
 		ids = append(ids, id)
+		if exp := m.banUntil[id]; exp > 0 {
+			expires[id] = exp
+		}
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-	b, _ := json.Marshal(map[string]any{"banned": ids})
+	payload := map[string]any{"banned": ids}
+	if len(expires) > 0 {
+		payload["expires"] = expires
+	}
+	b, _ := json.Marshal(payload)
 	if err := writeStateSoon(m.path, b); err != nil {
 		log.Printf("bans %s: %v", m.path, err)
 	}
+}
+
+// isBannedLocked reports whether id is currently suspended, clearing an expired temporary ban.
+func (m *admin) isBannedLocked(id int64) bool {
+	if m == nil || !m.bans[id] {
+		return false
+	}
+	if exp := m.banUntil[id]; exp > 0 && m.h.now().UnixMilli() >= exp {
+		delete(m.bans, id)
+		delete(m.banUntil, id)
+		m.saveLocked()
+		return false
+	}
+	return true
 }
 
 // adminOf is the hub's admin module (nil in a build without it).
@@ -176,8 +214,7 @@ func (h *Hub) adminOf() *admin {
 func (h *Hub) Banned(id int64) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	m := h.adminOf()
-	return m != nil && m.bans[id]
+	return h.adminOf().isBannedLocked(id)
 }
 
 // bannedLiveLocked is the live game socket a ban on id reaches: the character id's own, or the
@@ -340,8 +377,12 @@ func adminBoot(h *Hub, body []byte) (int, any) {
 }
 
 func adminBan(h *Hub, body []byte) (int, any) {
-	c, ok := readPlayerCall(body)
-	if !ok {
+	var c struct {
+		Player  int64  `json:"player"`
+		Reason  string `json:"reason"`
+		Expires int64  `json:"expires"` // optional Unix ms expiry for temporary bans (0 = permanent)
+	}
+	if json.Unmarshal(body, &c) != nil || c.Player <= 0 || c.Expires < 0 {
 		return http.StatusBadRequest, adminBad
 	}
 	h.mu.Lock()
@@ -350,8 +391,14 @@ func adminBan(h *Hub, body []byte) (int, any) {
 	if m == nil {
 		return http.StatusBadRequest, adminBad
 	}
-	if !m.bans[c.Player] {
-		m.bans[c.Player] = true
+	changed := !m.bans[c.Player] || m.banUntil[c.Player] != c.Expires
+	m.bans[c.Player] = true
+	if c.Expires > 0 {
+		m.banUntil[c.Player] = c.Expires
+	} else {
+		delete(m.banUntil, c.Player)
+	}
+	if changed {
 		m.saveLocked()
 	}
 	delete(m.queued, c.Player)
@@ -377,8 +424,9 @@ func adminUnban(h *Hub, body []byte) (int, any) {
 	if m == nil {
 		return http.StatusBadRequest, adminBad
 	}
-	if m.bans[c.Player] {
+	if m.bans[c.Player] || m.banUntil[c.Player] != 0 {
 		delete(m.bans, c.Player)
+		delete(m.banUntil, c.Player)
 		m.saveLocked()
 	}
 	return http.StatusOK, statusOf("unbanned")

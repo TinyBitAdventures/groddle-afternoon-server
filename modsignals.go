@@ -34,16 +34,22 @@ const (
 	// This many channel or Local lines refused within modChatWindow raise chat_refused.
 	modChatFlag   = 12
 	modChatWindow = 10 * time.Minute
+	// Door knocking (homes.go): persistent knocking or pushing past cooldown/locked/blocked doors raises knock_spam.
+	modKnockFlag     = 6
+	modKnockPushFlag = 3
+	modKnockWindow   = time.Hour
 	// A signal flags one player at most this often.
 	modFlagEvery = time.Hour
 )
 
 type modSignals struct {
-	imTo     map[int64]time.Time // recipient -> the last IM to them
-	refused  []time.Time
-	filtered []time.Time
-	chat     []time.Time
-	flagged  map[string]time.Time
+	imTo      map[int64]time.Time // recipient -> the last IM to them
+	refused   []time.Time
+	filtered  []time.Time
+	chat      []time.Time
+	knocks    []time.Time
+	knockPush []time.Time
+	flagged   map[string]time.Time
 }
 
 func (m *moderation) signalsOf(id int64) *modSignals {
@@ -131,6 +137,43 @@ func (h *Hub) signalChatRefusedLocked(id int64, name string) {
 	s.chat = within(s.chat, h.now(), modChatWindow)
 	if len(s.chat) >= modChatFlag {
 		m.flag(id, name, "chat_refused", len(s.chat), modChatWindow)
+	}
+}
+
+// signalKnockLocked records a door knock event for the moderation audit log (chatstore.go "knock")
+// and raises knock_spam when a player repeatedly knocks or pushes past cooldown/locked/blocked doors.
+func (h *Hub) signalKnockLocked(from int64, name string, owner int64, place, outcome string) {
+	if from <= 0 || owner <= 0 || from == owner || outcome == "" {
+		return
+	}
+	h.storeChatLocked(chatEntry{
+		K:       "knock",
+		ID:      from,
+		Owner:   owner,
+		Place:   place,
+		Outcome: outcome,
+		At:      h.now().UnixMilli(),
+	})
+	m := h.moderationOf()
+	if m == nil {
+		return
+	}
+	s := m.signalsOf(from)
+	now := h.now()
+	switch outcome {
+	case "sent":
+		s.knocks = within(s.knocks, now, modKnockWindow)
+		if len(s.knocks) >= modKnockFlag {
+			m.flag(from, name, "knock_spam", len(s.knocks), modKnockWindow)
+		}
+	case "cooldown", "locked", "blocked":
+		s.knocks = within(s.knocks, now, modKnockWindow)
+		s.knockPush = within(s.knockPush, now, modKnockWindow)
+		if len(s.knockPush) >= modKnockPushFlag {
+			m.flag(from, name, "knock_spam", len(s.knockPush), modKnockWindow)
+		} else if len(s.knocks) >= modKnockFlag {
+			m.flag(from, name, "knock_spam", len(s.knocks), modKnockWindow)
+		}
 	}
 }
 

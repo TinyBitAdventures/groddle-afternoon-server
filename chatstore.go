@@ -115,6 +115,10 @@ type chatEntry struct {
 	Signal string `json:"signal,omitempty"`
 	N      int    `json:"n,omitempty"`
 	Window int    `json:"window,omitempty"`
+	// A "knock" (homes.go -> modsignals.go): door knock metadata (knocker ID, Owner, Place, Outcome, At); no words.
+	Owner   int64  `json:"owner,omitempty"`
+	Place   string `json:"place,omitempty"`
+	Outcome string `json:"outcome,omitempty"`
 }
 
 // MarshalJSON writes a react's "r" even when it is empty (every reaction taken off).

@@ -868,6 +868,7 @@ func (m *homes) knock(cl *Client, frame json.RawMessage) {
 	}
 	name := m.ownerName(o, p)
 	if m.blocked(o, cl.ID()) {
+		m.h.signalKnockLocked(cl.ID(), cl.Name(), o, m.knockPlace(cl, o), "blocked")
 		m.refuse(cl, o, "blocked", name+homeTextBlocking) // inc_houses.js:453
 		return
 	}
@@ -897,20 +898,24 @@ func (m *homes) knock(cl *Client, frame json.RawMessage) {
 		return
 	}
 	if access == accessLocked {
+		m.h.signalKnockLocked(cl.ID(), cl.Name(), o, place, "locked")
 		m.refuse(cl, o, "locked", homeLockedText(place))
 		return
 	}
 	if m.knockResting(o, cl.ID()) {
+		m.h.signalKnockLocked(cl.ID(), cl.Name(), o, place, "cooldown")
 		m.refuse(cl, o, "knocks", homeTextKnockedTwice)
 		return
 	}
 	if owner == nil {
+		m.h.signalKnockLocked(cl.ID(), cl.Name(), o, place, "offline")
 		m.refuse(cl, o, "offline", "The owner of this location ("+name+") is currently offline") // inc_houses.js:434
 		return
 	}
 	// The owner in the place knocked on (houses_is_at_home): the house's door, the home street or the house;
 	// the apartment's door, inside that apartment; the treehouse's, inside that treehouse.
 	if (place == placeApartment && !inApartment(owner)) || (place == placeTreehouse && !inTreehouse(owner)) || (place == placeHouse && !atHome(owner)) {
+		m.h.signalKnockLocked(cl.ID(), cl.Name(), o, place, "away")
 		m.refuse(cl, o, "away", "The owner of this location ("+name+") is not at home right now") // inc_houses.js:441
 		return
 	}
@@ -931,6 +936,7 @@ func (m *homes) knock(cl *Client, frame json.RawMessage) {
 			if len(waiting) == 0 {
 				delete(m.asked, o)
 			}
+			m.h.signalKnockLocked(visitor, "", o, place, "timeout")
 			m.send(visitor, map[string]any{"t": "home_answered", "owner": o, "allow": false})
 			m.send(o, map[string]any{"t": "home_knock_over", "id": visitor})
 		}
@@ -940,6 +946,7 @@ func (m *homes) knock(cl *Client, frame json.RawMessage) {
 		knocking = homeTextKnockingTree
 	}
 	m.knockCounted(o, visitor)
+	m.h.signalKnockLocked(visitor, cl.Name(), o, place, "sent")
 	m.h.SendLocked(owner, map[string]any{"t": "home_knocked", "id": visitor, "name": cl.Name(), "at": place, "text": cl.Name() + knocking})
 	m.h.SendLocked(cl, map[string]any{"t": "home_knock_sent", "owner": o, "text": homeTextSent})
 }
@@ -965,12 +972,14 @@ func (m *homes) answer(cl *Client, frame json.RawMessage) {
 		delete(m.asked, cl.ID())
 	}
 	if !msg.Allow {
+		m.h.signalKnockLocked(msg.ID, "", cl.ID(), place, "deny")
 		m.send(msg.ID, map[string]any{"t": "home_answered", "owner": cl.ID(), "allow": false})
 		return
 	}
 	if place == "" {
 		return
 	}
+	m.h.signalKnockLocked(msg.ID, "", cl.ID(), place, "allow")
 	// Let in: the knock limit starts over (ours, knockResting).
 	delete(m.knocks, [2]int64{cl.ID(), msg.ID})
 	if m.authed[cl.ID()] == nil {

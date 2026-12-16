@@ -55,7 +55,7 @@ func imEditService(h *Hub, body []byte) (int, any) {
 	if m == nil {
 		return http.StatusServiceUnavailable, map[string]string{"status": "bad"}
 	}
-	if a := h.adminOf(); a != nil && a.bans[c.From] {
+	if h.adminOf().isBannedLocked(c.From) {
 		return http.StatusForbidden, map[string]string{"status": "banned"}
 	}
 	if blockedBetween(h, c.From, c.To) {
