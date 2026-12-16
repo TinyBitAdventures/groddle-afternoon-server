@@ -66,7 +66,7 @@ func TestStreetGateTakesTheGamesStreets(t *testing.T) {
 		t.Fatal("Middle Arbor is an index street, in no refused class")
 	}
 	// The instances modules gate themselves pass this gate (their own decide).
-	for _, s := range []string{"HOME_5", "HOUSE_5", "HOUSE_5_2", "TOWER_5_3", "APT_5", "TREE_5", "PARTY_00000000000000AB", "RACE_ABCDEF0123456789", "CROWNS_AB12", "MAYHEM_AB12", "TRAIN_0123456789ABCDEF", "HALLCLUB_7", "HALL_LDOCV86VHCD245F"} {
+	for _, s := range []string{"HOME_5", "HOUSE_5", "HOUSE_5_2", "TOWER_5_3", "APT_5", "TREE_5", "PARTY_EV_AABBCCDDEEFF", "PARTY_00000000000000AB", "RACE_ABCDEF0123456789", "CROWNS_AB12", "MAYHEM_AB12", "TRAIN_0123456789ABCDEF", "HALLCLUB_7", "HALL_LDOCV86VHCD245F"} {
 		if why := (&streetGate{h: r.hub}).refusal(ada, s); why != "" {
 			t.Fatalf("%s refused as %s", s, why)
 		}
@@ -109,8 +109,8 @@ func TestStreetGateCountsFromTheGamesData(t *testing.T) {
 	for _, why := range streetRefused {
 		n[why]++
 	}
-	// tools/build-realtime-streets.mjs: 1520 streets (with treeq's three treehouse quarters, Isalan Interval Quarter's 1300 block, the four Apt Tree streets of report #1203, The Testers' Lab, Froughtful Villa Apartments, and the two Host an Event templates), 34 one-player instances and 10 held events, 5 quest rooms, no zone.
-	if len(streetIndex) != 1520 || n["template"] != 44 || n["quest"] != 5 || n["held"] != 0 || len(partyTemplates) != 8 {
+	// tools/build-realtime-streets.mjs: 1520 streets (with treeq's three treehouse quarters, Isalan Interval Quarter's 1300 block, the four Apt Tree streets of report #1203, The Testers' Lab, Froughtful Villa Apartments, and the two Host an Event templates), 34 one-player instances and 10 held events, 5 quest rooms, 3 Tier-4 Weird Door lab rooms, no zone.
+	if len(streetIndex) != 1520 || n["template"] != 44 || n["quest"] != 5 || n["held"] != 0 || n["lab"] != 3 || len(partyTemplates) != 8 {
 		t.Fatalf("index %d, refused %v, party templates %d", len(streetIndex), n, len(partyTemplates))
 	}
 	for _, tpl := range partyTemplates {

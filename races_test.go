@@ -396,6 +396,7 @@ func TestAFinishLineRaceGoesToTheFirstAcross(t *testing.T) {
 	if got := one(t, drain(bo), "race_grab_refused"); got["why"] != "far" {
 		t.Fatalf("far from the line: %v", got)
 	}
+	r.now = r.now.Add(time.Second)
 	r.move(bo, 905, 400)
 	r.do(bo, map[string]any{"t": "race_finish", "match": id})
 	end := one(t, drain(ada), "race_end")
@@ -532,5 +533,55 @@ func TestARaceChallengeSpendsATicketTheLedgerHolds(t *testing.T) {
 	one(t, drain(ada), "race_match")
 	if len(*got) != 0 || led.held[1]["race_ticket_canyon_run"] != 0 {
 		t.Fatalf("a game made: %+v %v", *got, led.held[1])
+	}
+}
+
+// M8: teleport jumps in race_grab and instant/teleport race_finish are rejected with why="speed".
+func TestRaceRejectsTeleportJumps(t *testing.T) {
+	// 1. Quoin grab teleport rejection.
+	r := newRaceRig(t)
+	r.m.courses["grab_em_good"].Quoins = [][2]float64{{100, 450}, {3000, 450}}
+	ada, bo, match := r.pair("grab_em_good")
+	id, _ := r.run(ada, bo, match)
+	drain(ada)
+	drain(bo)
+	// Ada teleports 2900px in 60ms and tries to grab quoin 1 -> rejected with "speed".
+	r.move(ada, 3000, 500)
+	r.do(ada, map[string]any{"t": "race_grab", "match": id, "i": 1})
+	if got := one(t, drain(ada), "race_grab_refused"); got["why"] != "speed" {
+		t.Fatalf("teleport grab: %v", got)
+	}
+	// After 2.5s elapsed (400 + 1400*2.56 = 3984 >= 2900), legitimate arrival succeeds.
+	r.now = r.now.Add(2500 * time.Millisecond)
+	r.do(ada, map[string]any{"t": "race_grab", "match": id, "i": 1})
+	if got := one(t, drain(ada), "race_grabbed"); got["i"].(float64) != 1 {
+		t.Fatalf("legit grab after travel time: %v", got)
+	}
+
+	// 2. Finish-line teleport / min elapsed rejection.
+	r2 := newRaceRig(t)
+	fin := [2]float64{5000, 400}
+	r2.m.courses["canyon_run"].Finish = &fin
+	a2, b2, m2 := r2.pair("canyon_run")
+	id2, _ := r2.run(a2, b2, m2)
+	drain(a2)
+	drain(b2)
+	// Immediate teleport to finish line (60ms after GO) -> rejected with "speed".
+	r2.move(b2, 5000, 400)
+	r2.do(b2, map[string]any{"t": "race_finish", "match": id2})
+	if got := one(t, drain(b2), "race_grab_refused"); got["why"] != "speed" {
+		t.Fatalf("teleport finish: %v", got)
+	}
+	// Still too fast after 1s (5000px needs (5000-400)/1400 = 3.29s).
+	r2.now = r2.now.Add(time.Second)
+	r2.do(b2, map[string]any{"t": "race_finish", "match": id2})
+	if got := one(t, drain(b2), "race_grab_refused"); got["why"] != "speed" {
+		t.Fatalf("too-fast finish: %v", got)
+	}
+	// After 3.5s total (400 + 1400*3.56 = 5384 >= 5000), finish succeeds.
+	r2.now = r2.now.Add(2500 * time.Millisecond)
+	r2.do(b2, map[string]any{"t": "race_finish", "match": id2})
+	if end := one(t, drain(a2), "race_end"); end["why"] != "won" || end["winner"].(map[string]any)["name"] != "Bo" {
+		t.Fatalf("legit finish: %v", end)
 	}
 }

@@ -90,6 +90,9 @@ func init() {
 	serviceHandlers["bans"] = adminBans
 	serviceHandlers["give"] = adminGive
 	serviceHandlers["refill"] = adminRefill
+	serviceHandlers["buddy_block"] = adminBuddyBlock
+	serviceHandlers["buddy-block"] = adminBuddyBlock
+	serviceHandlers["home_access"] = adminHomeAccess
 }
 
 type adminQueued struct {
@@ -546,4 +549,42 @@ func adminRefill(h *Hub, body []byte) (int, any) {
 	}
 	h.queueLocked(cl, map[string]any{"t": "admin_refill"})
 	return http.StatusOK, statusOf("sent")
+}
+
+// adminBuddyBlock is the site's signed call when owner blocks visitor (Buddies.php), so offline
+// blocks update ignore state and evict visitor from owner's home places immediately.
+func adminBuddyBlock(h *Hub, body []byte) (int, any) {
+	var c struct {
+		Owner   int64 `json:"owner"`
+		Visitor int64 `json:"visitor"`
+	}
+	if json.Unmarshal(body, &c) != nil || c.Owner <= 0 || c.Visitor <= 0 || c.Owner == c.Visitor {
+		return http.StatusBadRequest, adminBad
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if b, ok := h.ProvidedLocked("buddies.self").(*buddies); ok && b != nil {
+		b.blockLocked(c.Owner, c.Visitor)
+	} else if evict, ok := h.ProvidedLocked("homes.blocked").(func(int64, int64)); ok && evict != nil {
+		evict(c.Owner, c.Visitor)
+	}
+	return http.StatusOK, statusOf("ok")
+}
+
+// adminHomeAccess applies an offline PlaceAccess change pushed from the site's PlaceAccess.php.
+func adminHomeAccess(h *Hub, body []byte) (int, any) {
+	var c struct {
+		Owner  int64  `json:"owner"`
+		At     string `json:"at"`
+		Access string `json:"access"`
+	}
+	if json.Unmarshal(body, &c) != nil || c.Owner <= 0 || !validPlace(c.At) || !validAccess(c.Access) {
+		return http.StatusBadRequest, adminBad
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if apply, ok := h.ProvidedLocked("homes.access").(func(int64, string, string)); ok && apply != nil {
+		apply(c.Owner, c.At, c.Access)
+	}
+	return http.StatusOK, statusOf("ok")
 }

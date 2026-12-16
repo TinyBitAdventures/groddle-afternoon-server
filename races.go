@@ -161,6 +161,11 @@ const (
 	raceGrabsPerSec = 8
 	raceAsksBurst   = 6
 	raceAsksEvery   = time.Second
+
+	// M8: movement speed/bounds validation during running races (generous lag/jump slack).
+	raceMaxSpeed   = 1400.0                 // px/s
+	raceBurstSlack = 400.0                  // px burst slack for lag/jump arcs
+	raceMinFinish  = 500 * time.Millisecond // minimum elapsed time from race_go before race_finish
 )
 
 // raceGame is one config_prod.js shared_instances row (1279-1287).
@@ -242,6 +247,10 @@ type raceMember struct {
 	gone      bool
 	autoLeave func() bool
 	grace     func() bool
+	validPos  bool
+	validX    float64
+	validY    float64
+	validAt   time.Time
 }
 
 type raceMatch struct {
@@ -250,6 +259,7 @@ type raceMatch struct {
 	game                 raceGame
 	members              []*raceMember
 	status               string // waiting, soon, countdown, running, done
+	startedAt            time.Time
 	taken                map[int]bool
 	scores               map[int64]int
 	timers               []func() bool
@@ -848,7 +858,15 @@ func (m *races) countdown(mt *raceMatch) {
 		if mt.status != "countdown" {
 			return
 		}
+		now := m.h.Now()
 		mt.status = "running"
+		mt.startedAt = now
+		for _, mem := range mt.members {
+			if len(mt.course.Spawns) > 0 {
+				sp := mt.course.Spawns[mem.slot%len(mt.course.Spawns)]
+				mem.validX, mem.validY, mem.validAt, mem.validPos = sp[0], sp[1], now, true
+			}
+		}
 		m.sendMatch(mt, map[string]any{"t": "race_go", "match": mt.id})
 	})
 }
@@ -883,6 +901,49 @@ func (m *races) remaining(mt *raceMatch) int {
 	return n
 }
 
+// validRacePos checks that (px, py) is reachable from mem's last valid position at <= raceMaxSpeed
+// plus raceBurstSlack, and advances the anchor only when valid.
+func (m *races) validRacePos(mt *raceMatch, mem *raceMember, px, py float64) bool {
+	if math.IsNaN(px) || math.IsInf(px, 0) || math.IsNaN(py) || math.IsInf(py, 0) {
+		return false
+	}
+	now := m.h.Now()
+	if !mem.validPos {
+		if len(mt.course.Spawns) > 0 {
+			sp := mt.course.Spawns[mem.slot%len(mt.course.Spawns)]
+			mem.validX, mem.validY, mem.validAt, mem.validPos = sp[0], sp[1], mt.startedAt, true
+		} else {
+			mem.validX, mem.validY, mem.validAt, mem.validPos = px, py, now, true
+			return true
+		}
+	}
+	dt := now.Sub(mem.validAt).Seconds()
+	if dt < 0 {
+		dt = 0
+	}
+	maxDist := raceBurstSlack + raceMaxSpeed*dt
+	if math.Hypot(px-mem.validX, py-mem.validY) > maxDist {
+		return false
+	}
+	mem.validX, mem.validY, mem.validAt = px, py, now
+	return true
+}
+
+// minFinishTime is the minimum elapsed time after race_go before race_finish can be accepted.
+func (m *races) minFinishTime(mt *raceMatch, mem *raceMember) time.Duration {
+	minD := raceMinFinish
+	if mt.course.Finish != nil && len(mt.course.Spawns) > 0 {
+		sp := mt.course.Spawns[mem.slot%len(mt.course.Spawns)]
+		f := *mt.course.Finish
+		if need := math.Hypot(f[0]-sp[0], f[1]-sp[1]) - raceBurstSlack; need > 0 {
+			if travel := time.Duration(need / raceMaxSpeed * float64(time.Second)); travel > minD {
+				minD = travel
+			}
+		}
+	}
+	return minD
+}
+
 func (m *races) grab(cl *Client, frame json.RawMessage) {
 	var msg struct {
 		Match string `json:"match"`
@@ -895,7 +956,7 @@ func (m *races) grab(cl *Client, frame json.RawMessage) {
 	refuse := func(why string) {
 		m.h.SendLocked(cl, map[string]any{"t": "race_grab_refused", "match": msg.Match, "i": i, "why": why})
 	}
-	mt, _ := m.matchFor(cl, msg.Match)
+	mt, mem := m.matchFor(cl, msg.Match)
 	if mt == nil || mt.course.Kind != "quoins" || mt.status != "running" {
 		refuse("state")
 		return
@@ -921,6 +982,10 @@ func (m *races) grab(cl *Client, frame json.RawMessage) {
 	px, py := cl.Pos()
 	if math.Abs(px-q[0]) > raceQuoinReachX+raceSlack || q[1] < py-raceQuoinAbove-raceSlack || q[1] > py+raceQuoinBelow+raceSlack {
 		refuse("far")
+		return
+	}
+	if !m.validRacePos(mt, mem, px, py) {
+		refuse("speed")
 		return
 	}
 	mt.taken[i] = true
@@ -986,7 +1051,7 @@ func (m *races) finish(cl *Client, frame json.RawMessage) {
 	if json.Unmarshal(frame, &msg) != nil {
 		return
 	}
-	mt, _ := m.matchFor(cl, msg.Match)
+	mt, mem := m.matchFor(cl, msg.Match)
 	if mt == nil || mt.course.Kind != "finish" || mt.status != "running" || cl.Street() != mt.street {
 		return
 	}
@@ -994,6 +1059,10 @@ func (m *races) finish(cl *Client, frame json.RawMessage) {
 	px, py := cl.Pos()
 	if math.Abs(px-f[0]) > raceFinishReachX+raceSlack || py < f[1]-raceFinishAbove-raceSlack || py > f[1]+raceFinishBelow+raceSlack {
 		m.h.SendLocked(cl, map[string]any{"t": "race_grab_refused", "match": mt.id, "i": -1, "why": "far"})
+		return
+	}
+	if now := m.h.Now(); now.Sub(mt.startedAt) < m.minFinishTime(mt, mem) || !m.validRacePos(mt, mem, px, py) {
+		m.h.SendLocked(cl, map[string]any{"t": "race_grab_refused", "match": mt.id, "i": -1, "why": "speed"})
 		return
 	}
 	// global_game.js race_set_winner 381-386: the first across the line.

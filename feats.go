@@ -953,6 +953,10 @@ func (m *feats) donation(cl *Client, run *featRun, def featDef, n int64, op, cla
 	}
 	run.settle(cl.ID(), &ask, n)
 	if !featDonationRe.MatchString(op) || class != def.Donate {
+		if m.spender != nil {
+			m.reply(cl, run, run.Feat, 0, "invalid", ask)
+			return
+		}
 		m.paced(cl, run, def, n, ask)
 		return
 	}
@@ -999,9 +1003,13 @@ func (m *feats) donated(id int64, name string, runN int64, feat string, n int64,
 		}
 		return
 	}
-	if a.Status != "refused" {
-		log.Printf("feat run %d: donation for %d: no answer from the ledger, counted at the pace", runN, id)
+	if a.Status == "refused" || a.Status == "void" {
+		if cl != nil {
+			m.reply(cl, run, feat, 0, "refused", ask)
+		}
+		return
 	}
+	log.Printf("feat run %d: donation for %d: no answer from the ledger, counted at the pace", runN, id)
 	if cl == nil {
 		m.carry(run, id, n)
 		return

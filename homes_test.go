@@ -852,3 +852,108 @@ func TestAKeyTakenBackIsGoneWhateverAnOldPassSays(t *testing.T) {
 		t.Fatalf("the new key opens the house: %v", f)
 	}
 }
+
+// M2: blocking a visitor via buddies_watch or signed buddy_block (even when owner is offline)
+// immediately clears authed/passes and evicts the visitor from HOME_, HOUSE_, APT_, TREE_, TOWER_.
+func TestBlockingEvictsVisitorFromAllHomeStreetsImmediately(t *testing.T) {
+	savedHomeSecret := homesSecretForTest
+	savedBuddySecret := buddySecretForTest
+	homesSecretForTest = homesTestSecret
+	buddySecretForTest = homesTestSecret
+	defer func() {
+		homesSecretForTest = savedHomeSecret
+		buddySecretForTest = savedBuddySecret
+	}()
+
+	now := time.Unix(1_700_000_000, 0)
+	var hm *homes
+	saved := modules
+	modules = []moduleFactory{
+		func(h *Hub) Module { hm = newHomes(h).(*homes); return hm },
+		newBuddies,
+	}
+	hub := NewHub(func() time.Time { return now })
+	modules = saved
+	defer hub.Shutdown()
+
+	send := func(cl *Client, msg map[string]any) {
+		(&buddyRig{hub: hub}).do(cl, msg)
+	}
+	passTok := func(visitor, owner int64) string {
+		return signBuddy(homesTestSecret, map[string]any{
+			"k": "home", "sub": visitor, "o": owner, "name": "Ada",
+			"key": 1, "aptKey": 1, "iat": now.Unix(), "exp": now.Add(time.Hour).Unix(),
+		})
+	}
+	watchTok := func(owner int64, ign string) string {
+		return signBuddy(homesTestSecret, map[string]any{
+			"k": "buddies", "sub": owner, "b": "", "r": "", "i": ign,
+			"iat": now.Unix(), "exp": now.Add(time.Hour).Unix(),
+		})
+	}
+
+	ada := hub.Connect(Claims{Sub: 7, Name: "Ada"})
+	bo := hub.Connect(Claims{Sub: 9, Name: "Bo"})
+	drain(ada)
+	drain(bo)
+
+	// 1. Live block via buddies_watch evicts Bo from HOME_, HOUSE_, APT_, TREE_, TOWER_.
+	for _, st := range []string{"HOME_7", "HOUSE_7", "HOUSE_7_1", "APT_7", "TREE_7", "TOWER_7_0"} {
+		now = now.Add(10 * time.Second)
+		// Clear ignore first so Bo can enter.
+		send(ada, map[string]any{"t": "buddies_watch", "token": watchTok(7, "")})
+		drain(ada)
+		send(bo, map[string]any{"t": "home_pass", "token": passTok(9, 7)})
+		hub.mu.Lock()
+		if hm.authed[7] == nil {
+			hm.authed[7] = map[int64]map[string]bool{}
+		}
+		hm.authed[7][9] = map[string]bool{placeHouse: true}
+		hub.mu.Unlock()
+		send(bo, map[string]any{"t": "join", "street": st})
+		if bo.Street() != st {
+			t.Fatalf("Bo failed to join %s (got %q: %v)", st, bo.Street(), drain(bo))
+		}
+		drain(bo)
+
+		// Now Ada blocks Bo (id 9 -> base36 "9") via buddies_watch.
+		send(ada, map[string]any{"t": "buddies_watch", "token": watchTok(7, "9")})
+		out := kinds(drain(bo), "home_out")
+		if len(out) != 1 || out[0]["why"] != "blocked" || bo.Street() != "" {
+			t.Fatalf("street %s: expected immediate blocked eviction, got out=%v street=%q", st, out, bo.Street())
+		}
+		hub.mu.Lock()
+		if hm.authed[7][9] != nil || hm.passes[9][7] != nil {
+			hub.mu.Unlock()
+			t.Fatalf("street %s: authed and passes must be cleared", st)
+		}
+		hub.mu.Unlock()
+	}
+
+	// 2. Offline block via signed service call buddy_block (and buddy-block alias) evicts Bo immediately.
+	now = now.Add(10 * time.Second)
+	send(ada, map[string]any{"t": "buddies_watch", "token": watchTok(7, "")})
+	hub.Disconnect(ada)
+	send(bo, map[string]any{"t": "home_pass", "token": passTok(9, 7)})
+	send(bo, map[string]any{"t": "join", "street": "HOME_7"})
+	if bo.Street() != "HOME_7" {
+		t.Fatalf("Bo should stand on HOME_7, got %q", bo.Street())
+	}
+	drain(bo)
+
+	code, _ := serviceHandlers["buddy_block"](hub, []byte(`{"owner":7,"visitor":9}`))
+	if code != 200 {
+		t.Fatalf("buddy_block code = %d", code)
+	}
+	if out := kinds(drain(bo), "home_out"); len(out) != 1 || out[0]["why"] != "blocked" || bo.Street() != "" {
+		t.Fatalf("offline buddy_block eviction failed: out=%v street=%q", out, bo.Street())
+	}
+	// Bo cannot re-enter with a fresh pass because buddies ignores state was updated even while owner was offline.
+	now = now.Add(10 * time.Second)
+	send(bo, map[string]any{"t": "home_pass", "token": passTok(9, 7)})
+	drain(bo)
+	send(bo, map[string]any{"t": "join", "street": "HOME_7"})
+	if bo.Street() == "HOME_7" {
+		t.Fatal("Bo must stay blocked after offline buddy_block")
+	}
+}

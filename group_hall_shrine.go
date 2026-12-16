@@ -54,6 +54,7 @@ import (
 	"flag"
 	"log"
 	"net/http"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -80,7 +81,17 @@ const (
 	hallShrineTextClosed  = "There's no vote open right now."                     // ours
 	hallShrineTextGiant   = "That isn't one of the Giants."                       // ours
 	hallShrineTextOff     = "The hall's shrine can't be reached right now."       // ours
+
+	hallShrineWhySpend = "hall_shrine"
+	hallShrineKeepSeen = 20_000
+	hallShrineMaxQty   = 9999
 )
+
+var hallShrineOpRe = regexp.MustCompile(`^hshrine-[0-9a-f]{16}$`)
+
+type hallShrineSpender interface {
+	spend(op string, id int64, gave tradeGoods, why string) ledgerAnswer
+}
 
 // hallShrineGiants are the eleven Giants (the game's js/shrines.js GIANT_IDS).
 var hallShrineGiants = map[string]string{
@@ -135,9 +146,13 @@ type hallShrineRec struct {
 }
 
 type hallShrines struct {
-	h     *Hub
-	recs  map[string]*hallShrineRec // hall job -> its shrine
-	rates map[string]*bucket
+	h            *Hub
+	recs         map[string]*hallShrineRec // hall job -> its shrine
+	rates        map[string]*bucket
+	spender      hallShrineSpender
+	requireSpend bool // when true and spender != nil, reject legacy favor-only frames lacking op/class/qty
+	seenOps      map[string]bool
+	spawn        func(func())
 
 	path    string
 	resumed bool
@@ -161,7 +176,20 @@ func init() {
 }
 
 func newHallShrines(h *Hub) Module {
-	m := &hallShrines{h: h, recs: map[string]*hallShrineRec{}, rates: map[string]*bucket{}}
+	m := &hallShrines{
+		h:       h,
+		recs:    map[string]*hallShrineRec{},
+		rates:   map[string]*bucket{},
+		seenOps: map[string]bool{},
+		spawn:   func(fn func()) { go fn() },
+	}
+	if !testing.Testing() {
+		if site, _ := newLedgerFromFlags(); site != nil {
+			if hl, ok := site.(*httpLedger); ok && hl != nil {
+				m.spender = hl
+			}
+		}
+	}
 	m.path = statePath(hallShrineFileForTest, hallShrineFileFlag, "realtime-hall-shrines.json")
 	if m.path != "" {
 		if err := m.load(); err != nil {
@@ -402,13 +430,16 @@ func (m *hallShrines) publicView(r *hallShrineRec) map[string]any {
 
 // give counts a member's donation at the hall's shrine toward the group's favor with its Giant.
 func (m *hallShrines) give(cl *Client, raw json.RawMessage) {
-	if !m.allow("hallgive", cl, 8, time.Second) {
+	if !m.allow("hallgive", cl, 4, 2*time.Second) {
 		return
 	}
 	var msg struct {
 		Job   string `json:"job"`
 		Giant string `json:"giant"`
 		Favor int64  `json:"favor"`
+		Class string `json:"class"`
+		Qty   int    `json:"qty"`
+		Op    string `json:"op"`
 	}
 	if json.Unmarshal(raw, &msg) != nil || !hallJobRe.MatchString(msg.Job) || msg.Favor <= 0 {
 		return
@@ -426,17 +457,77 @@ func (m *hallShrines) give(cl *Client, raw json.RawMessage) {
 		m.h.SendLocked(cl, m.frame(msg.Job, r, cl.ID()))
 		return
 	}
+	hasSpendFields := msg.Op != "" || msg.Class != "" || msg.Qty != 0
+	if hasSpendFields || (m.spender != nil && m.requireSpend) {
+		if !hallShrineOpRe.MatchString(msg.Op) || !itemClassRe.MatchString(msg.Class) || msg.Qty <= 0 || msg.Qty > hallShrineMaxQty {
+			m.refuse(cl, msg.Job, "invalid", "That donation could not be verified.")
+			return
+		}
+		if m.seenOps[msg.Op] {
+			m.refuse(cl, msg.Job, "already", "That donation was already counted.")
+			return
+		}
+		if len(m.seenOps) >= hallShrineKeepSeen {
+			m.seenOps = map[string]bool{}
+		}
+		m.seenOps[msg.Op] = true
+		if m.spender != nil {
+			id, name, job, giant, favor, op, class, qty := cl.ID(), cl.Name(), msg.Job, msg.Giant, msg.Favor, msg.Op, msg.Class, msg.Qty
+			site := m.spender
+			gave := tradeGoods{Items: []tradeItem{{C: class, N: qty}}}
+			m.spawn(func() {
+				a := site.spend(op, id, gave, hallShrineWhySpend)
+				m.h.After(0, func() { m.givenSpent(id, name, job, giant, favor, op, a) })
+			})
+			return
+		}
+	}
+	m.applyGive(cl.ID(), cl.Name(), msg.Job, g.ID, r, msg.Favor)
+}
+
+func (m *hallShrines) givenSpent(id int64, name, job, giant string, favor int64, op string, a ledgerAnswer) {
+	cl := m.h.ClientLocked(id)
+	if a.Status != "settled" {
+		if a.Status == "" {
+			delete(m.seenOps, op)
+		}
+		if cl != nil {
+			why, text := "off", hallShrineTextOff
+			if a.Status == "refused" || a.Status == "void" {
+				why, text = "refused", refusedText(&a, "That donation could not be settled.")
+			}
+			m.refuse(cl, job, why, text)
+		}
+		return
+	}
+	g, _ := m.owner(job)
+	p := m.proj()
+	if g.ID <= 0 || p == nil || !p.hallMember(id, g.ID) {
+		return
+	}
+	r := m.rec(job, g.ID)
+	m.settle(job, r)
+	if r.Giant != giant {
+		if cl != nil {
+			m.h.SendLocked(cl, m.frame(job, r, id))
+		}
+		return
+	}
+	m.applyGive(id, name, job, g.ID, r, favor)
+}
+
+func (m *hallShrines) applyGive(id int64, name, job string, groupID int64, r *hallShrineRec, favor int64) {
 	now := m.h.Now().UnixMilli()
 	today := hallShrineDayOf(now)
 	if r.Days == nil {
 		r.Days = map[int64]*hallShrineDay{}
 	}
-	day := r.Days[cl.ID()]
+	day := r.Days[id]
 	if day == nil || day.Day != today {
 		day = &hallShrineDay{Day: today}
-		r.Days[cl.ID()] = day
+		r.Days[id] = day
 	}
-	add := msg.Favor
+	add := favor
 	if add > hallGiveMax {
 		add = hallGiveMax
 	}
@@ -453,12 +544,12 @@ func (m *hallShrines) give(cl *Client, raw json.RawMessage) {
 		giant := hallShrineGiants[r.Giant]
 		for _, p := range hallShrinePerks {
 			if before < p.Favor && before+add >= p.Favor {
-				m.note(g.ID, cl.Name()+"'s gift to "+giant+" brought the group's favor to "+commas(p.Favor)+": members "+strings.ReplaceAll(p.Note, "%s", giant)+".")
+				m.note(groupID, name+"'s gift to "+giant+" brought the group's favor to "+commas(p.Favor)+": members "+strings.ReplaceAll(p.Note, "%s", giant)+".")
 			}
 		}
 		m.save()
 	}
-	m.tell(msg.Job, r) // the giver stands there too
+	m.tell(job, r) // the giver stands there too
 }
 
 // bless gives a member the Giant's blessing, once a game day, once the group's favor has it.

@@ -109,15 +109,16 @@ type buddyWatch struct {
 }
 
 type buddies struct {
-	h      *Hub
-	secret []byte
-	watch  map[int64]*buddyWatch
-	live   map[int64]string // told online, and the street last told
-	away   map[int64]func() bool
-	settle map[int64]func() bool
-	spent  *proofJournal // proofs used until they expire (proofs.go: kept across a restart)
-	rates  map[string]*bucket
-	said   map[int64]*buddySaid // what was said aloud about each player (kept past their logout, for the window)
+	h         *Hub
+	secret    []byte
+	watch     map[int64]*buddyWatch
+	forcedIgn map[int64]map[int64]bool // blocks pushed via buddy_block when owner has no active watch (cleared on fresh buddies_watch)
+	live      map[int64]string         // told online, and the street last told
+	away      map[int64]func() bool
+	settle    map[int64]func() bool
+	spent     *proofJournal // proofs used until they expire (proofs.go: kept across a restart)
+	rates     map[string]*bucket
+	said      map[int64]*buddySaid // what was said aloud about each player (kept past their logout, for the window)
 }
 
 // buddySaid is what a player's buddies were last told aloud about them.
@@ -137,7 +138,7 @@ func newBuddies(h *Hub) Module {
 		// No secret (a build run without one) leaves buddies off: every watch is refused.
 		secret, _ = readSecret(path)
 	}
-	return &buddies{h: h, secret: secret, watch: map[int64]*buddyWatch{}, live: map[int64]string{},
+	return &buddies{h: h, secret: secret, watch: map[int64]*buddyWatch{}, forcedIgn: map[int64]map[int64]bool{}, live: map[int64]string{},
 		away: map[int64]func() bool{}, settle: map[int64]func() bool{}, spent: sharedProofs(), rates: map[string]*bucket{},
 		said: map[int64]*buddySaid{}}
 }
@@ -237,7 +238,40 @@ func buddyIDs(s string) (map[int64]bool, bool) {
 func (m *buddies) ignores(ignorer, other int64) bool {
 	w := m.watch[ignorer]
 	// web.go: a player on the website alone has their blocks in their web socket's list.
-	return (w != nil && w.ign[other]) || m.h.webIgnores(ignorer, other)
+	return (w != nil && w.ign[other]) || m.forcedIgn[ignorer][other] || m.h.webIgnores(ignorer, other)
+}
+
+// blockLocked records owner blocking visitor (e.g. from the site's signed buddy_block call while
+// owner is online or offline), updates presence, and evicts visitor from owner's home places.
+func (m *buddies) blockLocked(owner, visitor int64) {
+	if owner <= 0 || visitor <= 0 || owner == visitor {
+		return
+	}
+	wasTellable := m.tellable(visitor, owner)
+	if w := m.watch[owner]; w != nil {
+		if w.ign == nil {
+			w.ign = map[int64]bool{}
+		}
+		w.ign[visitor] = true
+		delete(w.bud, visitor)
+		delete(w.rev, visitor)
+	} else {
+		if m.forcedIgn[owner] == nil {
+			m.forcedIgn[owner] = map[int64]bool{}
+		}
+		m.forcedIgn[owner][visitor] = true
+	}
+	if wasTellable {
+		if ocl := m.h.ClientLocked(owner); ocl != nil {
+			m.send(visitor, m.aloud(m.presence("buddy_offline", ocl, ""), false))
+		}
+	}
+	if evict, ok := m.h.ProvidedLocked("homes.blocked").(func(int64, int64)); ok && evict != nil {
+		evict(owner, visitor)
+	}
+	if fn, ok := m.h.ProvidedLocked("presence.changed").(func()); ok {
+		fn()
+	}
 }
 
 // blocked is either one ignoring the other (inc_trading.js:125 buddies_is_ignored_by || buddies_is_ignoring).
@@ -414,7 +448,15 @@ func (m *buddies) watchMsg(cl *Client, frame json.RawMessage) {
 			}
 		}
 	}
+	delete(m.forcedIgn, id)
 	m.watch[id] = &buddyWatch{bud: bud, rev: rev, ign: ign, exp: time.Unix(c.Exp, 0)}
+	if evict, ok := m.h.ProvidedLocked("homes.blocked").(func(int64, int64)); ok && evict != nil {
+		for other := range ign {
+			if old == nil || !old.ign[other] {
+				evict(id, other)
+			}
+		}
+	}
 	if old != nil && before != nil {
 		// A new ignore takes them off the other's list now, as the source's
 		// removeBuddy does (inc_buddies.js:512-597); an un-ignore puts them back.

@@ -373,3 +373,60 @@ func TestHallShrineOffWithTheHallWork(t *testing.T) {
 		t.Fatalf("off answers: %v", msgs)
 	}
 }
+
+// M1: when op/class/qty are provided (or requireSpend is enabled) with a spend ledger, hall_shrine_give
+// settles the item spend via the ledger and rejects invalid/duplicate/refused spends with 0 favor.
+func TestHallShrineGiveLedgerVerification(t *testing.T) {
+	hallFeaturesFor(t)
+	r := newHallShrineRig(t, "", time.Time{})
+	led := &fakeDonationLedger{held: map[int64]map[string]int{hsMember: {"apple": 5}}, seen: map[string]string{}}
+	r.m.spender = led
+	r.m.spawn = func(fn func()) { fn() }
+
+	ada := r.at(hsMember, "Ada", hsHall)
+	r.choose("alph")
+	drain(ada)
+
+	// Valid item spend settled by ledger -> favor credited.
+	op1 := "hshrine-0000000000000001"
+	r.do(ada, map[string]any{"t": "hall_shrine_give", "job": hsJob, "giant": "alph", "favor": 120, "class": "apple", "qty": 3, "op": op1})
+	r.fireDue()
+	if s := shrineOf(t, drain(ada)); s["favor"].(float64) != 120 || led.held[hsMember]["apple"] != 2 {
+		t.Fatalf("settled spend: shrine=%v held=%v", s, led.held[hsMember])
+	}
+
+	// Duplicate op rejected ("already"), favor unchanged.
+	r.do(ada, map[string]any{"t": "hall_shrine_give", "job": hsJob, "giant": "alph", "favor": 120, "class": "apple", "qty": 1, "op": op1})
+	if got := kinds(drain(ada), "hall_shrine_refused"); len(got) != 1 || got[0]["why"] != "already" {
+		t.Fatalf("duplicate op: %v", got)
+	}
+
+	// Refused spend (only 2 apples left, asks 5) -> rejected ("refused"), favor unchanged.
+	r.now = r.now.Add(5 * time.Second)
+	op2 := "hshrine-0000000000000002"
+	r.do(ada, map[string]any{"t": "hall_shrine_give", "job": hsJob, "giant": "alph", "favor": 200, "class": "apple", "qty": 5, "op": op2})
+	r.fireDue()
+	if got := kinds(drain(ada), "hall_shrine_refused"); len(got) != 1 || got[0]["why"] != "refused" {
+		t.Fatalf("refused spend: %v", got)
+	}
+
+	// Malformed op / partial spend fields -> rejected ("invalid"), favor unchanged.
+	r.do(ada, map[string]any{"t": "hall_shrine_give", "job": hsJob, "giant": "alph", "favor": 50, "class": "apple", "qty": 1, "op": "bad"})
+	if got := kinds(drain(ada), "hall_shrine_refused"); len(got) != 1 || got[0]["why"] != "invalid" {
+		t.Fatalf("bad op: %v", got)
+	}
+
+	// With requireSpend enabled, legacy favor-only frames without op/class/qty are rejected ("invalid").
+	r.now = r.now.Add(5 * time.Second)
+	r.m.requireSpend = true
+	r.do(ada, map[string]any{"t": "hall_shrine_give", "job": hsJob, "giant": "alph", "favor": 50})
+	if got := kinds(drain(ada), "hall_shrine_refused"); len(got) != 1 || got[0]["why"] != "invalid" {
+		t.Fatalf("requireSpend legacy frame: %v", got)
+	}
+	r.hub.mu.Lock()
+	favor := r.m.recs[hsJob].Favor["alph"]
+	r.hub.mu.Unlock()
+	if favor != 120 {
+		t.Fatalf("favor must stay 120 after refusals, got %d", favor)
+	}
+}

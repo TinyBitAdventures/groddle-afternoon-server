@@ -95,6 +95,7 @@ type hostEvent struct {
 	Warned      []int           `json:"warned,omitempty"`
 	Coming      map[int64]bool  `json:"coming,omitempty"`
 	Kicked      map[int64]bool  `json:"kicked,omitempty"`
+	Admitted    map[int64]bool  `json:"admitted,omitempty"`
 	Radio       hostEventRadio  `json:"radio"`
 	GlobalSent  bool            `json:"globalSent,omitempty"`
 	timers      []func() bool
@@ -168,6 +169,9 @@ func newHostEvents(h *Hub) Module {
 				}
 				if ev.Kicked == nil {
 					ev.Kicked = map[int64]bool{}
+				}
+				if ev.Admitted == nil {
+					ev.Admitted = map[int64]bool{}
 				}
 				if down > 0 {
 					if ev.Phase == "gathering" && !ev.FillUntil.IsZero() {
@@ -322,7 +326,38 @@ func (m *hostEvents) countTowardMin(ev *hostEvent) (have, insideNonHost int) {
 	return have, insideNonHost
 }
 
+func (m *hostEvents) isKeeper(ev *hostEvent, cl *Client) bool {
+	return cl != nil && (cl.ID() == ev.HostID || (ev.CohostID > 0 && cl.ID() == ev.CohostID) || cl.adm)
+}
+
+func (m *hostEvents) isAdmitted(ev *hostEvent, cl *Client) bool {
+	if m.isKeeper(ev, cl) {
+		return true
+	}
+	if ev.Invite == "everyone" {
+		return true
+	}
+	return cl != nil && ev.Admitted[cl.ID()]
+}
+
+func (m *hostEvents) canSync(ev *hostEvent, cl *Client) bool {
+	if m.isKeeper(ev, cl) || cl.Street() == ev.Street {
+		return true
+	}
+	if ev.Phase == "prep" || ev.Phase == "queued" {
+		return false
+	}
+	if ev.Hidden || ev.Kicked[cl.ID()] || blockedBetween(m.h, ev.HostID, cl.ID()) {
+		return false
+	}
+	return ev.Invite == "everyone" || ev.Admitted[cl.ID()]
+}
+
 func (m *hostEvents) view(ev *hostEvent) map[string]any {
+	return m.viewFor(ev, true)
+}
+
+func (m *hostEvents) viewFor(ev *hostEvent, includeCode bool) map[string]any {
 	now := m.h.Now()
 	guests := m.guestsIn(ev)
 	coming := m.comingOnline(ev)
@@ -350,9 +385,8 @@ func (m *hostEvents) view(ev *hostEvent) map[string]any {
 	if !ev.StartedAt.IsZero() {
 		startedAtMs = ev.StartedAt.UnixMilli()
 	}
-	return map[string]any{
+	out := map[string]any{
 		"id":            ev.ID,
-		"code":          ev.Code,
 		"street":        ev.Street,
 		"hostId":        ev.HostID,
 		"hostName":      ev.HostName,
@@ -393,6 +427,10 @@ func (m *hostEvents) view(ev *hostEvent) map[string]any {
 			"locked_by": ev.Radio.LockedBy,
 		},
 	}
+	if includeCode {
+		out["code"] = ev.Code
+	}
+	return out
 }
 
 func (m *hostEvents) inviteCard(ev *hostEvent) map[string]any {
@@ -426,19 +464,20 @@ func (m *hostEvents) inviteCard(ev *hostEvent) map[string]any {
 }
 
 func (m *hostEvents) broadcastState(ev *hostEvent) {
-	v := m.view(ev)
-	frame := map[string]any{"t": "event_state", "event": v}
-	sent := map[int64]bool{}
+	keeperFrame := map[string]any{"t": "event_state", "event": m.viewFor(ev, true)}
+	guestFrame := map[string]any{"t": "event_state", "event": m.viewFor(ev, false)}
 	for _, cl := range m.h.clients {
 		if cl == nil || cl.closed {
 			continue
 		}
-		if cl.Street() == ev.Street || cl.ID() == ev.HostID || ev.Coming[cl.ID()] {
-			sent[cl.ID()] = true
-			m.h.SendLocked(cl, frame)
+		if cl.Street() == ev.Street || cl.ID() == ev.HostID || (ev.CohostID > 0 && cl.ID() == ev.CohostID) || ev.Coming[cl.ID()] {
+			if m.isKeeper(ev, cl) {
+				m.h.SendLocked(cl, keeperFrame)
+			} else {
+				m.h.SendLocked(cl, guestFrame)
+			}
 		}
 	}
-	_ = sent
 }
 
 func (m *hostEvents) schedule(ev *hostEvent) {
@@ -522,13 +561,18 @@ func (m *hostEvents) checkDoors(ev *hostEvent) {
 	m.schedule(ev)
 	m.save()
 
-	doors := map[string]any{"t": "event_doors", "id": ev.ID, "event": m.view(ev)}
+	keeperDoors := map[string]any{"t": "event_doors", "id": ev.ID, "event": m.viewFor(ev, true)}
+	guestDoors := map[string]any{"t": "event_doors", "id": ev.ID, "event": m.viewFor(ev, false)}
 	for _, cl := range m.h.clients {
 		if cl == nil || cl.closed {
 			continue
 		}
-		if cl.Street() == ev.Street || cl.ID() == ev.HostID || ev.Coming[cl.ID()] {
-			m.h.SendLocked(cl, doors)
+		if cl.Street() == ev.Street || cl.ID() == ev.HostID || (ev.CohostID > 0 && cl.ID() == ev.CohostID) || ev.Coming[cl.ID()] {
+			if m.isKeeper(ev, cl) {
+				m.h.SendLocked(cl, keeperDoors)
+			} else {
+				m.h.SendLocked(cl, guestDoors)
+			}
 		}
 	}
 	m.broadcastState(ev)
@@ -552,23 +596,45 @@ func (m *hostEvents) finish(ev *hostEvent, why string, refund bool) {
 	ev.Phase = phase
 	m.save()
 
-	frame := map[string]any{
-		"t":       "event_over",
-		"id":      ev.ID,
-		"why":     why,
-		"title":   ev.Title,
-		"cost":    ev.Cost,
-		"refund":  refund && ev.Cost > 0,
-		"style":   ev.Style,
-		"event":   m.view(ev),
+	keeperFrame := map[string]any{
+		"t":      "event_over",
+		"id":     ev.ID,
+		"why":    why,
+		"title":  ev.Title,
+		"cost":   ev.Cost,
+		"refund": refund && ev.Cost > 0,
+		"style":  ev.Style,
+		"event":  m.viewFor(ev, true),
 	}
+	guestFrame := map[string]any{
+		"t":      "event_over",
+		"id":     ev.ID,
+		"why":    why,
+		"title":  ev.Title,
+		"cost":   ev.Cost,
+		"refund": refund && ev.Cost > 0,
+		"style":  ev.Style,
+		"event":  m.viewFor(ev, false),
+	}
+	var toEvict []*Client
 	for _, cl := range m.h.clients {
 		if cl == nil || cl.closed {
 			continue
 		}
-		if cl.Street() == ev.Street || cl.ID() == ev.HostID || ev.Coming[cl.ID()] {
-			m.h.SendLocked(cl, frame)
+		onStreet := cl.Street() == ev.Street
+		if onStreet || cl.ID() == ev.HostID || (ev.CohostID > 0 && cl.ID() == ev.CohostID) || ev.Coming[cl.ID()] {
+			if m.isKeeper(ev, cl) {
+				m.h.SendLocked(cl, keeperFrame)
+			} else {
+				m.h.SendLocked(cl, guestFrame)
+			}
 		}
+		if onStreet {
+			toEvict = append(toEvict, cl)
+		}
+	}
+	for _, cl := range toEvict {
+		m.h.leaveLocked(cl)
 	}
 	if refund && ev.Cost > 0 && ev.SpendOp != "" {
 		if hostCl := m.h.ClientLocked(ev.HostID); hostCl != nil && !hostCl.closed {
@@ -650,7 +716,7 @@ func (m *hostEvents) gate(cl *Client, street string) (bool, string, string) {
 		return false, "over", "This event has already ended."
 	}
 	if ev.Phase == "prep" || ev.Phase == "queued" {
-		if cl.ID() != ev.HostID && cl.ID() != ev.CohostID && !cl.adm {
+		if !m.isKeeper(ev, cl) {
 			return false, "prep", "The host is still getting this room ready."
 		}
 		return true, "", ""
@@ -658,8 +724,11 @@ func (m *hostEvents) gate(cl *Client, street string) (bool, string, string) {
 	if ev.Kicked[cl.ID()] && !cl.adm {
 		return false, "kicked", "You cannot rejoin this event."
 	}
-	if cl.ID() != ev.HostID && blockedBetween(m.h, ev.HostID, cl.ID()) {
+	if cl.ID() != ev.HostID && !cl.adm && blockedBetween(m.h, ev.HostID, cl.ID()) {
 		return false, "blocked", "This event isn't open to you."
+	}
+	if !m.isAdmitted(ev, cl) {
+		return false, "invite", "You need an invite link to join this event."
 	}
 	if cl.ID() != ev.HostID && !cl.adm && len(m.guestsIn(ev)) >= ev.Capacity {
 		return false, "full", "This event is full."
@@ -693,8 +762,8 @@ func (m *hostEvents) onConnect(cl *Client) {
 		if !eventIsActive(ev.Phase) {
 			continue
 		}
-		if cl.ID() == ev.HostID || ev.Coming[cl.ID()] || cl.Street() == ev.Street {
-			m.h.SendLocked(cl, map[string]any{"t": "event_state", "event": m.view(ev)})
+		if cl.ID() == ev.HostID || (ev.CohostID > 0 && cl.ID() == ev.CohostID) || ev.Coming[cl.ID()] || cl.Street() == ev.Street {
+			m.h.SendLocked(cl, map[string]any{"t": "event_state", "event": m.viewFor(ev, m.isKeeper(ev, cl))})
 		}
 	}
 }
@@ -740,12 +809,37 @@ func (m *hostEvents) handleEnter(cl *Client, raw json.RawMessage) {
 		m.refuse(cl, "over", "This event has already ended.")
 		return
 	}
+	if ev.Phase == "prep" || ev.Phase == "queued" {
+		if !m.isKeeper(ev, cl) {
+			m.refuse(cl, "prep", "The host is still getting this room ready.")
+			return
+		}
+	} else {
+		if ev.Kicked[cl.ID()] && !cl.adm {
+			m.refuse(cl, "kicked", "You cannot rejoin this event.")
+			return
+		}
+		if cl.ID() != ev.HostID && !cl.adm && blockedBetween(m.h, ev.HostID, cl.ID()) {
+			m.refuse(cl, "blocked", "This event isn't open to you.")
+			return
+		}
+		code := strings.ToUpper(strings.TrimSpace(msg.Code))
+		if code != "" && ev.Code != "" && code == strings.ToUpper(ev.Code) && !m.isKeeper(ev, cl) {
+			if ev.Admitted == nil {
+				ev.Admitted = map[int64]bool{}
+			}
+			if !ev.Admitted[cl.ID()] {
+				ev.Admitted[cl.ID()] = true
+				m.save()
+			}
+		}
+	}
 	ok, why, text := m.gate(cl, ev.Street)
 	if !ok {
 		m.refuse(cl, why, text)
 		return
 	}
-	m.h.SendLocked(cl, map[string]any{"t": "event_state", "event": m.view(ev)})
+	m.h.SendLocked(cl, map[string]any{"t": "event_state", "event": m.viewFor(ev, m.isKeeper(ev, cl))})
 }
 
 func (m *hostEvents) handleComing(cl *Client, raw json.RawMessage) {
@@ -761,12 +855,20 @@ func (m *hostEvents) handleComing(cl *Client, raw json.RawMessage) {
 		m.refuse(cl, "over", "This event has already ended.")
 		return
 	}
-	if ev.Kicked[cl.ID()] {
+	if ev.Phase != "gathering" && ev.Phase != "running" {
+		m.refuse(cl, "prep", "The host is still getting this room ready.")
+		return
+	}
+	if ev.Kicked[cl.ID()] && !cl.adm {
 		m.refuse(cl, "kicked", "You cannot rejoin this event.")
 		return
 	}
-	if cl.ID() != ev.HostID && blockedBetween(m.h, ev.HostID, cl.ID()) {
+	if cl.ID() != ev.HostID && !cl.adm && blockedBetween(m.h, ev.HostID, cl.ID()) {
 		m.refuse(cl, "blocked", "This event isn't open to you.")
+		return
+	}
+	if !m.isAdmitted(ev, cl) {
+		m.refuse(cl, "invite", "You need an invite link to join this event.")
 		return
 	}
 	if msg.On {
@@ -803,10 +905,10 @@ func (m *hostEvents) handleSync(cl *Client, raw json.RawMessage) {
 	}
 	_ = json.Unmarshal(raw, &msg)
 	if msg.ID > 0 {
-		if ev := m.byID[msg.ID]; ev != nil {
-			m.h.SendLocked(cl, map[string]any{"t": "event_state", "event": m.view(ev)})
-			return
+		if ev := m.byID[msg.ID]; ev != nil && m.canSync(ev, cl) {
+			m.h.SendLocked(cl, map[string]any{"t": "event_state", "event": m.viewFor(ev, m.isKeeper(ev, cl))})
 		}
+		return
 	}
 	m.onConnect(cl)
 }
@@ -915,11 +1017,15 @@ func (m *hostEvents) handleKick(cl *Client, raw json.RawMessage) {
 	}
 	ev.Kicked[msg.Player] = true
 	delete(ev.Coming, msg.Player)
+	delete(ev.Admitted, msg.Player)
 	if ev.CohostID == msg.Player {
 		ev.CohostID = 0
 	}
 	if target := m.h.ClientLocked(msg.Player); target != nil && !target.closed {
 		m.h.SendLocked(target, map[string]any{"t": "event_over", "id": ev.ID, "why": "kicked", "title": ev.Title})
+		if target.Street() == ev.Street {
+			m.h.leaveLocked(target)
+		}
 	}
 	m.save()
 	m.broadcastState(ev)
@@ -1095,6 +1201,7 @@ func eventOpenService(h *Hub, body []byte) (int, any) {
 		PrepUntil:   h.Now().Add(eventPrepHold),
 		Coming:      map[int64]bool{},
 		Kicked:      map[int64]bool{},
+		Admitted:    map[int64]bool{},
 	}
 	m.index(ev)
 	m.schedule(ev)

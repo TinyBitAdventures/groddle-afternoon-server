@@ -537,28 +537,23 @@ func TestTesterLabWeirdDoorStreets(t *testing.T) {
 	t4 := r.hub.Connect(Claims{Sub: 3, Name: "T4", LabTier: 4})
 	adm := r.hub.Connect(Claims{Sub: 4, Name: "Austin", Adm: true})
 
-	// Three Weird Door rooms are already unrefused streets in data/streets.json.
-	for _, s := range []string{"GA9L33D5CNE3I0J", "GA96OS42D6F3M9P", "GIFPV9EMLT72DP4"} {
-		if gateRefused(t, r.spaceRig, t4, s) {
-			t.Fatalf("Weird Door room %s should be joinable by Tier 4", s)
-		}
-	}
-
-	// Institute of Ocular Testing (GNV1T7PCUM53T25) is refused as "quest" for plain and Tier 1-3,
-	// but allowed for Tier 4+ and Admins.
-	const ocular = "GNV1T7PCUM53T25"
 	r.join(plain, gateNormal)
 	r.join(t3, gateNormal)
-	if !gateRefused(t, r.spaceRig, plain, ocular) {
-		t.Fatalf("plain player should be refused %s", ocular)
-	}
-	if !gateRefused(t, r.spaceRig, t3, ocular) {
-		t.Fatalf("tier 3 tester should be refused %s", ocular)
-	}
-	if gateRefused(t, r.spaceRig, t4, ocular) {
-		t.Fatalf("tier 4 tester should be allowed into %s", ocular)
-	}
-	if gateRefused(t, r.spaceRig, adm, ocular) {
-		t.Fatalf("admin should be allowed into %s", ocular)
+
+	// All 4 Tier-4 Weird Door mystery rooms must be refused for plain and Tier 1-3,
+	// and allowed for Tier 4+ and Admins (M7).
+	for _, s := range []string{"GNV1T7PCUM53T25", "GA9L33D5CNE3I0J", "GA96OS42D6F3M9P", "GIFPV9EMLT72DP4"} {
+		if !gateRefused(t, r.spaceRig, plain, s) {
+			t.Fatalf("plain player should be refused %s", s)
+		}
+		if !gateRefused(t, r.spaceRig, t3, s) {
+			t.Fatalf("tier 3 tester should be refused %s", s)
+		}
+		if gateRefused(t, r.spaceRig, t4, s) {
+			t.Fatalf("tier 4 tester should be allowed into %s", s)
+		}
+		if gateRefused(t, r.spaceRig, adm, s) {
+			t.Fatalf("admin should be allowed into %s", s)
+		}
 	}
 }

@@ -81,43 +81,54 @@ func TestFeatDonationsCountEveryChunkTheLedgerConfirms(t *testing.T) {
 	if got = donate(r, a, 189, "op", op, "c", "sparkly"); num(got["n"]) != 0 || got["reason"] != "already" || len(led.calls) != 1 {
 		t.Fatalf("a spend id counts once: %v %v", got, led.calls)
 	}
-	// Another class is no donation for this Feat: the pace.
-	if got = donate(r, a, 5, "op", "fdon-00000000000000a2", "c", "beryl"); num(got["n"]) != 5 || len(led.calls) != 1 {
-		t.Fatalf("a class the Feat does not name is the client's word, at the pace: %v", got)
+	// Another class is rejected when the ledger is wired (H2): 0 counted, 0 carry, ledger not called.
+	if got = donate(r, a, 5, "op", "fdon-00000000000000a2", "c", "beryl"); num(got["n"]) != 0 || got["reason"] != "invalid" || len(led.calls) != 1 || r.m.st.Run.Carry[1] != 0 {
+		t.Fatalf("mismatched class must be rejected with 0 carry: %v %v", got, r.m.st.Run.Carry)
 	}
 
-	// Bo holds 10 but says 120: the ledger refuses, so the pace counts a stack (50) and carries 70 over.
-	if got = donate(r, b, 120, "op", "fdon-00000000000000b1", "c", "sparkly"); num(got["n"]) != 50 {
-		t.Fatalf("unconfirmed: the burst now: %v", got)
+	// Bo holds 10 but says 120: the ledger refuses, so the report is rejected with 0 counted and 0 carry (H2).
+	if got = donate(r, b, 120, "op", "fdon-00000000000000b1", "c", "sparkly"); num(got["n"]) != 0 || got["reason"] != "refused" {
+		t.Fatalf("refused spend must be rejected: %v", got)
 	}
-	if r.m.st.Run.Carry[2] != 70 {
-		t.Fatalf("the rest is carried over, not dropped: %v", r.m.st.Run.Carry)
+	if r.m.st.Run.Carry[2] != 0 || r.m.st.Run.idx[2] != nil {
+		t.Fatalf("refused spend must leave 0 carry and 0 contribution: carry=%v idx=%v", r.m.st.Run.Carry, r.m.st.Run.idx[2])
+	}
+
+	// Missing spend id is rejected when the ledger is wired (H2): 0 counted, 0 carry.
+	if got = donate(r, c, 189); num(got["n"]) != 0 || got["reason"] != "invalid" || r.m.st.Run.Carry[3] != 0 {
+		t.Fatalf("missing op must be rejected with 0 carry: %v %v", got, r.m.st.Run.Carry)
+	}
+	if r.m.st.Run.Total != 189 {
+		t.Fatalf("the total: %d", r.m.st.Run.Total)
+	}
+
+	// When the ledger is temporarily unreachable (Status == ""), fallback to pace + carry still works.
+	r.m.spender = silentDonationLedger{}
+	if got = donate(r, c, 120, "op", "fdon-00000000000000c1", "c", "sparkly"); num(got["n"]) != 50 || r.m.st.Run.Carry[3] != 70 {
+		t.Fatalf("unreachable ledger falls back to pace + carry: %v %v", got, r.m.st.Run.Carry)
 	}
 	// Six seconds on, the pace lets two more through.
 	r.now = r.now.Add(6 * time.Second)
 	r.fire(3 * time.Second)
-	counted := kinds(drain(b), "feat_counted")
+	counted := kinds(drain(c), "feat_counted")
 	sum := int64(0)
 	for _, m := range counted {
 		sum += int64(num(m["n"]))
 	}
-	if sum != 2 || r.m.st.Run.Carry[2] != 68 || r.m.st.Run.idx[2].N != 52 {
+	if sum != 2 || r.m.st.Run.Carry[3] != 68 || r.m.st.Run.idx[3].N != 52 {
 		t.Fatalf("the carry drains at the pace: %v carry %v", counted, r.m.st.Run.Carry)
 	}
-
-	// An older page (no spend id): a stack now, the rest carried over.
-	if got = donate(r, c, 189); num(got["n"]) != 50 || r.m.st.Run.Carry[3] != 139 {
-		t.Fatalf("a report the ledger cannot check: the pace, the rest carried: %v %v", got, r.m.st.Run.Carry)
-	}
-	if r.m.st.Run.Total != 189+5+52+50 {
-		t.Fatalf("the total: %d", r.m.st.Run.Total)
-	}
-
 	// An offline player's carry waits for them.
 	r.hub.Disconnect(c)
 	r.now = r.now.Add(time.Minute)
 	r.fire(3 * time.Second)
-	if r.m.st.Run.Carry[3] != 139 {
+	if r.m.st.Run.Carry[3] != 68 {
 		t.Fatalf("offline: the carry waits: %v", r.m.st.Run.Carry)
 	}
+}
+
+type silentDonationLedger struct{}
+
+func (silentDonationLedger) spend(op string, id int64, gave tradeGoods, why string) ledgerAnswer {
+	return ledgerAnswer{}
 }

@@ -196,6 +196,10 @@ func (m *butlerIM) say(owner *Client, text string, to *Client) string {
 }
 
 func (m *butlerIM) command(cl *Client, frame json.RawMessage) (string, bool) {
+	if m.h.modConeLocked(cl.ID()) {
+		m.h.ErrorLocked(cl, "suspended", chanSuspended)
+		return "", false
+	}
 	if !m.allow("butler_say", cl, butlerSayBurst, butlerSayEvery) {
 		return "", false
 	}

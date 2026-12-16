@@ -47,6 +47,7 @@ func TestARaceWinPastThePairsCountStillEndsButPaysNothing(t *testing.T) {
 	ada, bo, match := r.pair("canyon_run")
 	prizesAt(r.hub, "race", 1, 2)
 	id, _ := r.run(ada, bo, match)
+	r.now = r.now.Add(time.Second)
 	r.move(bo, 905, 400)
 	r.do(bo, map[string]any{"t": "race_finish", "match": id})
 	end := one(t, drain(bo), "race_end")

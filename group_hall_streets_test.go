@@ -164,3 +164,45 @@ func TestHallStreetMembershipComesFromTheSignedList(t *testing.T) {
 		t.Fatal("expired list")
 	}
 }
+
+// L5: hallRecheck evicts kicked/former group members from HALLCLUB_<job> unless an open house is active.
+func TestHallRecheckEvictsKickedMemberFromHallClub(t *testing.T) {
+	hallFeaturesFor(t)
+	r, _ := newHallRig(t, "", time.Unix(1_700_000_000, 0))
+	lists := map[int64]map[int64]bool{1: {hallGroup1: true}, 2: {hallGroup1: true}}
+	hallMembers(r, lists)
+	openNow := false
+	r.hub.mu.Lock()
+	r.hub.provided["hallsocial.open"] = func(job string) bool { return openNow && job == hallJob }
+	r.hub.mu.Unlock()
+
+	a := r.player(1, "Ada", hallBoard)
+	r.ownHall(a)
+	b := r.player(2, "Bo", hallBoard)
+	club := hallClubPrefix + hallJob
+	r.do(b, map[string]any{"t": "join", "street": club})
+	if b.Street() != club {
+		t.Fatalf("Bo should stand in %s, got %q", club, b.Street())
+	}
+	drain(b)
+
+	// Open house active: kicked member stays in HALLCLUB_<job>.
+	openNow = true
+	lists[2] = map[int64]bool{}
+	r.hub.mu.Lock()
+	r.m.hallRecheck(b)
+	r.hub.mu.Unlock()
+	if got := kinds(drain(b), "hall_out"); len(got) != 0 || b.Street() != club {
+		t.Fatalf("open house should let non-member stay: out=%v street=%q", got, b.Street())
+	}
+
+	// Open house over: hallRecheck evicts non-member from HALLCLUB_<job> with hall_out.
+	openNow = false
+	r.hub.mu.Lock()
+	r.m.hallRecheck(b)
+	r.hub.mu.Unlock()
+	out := kinds(drain(b), "hall_out")
+	if len(out) != 1 || out[0]["job"] != hallJob || b.Street() != "" {
+		t.Fatalf("kicked member must be evicted from HALLCLUB_: out=%v street=%q", out, b.Street())
+	}
+}

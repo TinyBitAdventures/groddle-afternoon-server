@@ -121,6 +121,19 @@ func (m *projects) hallRecheck(cl *Client) {
 		}
 		return
 	}
+	if job, ok := strings.CutPrefix(cl.Street(), hallClubPrefix); ok { // group_hall_social.go: members only unless open house
+		if !m.hallOpenNow(job) {
+			why := m.hallRefusal(cl, job)
+			if hallShut(cl.Street(), job) {
+				why = hallTextNotBuilt
+			}
+			if why != "" {
+				m.h.leaveLocked(cl)
+				m.h.SendLocked(cl, map[string]any{"t": "hall_out", "job": job, "text": why})
+			}
+		}
+		return
+	}
 	jobID := m.hallStreetJob(cl.Street())
 	if jobID == "" {
 		return

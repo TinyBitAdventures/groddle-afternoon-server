@@ -81,7 +81,7 @@ var (
 	// RH_HOME_INT, RH_HOME_EXT, RH_HOME_APT, RH_HOME_TREE, RH_HOME_TOWER, RH_HOME_TOWER_<n>, RH_HOME_FLOOR_<n>),
 	// which a player passes through between homes. They hold no one else's home, so they were never gated.
 	homeSceneRe         = regexp.MustCompile(`^RH_HOME_[0-9A-Z_]{1,24}$`)
-	gatedInstancePrefix = []string{partySpaceStreet, "RACE_", "CROWNS_", "MAYHEM_", "TRAIN_"}
+	gatedInstancePrefix = []string{eventStreetPrefix, partySpaceStreet, "RACE_", "CROWNS_", "MAYHEM_", "TRAIN_"}
 )
 
 // streetGateForTest switches the gate on in tests (most tests stand players on made-up streets).

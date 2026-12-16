@@ -56,11 +56,14 @@ var (
 		"depression_button":           4,
 	}
 
-	// labWeirdDoorStreets are refused streets in data/streets.json that Tier 4+ testers may visit
-	// via the Weird Door (GNV1T7PCUM53T25 Institute of Ocular Testing is refused as "quest"; the
-	// other three destinations GA9L33D5CNE3I0J, GA96OS42D6F3M9P, GIFPV9EMLT72DP4 are unrefused).
+	// labWeirdDoorStreets are refused streets in data/streets.json that Tier 4+ testers (and admins)
+	// may visit via the Weird Door: Institute of Ocular Testing (GNV1T7PCUM53T25), Hall of Rejected
+	// Concepts (GA9L33D5CNE3I0J), Piano Party (GA96OS42D6F3M9P), and unnnn (GIFPV9EMLT72DP4).
 	labWeirdDoorStreets = map[string]bool{
 		"GNV1T7PCUM53T25": true,
+		"GA9L33D5CNE3I0J": true,
+		"GA96OS42D6F3M9P": true,
+		"GIFPV9EMLT72DP4": true,
 	}
 )
 

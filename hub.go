@@ -466,7 +466,7 @@ func (h *Hub) Handle(cl *Client, frame []byte) {
 		}
 	case "typing":
 		now := h.now()
-		if cl.street == "" || h.cones[cl.id].on || (!cl.typingAt.IsZero() && now.Sub(cl.typingAt) < typingEvery) { // the cone: main.js doLocalChatStart 1679
+		if cl.street == "" || h.modConeLocked(cl.id) || (!cl.typingAt.IsZero() && now.Sub(cl.typingAt) < typingEvery) { // the cone: main.js doLocalChatStart 1679
 			return
 		}
 		cl.typingAt = now

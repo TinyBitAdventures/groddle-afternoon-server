@@ -600,3 +600,35 @@ func TestFeatProgressTellsEachPlayerTheirPlace(t *testing.T) {
 		t.Fatalf("Cy, with nothing in, has no place: %v", pc)
 	}
 }
+
+// H2: with a spend ledger configured, donation feat reports with 0 held Sparkly (refused spend),
+// missing/invalid op, or mismatched class must be rejected with 0 counted and 0 carry.
+func TestFeatDonationRefusedAndInvalidRejectedWithZeroCarry(t *testing.T) {
+	table := featTableForTest(t)
+	start := featRunStart(t, table, "donate_sparkly")
+	r := newFeatRig(t, "", newFakeFeatLedger(), start.Add(10*time.Minute), nil)
+	led := &fakeDonationLedger{held: map[int64]map[string]int{1: {"sparkly": 0}}, seen: map[string]string{}}
+	r.m.spender = led
+	a := r.player(1, "Ada")
+	drain(a)
+
+	// 1. Missing op -> rejected ("invalid"), 0 carry.
+	if got := donate(r, a, 200); num(got["n"]) != 0 || got["reason"] != "invalid" || r.m.st.Run.Carry[1] != 0 {
+		t.Fatalf("missing op: got=%v carry=%d", got, r.m.st.Run.Carry[1])
+	}
+	// 2. Malformed op -> rejected ("invalid"), 0 carry.
+	if got := donate(r, a, 200, "op", "bad-op", "c", "sparkly"); num(got["n"]) != 0 || got["reason"] != "invalid" || r.m.st.Run.Carry[1] != 0 {
+		t.Fatalf("invalid op: got=%v carry=%d", got, r.m.st.Run.Carry[1])
+	}
+	// 3. Mismatched class -> rejected ("invalid"), 0 carry.
+	if got := donate(r, a, 200, "op", "fdon-0000000000000001", "c", "cherry"); num(got["n"]) != 0 || got["reason"] != "invalid" || r.m.st.Run.Carry[1] != 0 {
+		t.Fatalf("mismatched class: got=%v carry=%d", got, r.m.st.Run.Carry[1])
+	}
+	// 4. 0-Sparkly player sends valid op+class -> ledger refuses -> rejected ("refused"), 0 carry.
+	if got := donate(r, a, 100, "op", "fdon-0000000000000002", "c", "sparkly"); num(got["n"]) != 0 || got["reason"] != "refused" || r.m.st.Run.Carry[1] != 0 {
+		t.Fatalf("0-sparkly refused spend: got=%v carry=%d", got, r.m.st.Run.Carry[1])
+	}
+	if r.m.st.Run.Total != 0 || r.m.st.Run.idx[1] != nil {
+		t.Fatalf("total and player count must remain 0: total=%d idx=%v", r.m.st.Run.Total, r.m.st.Run.idx[1])
+	}
+}

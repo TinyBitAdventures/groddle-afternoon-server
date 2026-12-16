@@ -234,6 +234,10 @@ func (m *homes) Register(r *Registry) {
 	r.Provide("homes.treehouseGone", m.treehouseGone)
 	// The name a blocked visitor hears (homeBlocking), for the modules that refuse in the house.
 	r.Provide("homes.blocking", func(visitor, owner int64) string { return m.blocking(owner, m.pass(visitor, owner)) })
+	// buddies.go / admin.go: owner blocked visitor — clear their access and evict them immediately.
+	r.Provide("homes.blocked", m.evictBlocked)
+	// admin.go: offline PlaceAccess change pushed from site via RealtimeCall("home_access").
+	r.Provide("homes.access", m.applyAccess)
 	r.OnJoin(m.joined)
 	r.OnLeave(m.leftStreet)
 	r.OnDisconnect(m.disconnected)
@@ -747,6 +751,56 @@ func (m *homes) out(cl *Client, owner int64, why string) {
 	place := placeOf(cl.Street())
 	m.h.leaveLocked(cl)
 	m.h.SendLocked(cl, map[string]any{"t": "home_out", "owner": owner, "at": place, "why": why})
+}
+
+// evictBlocked clears visitor's let-ins, passes, pending summons/knocks for owner and immediately
+// evicts visitor if they currently stand on any street owned by owner (HOME_, HOUSE_, APT_, TREE_, TOWER_).
+func (m *homes) evictBlocked(owner, visitor int64) {
+	if owner <= 0 || visitor <= 0 || owner == visitor {
+		return
+	}
+	if a := m.authed[owner]; a != nil {
+		delete(a, visitor)
+		if len(a) == 0 {
+			delete(m.authed, owner)
+		}
+	}
+	if ps := m.passes[visitor]; ps != nil {
+		delete(ps, owner)
+		if len(ps) == 0 {
+			delete(m.passes, visitor)
+		}
+	}
+	if cs := m.called[visitor]; cs != nil {
+		delete(cs, owner)
+		if len(cs) == 0 {
+			delete(m.called, visitor)
+		}
+	}
+	if waiting := m.asked[owner]; waiting != nil {
+		if stop := waiting[visitor]; stop != nil {
+			stop()
+			delete(waiting, visitor)
+			delete(m.askAt, [2]int64{owner, visitor})
+			if len(waiting) == 0 {
+				delete(m.asked, owner)
+			}
+			m.send(visitor, map[string]any{"t": "home_answered", "owner": owner, "allow": false})
+			m.send(owner, map[string]any{"t": "home_knock_over", "id": visitor})
+		}
+	}
+	cl := m.h.ClientLocked(visitor)
+	if cl == nil || cl.closed {
+		return
+	}
+	street := cl.Street()
+	if o, _ := doorOwner(street); o == owner {
+		m.out(cl, owner, "blocked")
+		return
+	}
+	if towerOwner(street) == owner {
+		m.out(cl, owner, "blocked")
+	}
 }
 
 // —— Handlers ——
@@ -1304,6 +1358,15 @@ func (m *homes) accessTell(cl *Client, frame json.RawMessage) {
 		return
 	}
 	owner, place, setting := cl.ID(), c.At, c.V
+	m.applyAccess(owner, place, setting)
+	m.h.SendLocked(cl, map[string]any{"t": "home_access_ok", "at": place, "access": setting})
+}
+
+// applyAccess records owner's door setting for place and updates/evicts visitors currently inside.
+func (m *homes) applyAccess(owner int64, place, setting string) {
+	if owner <= 0 || !validPlace(place) || !validAccess(setting) {
+		return
+	}
 	m.noteAccess(owner, place, setting)
 	for _, street := range accessStreets(owner, place) {
 		for _, o := range m.h.StreetLocked(street) {
@@ -1332,5 +1395,4 @@ func (m *homes) accessTell(cl *Client, frame json.RawMessage) {
 			delete(a, place)
 		}
 	}
-	m.h.SendLocked(cl, map[string]any{"t": "home_access_ok", "at": place, "access": setting})
 }

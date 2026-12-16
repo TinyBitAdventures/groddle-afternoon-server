@@ -381,6 +381,7 @@ func TestARaceWinCreditsTheWinnerOnly(t *testing.T) {
 	got := caughtCredits(r.hub)
 	ada, bo, match := r.pair("canyon_run")
 	id, _ := r.run(ada, bo, match)
+	r.now = r.now.Add(time.Second)
 	r.move(bo, 905, 400)
 	r.do(bo, map[string]any{"t": "race_finish", "match": id})
 	if len(*got) != 1 || !sameCredit((*got)[0], creditEvent{User: 2, Why: "race", Got: tradeGoods{Currants: raceWinCurrants}}) {

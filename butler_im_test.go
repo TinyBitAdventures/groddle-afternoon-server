@@ -246,3 +246,58 @@ func TestTypingMarkReachesTheStreetButNotTheTyper(t *testing.T) {
 		t.Fatalf("no street: %v", got)
 	}
 }
+
+// M3: a player silenced by a moderator's chat silence (modConeLocked) cannot use butler_announce,
+// butler_tell, or broadcast typing indicators.
+func TestSilencedPlayerCannotUseButlerCommandsOrTyping(t *testing.T) {
+	r := &butlerRig{homesRig: &homesRig{t: t, now: time.Unix(1_700_000_000, 0), ign: &fakeIgnores{ign: map[[2]int64]bool{}}}}
+	savedSecret := homesSecretForTest
+	homesSecretForTest = homesTestSecret
+	saved := modules
+	modules = []moduleFactory{
+		func(h *Hub) Module { r.m = newHomes(h).(*homes); return r.m },
+		func(h *Hub) Module { r.im = newButlerIM(h).(*butlerIM); return r.im },
+		func(h *Hub) Module { return r.ign },
+		newModeration,
+	}
+	r.hub = NewHub(func() time.Time { return r.now })
+	modules = saved
+	homesSecretForTest = savedSecret
+
+	ada, bo := r.awayWithVisitor()
+	drain(ada)
+	drain(bo)
+
+	// Silence Ada via mod_restrict (chat silence, NOT the cone).
+	if code, _ := modRestrictService(r.hub, []byte(`{"player":7,"silence":"chat","silence_until":0}`)); code != 200 {
+		t.Fatalf("modRestrictService code = %d", code)
+	}
+	drain(ada)
+
+	// butler_announce refused with "suspended", nothing broadcast to Bo.
+	r.do(ada, map[string]any{"t": "butler_announce", "text": "sneaky announcement"})
+	if errs := kinds(drain(ada), "error"); len(errs) != 1 || errs[0]["code"] != "suspended" {
+		t.Fatalf("silenced butler_announce error: %v", errs)
+	}
+	if got := kinds(drain(bo), "butler_said"); len(got) != 0 {
+		t.Fatalf("silenced butler_announce leaked to street: %v", got)
+	}
+
+	// butler_tell refused with "suspended", nothing broadcast to Bo.
+	r.do(ada, map[string]any{"t": "butler_tell", "text": "sneaky tell"})
+	if errs := kinds(drain(ada), "error"); len(errs) != 1 || errs[0]["code"] != "suspended" {
+		t.Fatalf("silenced butler_tell error: %v", errs)
+	}
+	if got := kinds(drain(bo), "butler_said"); len(got) != 0 {
+		t.Fatalf("silenced butler_tell leaked to street: %v", got)
+	}
+
+	// typing suppressed when silenced by moderator chat silence.
+	r.join(ada, home(7))
+	drain(ada)
+	drain(bo)
+	r.do(ada, map[string]any{"t": "typing"})
+	if got := kinds(drain(bo), "typing"); len(got) != 0 {
+		t.Fatalf("silenced typing leaked to street: %v", got)
+	}
+}
