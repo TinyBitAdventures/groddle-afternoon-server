@@ -155,7 +155,7 @@ func (m *projects) registerFeatured(r *Registry) {
 // featuredOK: may jobID be featured (an open shared street project)?
 func (m *projects) featuredOK(jobID string) bool {
 	job, ok := m.t.Jobs[jobID]
-	if !ok || job.Built || job.Exempt || len(job.Phases) == 0 || (job.Kind != "street" && job.Kind != "upgrade") || m.aptShut(job) {
+	if !ok || job.Built || job.Exempt || len(job.Phases) == 0 || (job.Kind != "street" && job.Kind != "upgrade" && job.Kind != "upkeep") || m.shut(jobID, job) {
 		return false
 	}
 	if r := m.st.Jobs[jobID]; r != nil && r.Done > 0 {
@@ -737,6 +737,9 @@ func (m *projects) featuredText(jobID string, goal ...string) string {
 			in += ", on the way to " + m.jobLabel(g)
 		}
 	}
+	if job.Kind == "upkeep" {
+		return fmt.Sprintf("Today's cleanup is %s%s. Help clean it up!", label, in)
+	}
 	if name := aptTowerNames[job.Tower]; name != "" {
 		return fmt.Sprintf("The featured street project is now the restoration of %s%s. Help restore it!", name, in)
 	}
@@ -752,6 +755,9 @@ func (m *projects) featuredText(jobID string, goal ...string) string {
 // builtText is Global's line when the featured project is built.
 func (m *projects) builtText(jobID string) string {
 	job := m.t.Jobs[jobID]
+	if job.Kind == "upkeep" {
+		return fmt.Sprintf("%s is clean again! Thanks to everyone who helped.", m.jobLabel(job))
+	}
 	if name := aptTowerNames[job.Tower]; name != "" {
 		return fmt.Sprintf("%s is restored! Thanks to everyone who helped.", name)
 	}

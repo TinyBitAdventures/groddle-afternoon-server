@@ -231,6 +231,8 @@ type projJob struct {
 	Side       bool           `json:"side,omitempty"`    // a hall upgrade built beside the hall, not on it (the Library, group_hall_library.go): no level
 	Scale      float64        `json:"scale,omitempty"`   // a seasonal project's size, set once at its spawn (glitchmas_tree.go)
 	Tower      string         `json:"tower,omitempty"`   // an apartment tower's restoration: dormant until an admin starts it (apt_towers.go)
+	Upkeep     string         `json:"upkeep,omitempty"`  // a cleanup's kind, tower | street: idle until upkeep.go runs it
+	Of         string         `json:"of,omitempty"`      // and a tower cleanup's tower
 }
 
 type projDropRow struct {
@@ -415,6 +417,8 @@ type projState struct {
 	// the Global lines already said for them ("<job>/<moment>").
 	Seasons    map[string]*projJob `json:"seasons,omitempty"`
 	SeasonTold map[string]bool     `json:"seasonTold,omitempty"`
+	// Lane upkeep: the cleanups' schedule (upkeep.go).
+	Upkeep *upkeepState `json:"upkeep,omitempty"`
 	// #883: finished restorations and Tower floors waiting for the site to write them to the owner's home (home_restored_site.go).
 	HomeWrites map[string]*homeWrite `json:"homeWrites,omitempty"`
 	// Tower floors their owner cancelled, kept until the owner's game acks the cancel (home_projects.go towerCancel): job -> the owed id.
@@ -467,6 +471,8 @@ type projects struct {
 	pace *owedPacer
 	// The Glitchmas Tree's season timers (glitchmas_tree.go).
 	treeStarting, treeEnding func() bool
+	// The cleanups' next morning (upkeep.go).
+	upkeepTimer func() bool
 	// Call #4: per-player contribution cap per requirement in each phase on community street projects.
 	// Production default: 0.25 (25%) for community projects, 0.15 (15%) for tower restorations, for 12 hours
 	// after the phase opens. Setting capFrac <= 0 disables both.
@@ -623,6 +629,7 @@ func (m *projects) Register(r *Registry) {
 	m.registerCrew(r)     // projects_crew.go: project_work_start, project_work_stop
 	m.registerFeatured(r) // projects_featured.go: the featured project on connect, project_featured_dev
 	m.registerTree(r)     // glitchmas_tree.go: the Glitchmas Tree's season (G1375)
+	m.registerUpkeep(r)   // upkeep.go: a cleanup each morning (lane upkeep)
 	r.OnConnect(m.connected)
 	r.OnConnect(m.hallsConnected)
 	m.armHalls() // after the ledger is set: a claim that ran out while the server was down is told to the site
@@ -789,7 +796,7 @@ func (m *projects) row(id string) *projRow {
 // gate: may this player put anything into job now? ("" when yes)
 func (m *projects) gate(cl *Client, jobID string) (projJob, string) {
 	job, ok := m.job(jobID)
-	if !ok || m.aptShut(job) { // apt_towers.go: a tower's restoration not started is no project
+	if !ok || m.shut(jobID, job) { // apt_towers.go, upkeep.go: a tower's restoration not started, an idle cleanup, is no project
 		return job, projectTextNoJob
 	}
 	here := gStreet(cl.Street())
@@ -982,7 +989,7 @@ func (m *projects) contribute(r *projRow, id int64, name string, cost int64, opt
 // phase share cap (street builds, street/tower upgrades, and seasonal projects; NOT personal home
 // restorations, personal Tower floors, or group hall projects).
 func isCommunityProject(job projJob) bool {
-	return job.Kind == "street" || job.Kind == "upgrade" || job.Kind == "season"
+	return job.Kind == "street" || job.Kind == "upgrade" || job.Kind == "season" || job.Kind == "upkeep"
 }
 
 // phaseOpenedAt is when r's current phase opened/started (ms), or 0 if phase 0 has no activity yet.
@@ -1017,7 +1024,8 @@ func (m *projects) capFractionFor(job projJob) float64 {
 	if m.capFrac <= 0 || m.capFrac >= 1 {
 		return 0
 	}
-	if job.Tower != "" && m.towerCapFrac > 0 && m.towerCapFrac < 1 {
+	// Lane upkeep: a cleanup is sized as a tower restoration's stage, and capped as one (Austin 2026-12-17).
+	if (job.Tower != "" || job.Kind == "upkeep") && m.towerCapFrac > 0 && m.towerCapFrac < 1 {
 		return m.towerCapFrac
 	}
 	return m.capFrac
@@ -1730,6 +1738,12 @@ func (m *projects) settleIfComplete(jobID string, by ...int64) {
 	} else if final && job.Kind == "tower" {
 		r.Done = now
 		m.towerBuilt(jobID, job) // home_projects.go, G795
+	} else if final && job.Kind == "upkeep" {
+		// Lane upkeep: a cleanup opens no road and rests no street; Global thanks everyone and the featured slot frees (upkeep.go).
+		r.Done = now
+		m.toAll(map[string]any{"t": "project_built", "now": now, "job": jobID, "at": now, "option": "", "rest": map[string]int64{}})
+		log.Printf("project %s done: upkeep %s", jobID, job.Street)
+		m.featuredBuilt(jobID)
 	} else if final && job.Kind == "season" {
 		// G1375: the Glitchmas Tree is lit; no road, no street rest, not the featured slot (glitchmas_tree.go).
 		r.Done = now
@@ -1964,7 +1978,7 @@ func (m *projects) sync(cl *Client, frame json.RawMessage) {
 		if _, home := m.st.Homes[id]; home {
 			continue // a restoration is its home's, not the world's
 		}
-		if r.Done > 0 && (r.Hall == nil || r.Hall.Owned) {
+		if r.Done > 0 && (r.Hall == nil || r.Hall.Owned) && m.t.Jobs[id].Kind != "upkeep" { // upkeep.go: a cleanup builds nothing
 			built[id] = map[string]any{"at": r.Done, "option": r.Option}
 		}
 	}
@@ -1974,8 +1988,8 @@ func (m *projects) sync(cl *Client, frame json.RawMessage) {
 	if cl.Street() != "" {
 		jobs := map[string]any{}
 		for _, id := range m.offer[gStreet(cl.Street())] {
-			if m.aptShut(m.t.Jobs[id]) {
-				continue // apt_towers.go: not started, offered nowhere
+			if m.shut(id, m.t.Jobs[id]) {
+				continue // apt_towers.go, upkeep.go: not started or idle, offered nowhere
 			}
 			jobs[id] = m.rowJSON(id, m.st.Jobs[id], cl.ID())
 		}
