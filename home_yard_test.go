@@ -269,3 +269,25 @@ func TestAVisitorPlantsPetsASeedlingAndHarvestsAWoodTree(t *testing.T) {
 		}
 	}
 }
+
+// #1449: a visitor may sing to an owner's Butterfly (server-backed 1/day limit).
+func TestAVisitorSingsToTheOwnersButterfly(t *testing.T) {
+	r := newYardRig(t)
+	ada, bo, cy := r.visiting()
+	r.site.answer = yardAnswer{Status: "settled", Added: 0, Act: json.RawMessage(`{"id":"yd-0000000000000001","kind":"animal","target":"a2","verb":"sing_to","took":0,"at":1}`)}
+	r.do(bo, map[string]any{"t": "home_yard", "req": 7, "owner": 7, "kind": "animal", "id": "a2", "verb": "sing_to"})
+	r.settle()
+	if len(r.site.calls) != 1 || r.site.calls[0].Kind != "animal" || r.site.calls[0].ID != "a2" || r.site.calls[0].Verb != "sing_to" {
+		t.Fatalf("sing_to goes to the site: %+v", r.site.calls)
+	}
+	f := only(t, drain(bo), "home_yard_done")
+	if f["status"] != "settled" || f["req"] != float64(7) || f["act"].(map[string]any)["verb"] != "sing_to" {
+		t.Fatalf("Bo is answered: %v", f)
+	}
+	for _, who := range []*Client{ada, cy} {
+		a := only(t, drain(who), "home_yard_acted")
+		if a["owner"] != float64(7) || a["act"].(map[string]any)["verb"] != "sing_to" {
+			t.Fatalf("owner and other visitor hear sing_to: %v", a)
+		}
+	}
+}

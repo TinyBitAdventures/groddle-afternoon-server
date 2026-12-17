@@ -99,7 +99,7 @@ const (
 var (
 	yardAnimalRe = regexp.MustCompile(`^([btp]:)?a[0-9]{1,6}$`)
 	yardPlotRe   = regexp.MustCompile(`^(b:)?patch(_dark)?:[0-9]{1,2}$`)
-	yardVerbRe   = regexp.MustCompile(`^(pet|nibble|massage|milk|squeeze|dig|tend|water|harvest|mine|scrape|scoop|plant|open)$`)
+	yardVerbRe   = regexp.MustCompile(`^(pet|nibble|massage|milk|squeeze|sing_to|dig|tend|water|harvest|mine|scrape|scoop|plant|open)$`)
 	// HOMES2: a planting names the visitor's Seasoned Bean (patch.js verbs.plant 216-310).
 	yardBeanRe = regexp.MustCompile(`^bean_[a-z]{2,12}$`)
 	yardRockRe = regexp.MustCompile(`^(b:)?rock:[0-9]{1,2}$`)
