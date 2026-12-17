@@ -298,3 +298,46 @@ func TestAptTowerRestoredIsSharedWorldState(t *testing.T) {
 		t.Fatalf("restored after a restart: %v", world)
 	}
 }
+
+// Report (Austin 2026-12-17): Sabudana Drama Towers' restoration was started with every street built and
+// nothing featured, and it stayed off the Projects panel: a start only told the board's street. Now a start
+// with nothing featured makes the restoration the featured project at once, named by its building; with a
+// street project featured, that one keeps its place.
+func TestAptTowerStartIsFeaturedWhenNothingElseIs(t *testing.T) {
+	r := newProjRig(t, "", newFakeProjectLedger(), time.Unix(1_700_000_000, 0))
+	r.m.ledger = nil
+	r.m.trusted = true
+	// A street project is featured: starting Gregarious Towers leaves it there.
+	street := r.m.pickFeatured()
+	if street == "" || r.m.st.Featured == nil || r.m.st.Featured.Job != street {
+		t.Fatalf("a fresh world features a street project: %q %+v", street, r.m.st.Featured)
+	}
+	aptTowersStarted(r, "gregarious")
+	if r.m.st.Featured.Job != street {
+		t.Fatalf("a tower start took the featured place from %s: %+v", street, r.m.st.Featured)
+	}
+	// Every other project built (as on the live world, 2026-12-17), nothing featured.
+	for id := range r.m.t.Jobs {
+		if r.m.t.Jobs[id].Tower == "" {
+			r.m.row(id).Done = 1
+		}
+	}
+	r.m.row("apt-gregarious").Done = 1
+	r.m.st.Featured = nil
+	cy := r.player(40, "Cy", "GOTHER")
+	drain(cy)
+	aptTowersStarted(r, "sabudana")
+	if f := r.m.st.Featured; f == nil || f.Job != "apt-sabudana" || f.By != "auto" {
+		t.Fatalf("the started restoration is featured: %+v", f)
+	}
+	got := kinds(drain(cy), "project_featured")
+	if len(got) != 1 || got[0]["job"] != "apt-sabudana" {
+		t.Fatalf("everyone online told it is featured: %v", got)
+	}
+	if text := r.m.featuredText("apt-sabudana"); text != "The featured street project is now the restoration of Sabudana Drama Towers in Aranna. Help restore it!" {
+		t.Fatalf("Global's line: %q", text)
+	}
+	if text := r.m.builtText("apt-sabudana"); text != "Sabudana Drama Towers is restored! Thanks to everyone who helped." {
+		t.Fatalf("Global's built line: %q", text)
+	}
+}

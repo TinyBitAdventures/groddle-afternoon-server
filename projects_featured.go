@@ -737,6 +737,9 @@ func (m *projects) featuredText(jobID string, goal ...string) string {
 			in += ", on the way to " + m.jobLabel(g)
 		}
 	}
+	if name := aptTowerNames[job.Tower]; name != "" {
+		return fmt.Sprintf("The featured street project is now the restoration of %s%s. Help restore it!", name, in)
+	}
 	if job.Kind == "upgrade" {
 		return fmt.Sprintf("The featured street project is now the upgrade of %s%s. Help build it!", label, in)
 	}
@@ -749,6 +752,9 @@ func (m *projects) featuredText(jobID string, goal ...string) string {
 // builtText is Global's line when the featured project is built.
 func (m *projects) builtText(jobID string) string {
 	job := m.t.Jobs[jobID]
+	if name := aptTowerNames[job.Tower]; name != "" {
+		return fmt.Sprintf("%s is restored! Thanks to everyone who helped.", name)
+	}
 	if job.Kind == "upgrade" {
 		return fmt.Sprintf("The upgrade of %s is built! Thanks to everyone who helped.", m.jobLabel(job))
 	}

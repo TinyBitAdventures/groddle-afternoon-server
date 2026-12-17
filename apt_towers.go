@@ -26,6 +26,10 @@ import (
 // aptTowerIDs are the towers with a restoration (the game's js/tower-floors.js ids).
 var aptTowerIDs = []string{"gregarious", "sabudana"}
 
+// aptTowerNames are the buildings by name, as the game's js/apartment-tower-restore.js labels them
+// (Global says "the restoration of Sabudana Drama Towers", not "the upgrade of Sabudana Drama").
+var aptTowerNames = map[string]string{"gregarious": "Gregarious Towers", "sabudana": "Sabudana Drama Towers"}
+
 func init() { serviceHandlers["apt_tower"] = adminAptTower }
 
 func knownAptTower(id string) bool {
@@ -116,6 +120,12 @@ func (m *projects) aptTowerStart(tower string) string {
 	// those on its street or in its lobby get its board's row.
 	m.toAll(map[string]any{"t": "apt_towers", "on": m.aptTowersList()})
 	m.broadcast(m.aptTowerJob(tower))
+	// With nothing featured (every street built), the restoration becomes the featured project now, not at the
+	// next restart or build: the Projects panel, the line under the street name and Global all show it.
+	if m.ensureFeatured() { // it saves
+		m.flushFeaturedNotice()
+		m.toAll(m.featuredMsg())
+	}
 	return "ok"
 }
 
