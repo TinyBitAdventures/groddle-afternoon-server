@@ -223,6 +223,7 @@ var deliveries = map[string]delivery{
 	"group_renamed":          {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"groups_status":          {deliverAnswer, "the answer to this socket's own request, decided in the same moment in the hub: a page that lost its socket asks again (or the act did nothing)", ""},
 	"hall_board_notes":       {deliverStreet, "what a street shows; the Bulletin Board's notes are the site's (HallSocial.php) and the page reads them again when it opens the board", ""},
+	"hall_board_motions":     {deliverStreet, "what a street shows; the Bulletin Board's motions and votes are the site's (HallSocial.php) and the page reads them again when it opens the board", ""},
 	"hall_cabinet":           {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"hall_cabinet_moved":     {deliverSite, "settled in the site's ledger under its op; the page applies it once by op, and what the save has not applied comes back from the site (Ledger.php pending, catchUp on load)", ""},
 	"hall_decor":             {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},

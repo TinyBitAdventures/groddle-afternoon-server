@@ -430,6 +430,15 @@ func TestHallNoteRoutesToTheRightStreets(t *testing.T) {
 	if len(kinds(drain(ada), "hall_board_notes")) != 0 || len(kinds(drain(bo), "hall_board_notes")) != 0 {
 		t.Fatal("board_notes reached room or lot street")
 	}
+	if code := r.service(hallNoteService, map[string]any{"group": hsGroup, "job": hsJob, "kind": "board_motions"}); code != http.StatusOK {
+		t.Fatalf("board_motions status: %d", code)
+	}
+	if got := kinds(drain(cy), "hall_board_motions"); len(got) != 1 || got[0]["job"] != hsJob || got[0]["group"].(float64) != float64(hsGroup) {
+		t.Fatalf("board_motions to the hall street: %v", got)
+	}
+	if len(kinds(drain(ada), "hall_board_motions")) != 0 || len(kinds(drain(bo), "hall_board_motions")) != 0 {
+		t.Fatal("board_motions reached room or lot street")
+	}
 	if h := r.history("group:12"); len(h) != 1 || h[0].Text != "Ada put 5 Apples in the hall's shop." {
 		t.Fatalf("Activity line: %+v", h)
 	}
