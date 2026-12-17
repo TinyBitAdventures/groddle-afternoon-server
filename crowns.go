@@ -270,6 +270,7 @@ type crownMember struct {
 	lockUntil time.Time
 	autoLeave func() bool
 	grace     func() bool
+	spendOp   string // teleporter ledger spend op, cleared once a round starts (crowns_teleporter.go)
 }
 
 type crownMatch struct {
@@ -709,12 +710,16 @@ func crownIDs(refs []crownRef) []int64 {
 // —— Matches ——
 
 func (mt *crownMatch) member(id int64) *crownMember {
+	var stale *crownMember
 	for _, mem := range mt.members {
 		if mem.ID == id {
-			return mem
+			if !mem.gone {
+				return mem
+			}
+			stale = mem
 		}
 	}
-	return nil
+	return stale
 }
 
 // start is games_invite_start (inc_games.js 2597-2617): one new arena for them all.
@@ -986,6 +991,9 @@ func (m *crowns) goNow(mt *crownMatch) {
 		return
 	}
 	mt.status = "running"
+	for _, o := range mt.members {
+		o.spendOp = ""
+	}
 	now := m.h.Now()
 	mt.lastTick, mt.lastState = now, now
 	m.chooseIt(mt, 0)
@@ -1214,6 +1222,7 @@ func (m *crowns) end(mt *crownMatch, winner *crownRef, why string) {
 		if oc := m.h.ClientLocked(mem.ID); oc != nil {
 			m.h.SendLocked(oc, msg)
 		}
+		m.refundUnstarted(mt, mem)
 		pid := mem.ID
 		if mem.autoLeave != nil {
 			mem.autoLeave()
@@ -1519,6 +1528,7 @@ func (m *crowns) drop(mt *crownMatch, id int64) {
 	if m.matchOf[id] == mt {
 		delete(m.matchOf, id)
 	}
+	m.refundUnstarted(mt, mem)
 	live := 0
 	for _, o := range mt.members {
 		if !o.gone {

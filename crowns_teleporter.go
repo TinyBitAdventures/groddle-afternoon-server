@@ -19,8 +19,9 @@ package main
 //     2 min unclicked (210). dismissOverlaysAndStart 231-342 with instance.js
 //     can_start_game 579-602: min_retry_players (3) ready and nobody unready;
 //     "You must wait for more players before this game can begin." with
-//     Leave (259-266). The 50 currants are not given back for leaving: the
-//     source never did.
+//     Leave (259-266). The original source did not refund on leave; ours gives
+//     the 50 currants back if a player leaves or the match ends before a round
+//     actually starts.
 //
 // Ours:
 //   - The teleporter's games are its own: a ticket's game stays its four
@@ -32,8 +33,9 @@ package main
 //   - The currants go through the site's ledger (POST groddle/v1/ledger/spend,
 //     why game_teleporter, LedgerSpend.php), so the server, not the page,
 //     decides there were 50. A spend that bought nothing (no answer from the
-//     ledger, or the player gone, dead or busy when the second is up) is given
-//     back (ledger/spend/refund), owed in -crowns-file until the site answers.
+//     ledger, the player gone, dead or busy when the second is up, or leaving
+//     or the match ending before a round starts) is given back
+//     (ledger/spend/refund), owed in -crowns-file until the site answers.
 //   - The spend and its refund reach the page as crown_paid and
 //     crown_paid_back, owed until acked (crown_ack), so a page that missed
 //     one hears it on its next connect; the page applies each once by id (the
@@ -172,7 +174,7 @@ func (m *crowns) teleJoin(id int64, op string) {
 	if mt == nil {
 		mt = m.newOpenMatch()
 	}
-	mem := &crownMember{crownRef: crownRef{id, cl.Name()}, slot: m.freeSlot(mt), fresh: true}
+	mem := &crownMember{crownRef: crownRef{id, cl.Name()}, slot: m.freeSlot(mt), fresh: true, spendOp: op}
 	mt.members = append(mt.members, mem)
 	m.matchOf[id] = mt
 	mem.autoLeave = m.h.After(crownsAutoLeave, func() { m.idle(mt, id) })
@@ -254,6 +256,17 @@ func (m *crowns) freeSlot(mt *crownMatch) int {
 			return i
 		}
 	}
+}
+
+// refundUnstarted gives a teleporter player's 50c back once if no round ever started for them
+// (goNow clears spendOp for everyone in the match when a round begins).
+func (m *crowns) refundUnstarted(mt *crownMatch, mem *crownMember) {
+	if !mt.open || mem == nil || mem.spendOp == "" {
+		return
+	}
+	op := mem.spendOp
+	mem.spendOp = ""
+	m.refundTele(op, mem.ID)
 }
 
 // refundTele gives a teleporter spend back: owed in the state file until the site answers.

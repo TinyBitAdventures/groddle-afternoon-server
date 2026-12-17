@@ -175,16 +175,21 @@ func TestCrownsTeleporterGameWaitsWhenPlayersLeave(t *testing.T) {
 	r.do(cls[0], map[string]any{"t": "crown_ready", "match": id})
 	r.do(cls[1], map[string]any{"t": "crown_ready", "match": id})
 	r.do(cls[2], map[string]any{"t": "crown_leave", "match": id})
-	for _, cl := range cls {
+	r.fire(0)
+	back := one(t, drain(cls[2]), "crown_paid_back")
+	if back["currants"].(float64) != 50 || back["text"] != crownsTeleportBack {
+		t.Fatalf("leaving before start refunds 50c %v", back)
+	}
+	for _, cl := range cls[:2] {
 		drain(cl)
 	}
 	mt := r.m.matches[id]
 	if mt == nil || mt.status != "waiting" || mt.closed {
 		t.Fatalf("a teleporter game under three waits for more (ticket games end short) %+v", mt)
 	}
-	// The 50 currants stay spent for leaving (the source never gave them back).
-	if len(led.refunds) != 0 {
-		t.Fatalf("no refund for leaving %v", led.refunds)
+	// Leaving before a round starts gives the 50 currants back once.
+	if len(led.refunds) != 1 || !strings.HasSuffix(led.refunds[0], " 3") {
+		t.Fatalf("Cy refunded once for leaving before start %v", led.refunds)
 	}
 	// Di comes and clicks: three ready, nobody unready.
 	di := r.atTeleporter(4, "Di")
@@ -195,12 +200,16 @@ func TestCrownsTeleporterGameWaitsWhenPlayersLeave(t *testing.T) {
 	drain(di)
 	r.do(di, map[string]any{"t": "crown_ready", "match": id})
 	one(t, drain(cls[0]), "crown_soon")
-	// Everyone leaves: the game is forgotten.
+	// Everyone leaves before GO: each is refunded once and the game is forgotten.
 	r.do(cls[0], map[string]any{"t": "crown_leave", "match": id})
 	r.do(cls[1], map[string]any{"t": "crown_leave", "match": id})
 	r.do(di, map[string]any{"t": "crown_leave", "match": id})
+	r.fire(0)
 	if r.m.matches[id] != nil {
 		t.Fatal("the last one out ends it")
+	}
+	if len(led.refunds) != 4 {
+		t.Fatalf("all four players who left before start refunded once each %v", led.refunds)
 	}
 }
 
@@ -320,5 +329,138 @@ func TestCrownsTeleporterRefundSurvivesARestart(t *testing.T) {
 	}
 	if back := one(t, drain(ada2), "crown_paid_back"); back["currants"].(float64) != 50 {
 		t.Fatalf("back %v", back)
+	}
+}
+
+func TestCrownsTeleporterRefundsOnLeaveIdleAndDisconnectBeforeStart(t *testing.T) {
+	r, led := newTeleRig(t)
+	ada := r.atTeleporter(1, "Ada")
+	bo := r.atTeleporter(2, "Bo")
+	cy := r.atTeleporter(3, "Cy")
+	mm := r.teleport(ada)
+	r.teleport(bo)
+	r.teleport(cy)
+	id, street := mm["match"].(string), mm["street"].(string)
+	r.at(ada, street, r.m.a.Starts[0][0], r.m.a.Starts[0][1])
+	r.at(bo, street, r.m.a.Starts[1][0], r.m.a.Starts[1][1])
+	r.at(cy, street, r.m.a.Starts[2][0], r.m.a.Starts[2][1])
+	drain(ada)
+	drain(bo)
+	drain(cy)
+
+	// Ada leaves explicitly before the match starts -> refunded once.
+	r.do(ada, map[string]any{"t": "crown_leave", "match": id})
+	r.do(ada, map[string]any{"t": "crown_leave", "match": id}) // duplicate leave is a no-op
+	r.fire(0)
+	if back := one(t, drain(ada), "crown_paid_back"); back["currants"].(float64) != 50 || back["text"] != crownsTeleportBack {
+		t.Fatalf("Ada refund %v", back)
+	}
+	if len(led.refunds) != 1 || !strings.HasSuffix(led.refunds[0], " 1") {
+		t.Fatalf("Ada refunded once %v", led.refunds)
+	}
+
+	// Bo disconnects and grace expires before the match starts -> refunded once, owed on reconnect.
+	r.hub.Disconnect(bo)
+	if len(led.refunds) != 1 {
+		t.Fatalf("still in grace %v", led.refunds)
+	}
+	r.fire(crownsGrace)
+	r.fire(0)
+	if len(led.refunds) != 2 || !strings.HasSuffix(led.refunds[1], " 2") {
+		t.Fatalf("Bo refunded once after grace %v", led.refunds)
+	}
+	bo = r.hub.Connect(Claims{Sub: 2, Name: "Bo"})
+	if back := one(t, drain(bo), "crown_paid_back"); back["currants"].(float64) != 50 || back["text"] != crownsTeleportBack {
+		t.Fatalf("Bo hears refund on reconnect %v", back)
+	}
+
+	// Cy stays idle until autoLeave -> removed and refunded once.
+	r.fire(crownsAutoLeave)
+	r.fire(0)
+	msgs := drain(cy)
+	one(t, msgs, "crown_removed")
+	if back := one(t, msgs, "crown_paid_back"); back["currants"].(float64) != 50 || back["text"] != crownsTeleportBack {
+		t.Fatalf("Cy idle refund %v", back)
+	}
+	if len(led.refunds) != 3 || !strings.HasSuffix(led.refunds[2], " 3") {
+		t.Fatalf("Cy refunded once on idle %v", led.refunds)
+	}
+}
+
+func TestCrownsTeleporterRefundsOnceWhenUnstartedMatchTimesOut(t *testing.T) {
+	r, led := newTeleRig(t)
+	ada := r.atTeleporter(1, "Ada")
+	bo := r.atTeleporter(2, "Bo")
+	mm := r.teleport(ada)
+	r.teleport(bo)
+	id, street := mm["match"].(string), mm["street"].(string)
+	r.at(ada, street, r.m.a.Starts[0][0], r.m.a.Starts[0][1])
+	r.at(bo, street, r.m.a.Starts[1][0], r.m.a.Starts[1][1])
+	r.do(ada, map[string]any{"t": "crown_ready", "match": id})
+	r.do(bo, map[string]any{"t": "crown_ready", "match": id})
+	drain(ada)
+	drain(bo)
+
+	// Match hits max life before ever starting a round.
+	r.fire(crownsMaxLife)
+	r.fire(0)
+	for _, cl := range []*Client{ada, bo} {
+		msgs := drain(cl)
+		if end := one(t, msgs, "crown_end"); end["why"] != "timeout" {
+			t.Fatalf("expected timeout end %v", end)
+		}
+		if back := one(t, msgs, "crown_paid_back"); back["currants"].(float64) != 50 || back["text"] != crownsTeleportBack {
+			t.Fatalf("expected 50c refund on timeout %v", back)
+		}
+	}
+	if len(led.refunds) != 2 {
+		t.Fatalf("both players refunded once %v", led.refunds)
+	}
+
+	// Leaving or disconnecting after timeout must NOT trigger a second refund.
+	r.do(ada, map[string]any{"t": "crown_leave", "match": id})
+	r.hub.Disconnect(bo)
+	r.fire(crownsGrace)
+	r.fire(crownsLinger)
+	r.fire(0)
+	if len(led.refunds) != 2 {
+		t.Fatalf("no duplicate refunds after timeout %v", led.refunds)
+	}
+}
+
+func TestCrownsTeleporterNoRefundOnceRoundStarts(t *testing.T) {
+	r, led := newTeleRig(t)
+	var cls []*Client
+	var mm map[string]any
+	for i, n := range []string{"Ada", "Bo", "Cy"} {
+		cl := r.atTeleporter(int64(i+1), n)
+		cls = append(cls, cl)
+		mm = r.teleport(cl)
+		r.at(cl, mm["street"].(string), r.m.a.Starts[i][0], r.m.a.Starts[i][1])
+	}
+	id := mm["match"].(string)
+	for _, cl := range cls {
+		drain(cl)
+		r.do(cl, map[string]any{"t": "crown_ready", "match": id})
+	}
+	r.fire(crownsSoon)
+	r.fire(4000 * time.Millisecond)
+	one(t, drain(cls[0]), "crown_go")
+	drain(cls[1])
+	drain(cls[2])
+
+	// Leaving mid-game, disconnecting, and ending the match empty must NOT refund.
+	r.do(cls[0], map[string]any{"t": "crown_leave", "match": id})
+	r.hub.Disconnect(cls[1])
+	r.fire(crownsGrace)
+	r.do(cls[2], map[string]any{"t": "crown_leave", "match": id})
+	r.fire(0)
+	if len(led.refunds) != 0 {
+		t.Fatalf("no refunds once a round has started %v", led.refunds)
+	}
+	for _, cl := range []*Client{cls[0], cls[2]} {
+		if len(kinds(drain(cl), "crown_paid_back")) != 0 {
+			t.Fatalf("unexpected crown_paid_back after game started")
+		}
 	}
 }
