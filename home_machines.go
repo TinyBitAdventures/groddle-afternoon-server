@@ -102,8 +102,9 @@ const (
 )
 
 var (
-	machineIDRe    = regexp.MustCompile(`^hm-[0-9a-f]{16}$`)
-	machineClassRe = regexp.MustCompile(`^(fuelmaker|blockmaker|metalmaker|woodworker)$`)
+	machineIDRe       = regexp.MustCompile(`^hm-[0-9a-f]{16}$`)
+	machineFixedIDRe  = regexp.MustCompile(`^rm-[A-Za-z0-9_-]{1,32}$`)
+	machineClassRe    = regexp.MustCompile(`^(fuelmaker|blockmaker|metalmaker|woodworker)$`)
 	// #781 (reopened): what may be set down from the pack: a machine, or the folded Machine Stand
 	// (machine_stand.js place 507-650: takeable_drop where canDrop allows, to be assembled there). The
 	// stand has no tank; the site takes it from the owner's ledger and refuses it in a machine room.
@@ -117,6 +118,9 @@ var (
 	machineVerbs = map[string]bool{"place": true, "take": true, "use": true, "collect": true, "refuel": true, "music": true, "check": true, "move": true,
 		"disassemble": true, "disassemble_full": true, "pickup": true,
 		"stand_assemble": true, "add": true, "install": true, "assemble_full": true}
+	// #1507: built-in Community Machine Room machines (owner 0, id rm-...) can never be placed, moved,
+	// picked up, or disassembled.
+	machineFixedVerbs = map[string]bool{"use": true, "collect": true, "refuel": true, "music": true, "check": true}
 )
 
 func init() { modules = append(modules, newHomeMachines) }
@@ -283,21 +287,30 @@ func (m *homeMachines) act(cl *Client, frame json.RawMessage) {
 	if f, ok := req.(float64); !ok || f < 0 || f > 1e9 {
 		req = nil
 	}
-	ok := owner > 0 && machineVerbs[msg.Verb]
-	switch msg.Verb {
-	case "place":
-		ok = ok && machinePlaceRe.MatchString(msg.Class) && msg.Rx != nil && *msg.Rx >= -machineRxMax && *msg.Rx <= machineRxMax && (msg.Fuel == nil || (*msg.Fuel >= 0 && *msg.Fuel <= 200))
-	case "move":
-		ok = ok && machineIDRe.MatchString(msg.ID) && msg.Rx != nil && *msg.Rx >= -machineRxMax && *msg.Rx <= machineRxMax
-	case "use":
-		ok = ok && machineIDRe.MatchString(msg.ID) && machineKeyRe.MatchString(msg.Key) && msg.Qty >= 1 && msg.Qty <= 999
-	case "add":
-		// The part: any class name; the site says whether it goes on next.
-		ok = ok && machineIDRe.MatchString(msg.ID) && machineKeyRe.MatchString(msg.Class)
-	case "assemble_full":
-		ok = ok && machineIDRe.MatchString(msg.ID) && machineClassRe.MatchString(msg.Class)
-	default:
-		ok = ok && machineIDRe.MatchString(msg.ID)
+	fixed := owner == 0
+	var ok bool
+	if fixed {
+		ok = machineFixedVerbs[msg.Verb] && machineFixedIDRe.MatchString(msg.ID)
+		if msg.Verb == "use" {
+			ok = ok && machineKeyRe.MatchString(msg.Key) && msg.Qty >= 1 && msg.Qty <= 999
+		}
+	} else {
+		ok = owner > 0 && machineVerbs[msg.Verb]
+		switch msg.Verb {
+		case "place":
+			ok = ok && machinePlaceRe.MatchString(msg.Class) && msg.Rx != nil && *msg.Rx >= -machineRxMax && *msg.Rx <= machineRxMax && (msg.Fuel == nil || (*msg.Fuel >= 0 && *msg.Fuel <= 200))
+		case "move":
+			ok = ok && machineIDRe.MatchString(msg.ID) && msg.Rx != nil && *msg.Rx >= -machineRxMax && *msg.Rx <= machineRxMax
+		case "use":
+			ok = ok && machineIDRe.MatchString(msg.ID) && machineKeyRe.MatchString(msg.Key) && msg.Qty >= 1 && msg.Qty <= 999
+		case "add":
+			// The part: any class name; the site says whether it goes on next.
+			ok = ok && machineIDRe.MatchString(msg.ID) && machineKeyRe.MatchString(msg.Class)
+		case "assemble_full":
+			ok = ok && machineIDRe.MatchString(msg.ID) && machineClassRe.MatchString(msg.Class)
+		default:
+			ok = ok && machineIDRe.MatchString(msg.ID)
+		}
 	}
 	if !ok {
 		m.refuse(cl, req, owner, msg.Verb, "bad", machineTextBad)
@@ -318,7 +331,7 @@ func (m *homeMachines) act(cl *Client, frame json.RawMessage) {
 		m.refuse(cl, req, owner, msg.Verb, "own", text)
 		return
 	}
-	if owner != actor && m.blocked(owner, actor) {
+	if owner > 0 && owner != actor && m.blocked(owner, actor) {
 		m.refuse(cl, req, owner, msg.Verb, "blocked", homeTextBlocked)
 		return
 	}
@@ -369,13 +382,35 @@ var machineRooms = map[string]string{
 	"GIF16EM56A12FSB": "mr:forest",
 }
 
+// machineHallRooms are the ten built Group Halls' Community Machine Rooms (#1507; group_hall_streets.go
+// hallRoomPrefix, js/group-hall-room.js HALL_ROOM_TSIDS) and their places. Only fixed room machines
+// (owner 0) stand in these rooms; membership/open-house access is gated by group_hall_streets.go on join.
+var machineHallRooms = map[string]string{
+	"GHALLROOM00689": "mr:h689",
+	"GHALLROOM00690": "mr:h690",
+	"GHALLROOM00691": "mr:h691",
+	"GHALLROOM00692": "mr:h692",
+	"GHALLROOM00693": "mr:h693",
+	"GHALLROOM00694": "mr:h694",
+	"GHALLROOM00695": "mr:h695",
+	"GHALLROOM00696": "mr:h696",
+	"GHALLROOM00697": "mr:h697",
+	"GHALLROOM00698": "mr:h698",
+}
+
 // machinePlace names where in owner's home a street is: "street" (HOME_<owner>), "house"
 // (HOUSE_<owner>, the ground floor), "house:<floor>" (HOUSE_<owner>_<floor>, an upper floor) or
-// "tower:<floor>" (TOWER_<owner>_<floor>); in a machine room its place,
-// whoever the owner; "" anywhere else.
+// "tower:<floor>" (TOWER_<owner>_<floor>); in a public machine room its place, whoever the owner;
+// in a Group Hall machine room its place for fixed room machines (owner 0); "" anywhere else.
 func machinePlace(street string, owner int64) (string, string) {
 	if p := machineRooms[street]; p != "" {
 		return p, street
+	}
+	if owner == 0 {
+		if p := machineHallRooms[street]; p != "" {
+			return p, street
+		}
+		return "", ""
 	}
 	if t := towerOwner(street); t > 0 {
 		if t != owner {
@@ -434,7 +469,11 @@ func (m *homeMachines) answered(a machineAct, street string, req any, name strin
 		return
 	}
 	if ans.Status == "settled" {
-		log.Printf("home machines: %d %s %s in %d's home, %s (%s)", a.Actor, a.Verb, a.ID, a.Owner, a.Place, a.Op)
+		if a.Owner == 0 {
+			log.Printf("home machines: %d %s %s in %s (%s)", a.Actor, a.Verb, a.ID, a.Place, a.Op)
+		} else {
+			log.Printf("home machines: %d %s %s in %d's home, %s (%s)", a.Actor, a.Verb, a.ID, a.Owner, a.Place, a.Op)
+		}
 	}
 	out := map[string]any{"t": "home_machine_changed", "owner": a.Owner, "verb": a.Verb, "by": map[string]any{"id": a.Actor, "name": name}, "machine": machineRaw(ans.Machine), "paid": paid, "now": ans.Now}
 	if ans.Status != "settled" {
@@ -444,9 +483,11 @@ func (m *homeMachines) answered(a machineAct, street string, req any, name strin
 		out["gone"] = ans.Gone
 	}
 	told := map[int64]bool{a.Actor: true}
-	if o := m.h.ClientLocked(a.Owner); o != nil && !told[a.Owner] {
-		told[a.Owner] = true
-		m.h.SendLocked(o, out)
+	if a.Owner > 0 {
+		if o := m.h.ClientLocked(a.Owner); o != nil && !told[a.Owner] {
+			told[a.Owner] = true
+			m.h.SendLocked(o, out)
+		}
 	}
 	for _, o := range m.h.StreetLocked(street) {
 		if !told[o.ID()] {

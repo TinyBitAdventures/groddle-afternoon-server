@@ -662,3 +662,128 @@ func TestTheOwnerSetsAFoldedStandDown(t *testing.T) {
 		t.Fatalf("the site heard only the owner's stand: %+v", r.site.calls)
 	}
 }
+
+// #1507: built-in Community Machine Room machines (all 3 public rooms + all 10 Group Hall rooms)
+// route through home_machine with owner 0 and id rm-..., broadcasting changes to everyone in the
+// room and refusing any pick-up, move, place, or disassemble verb before reaching the site.
+func TestFixedCommunityRoomMachinesSyncAcrossAllThirteenRooms(t *testing.T) {
+	r := newMachineRig(t)
+	allRooms := map[string]string{
+		"GCR101Q98A12EHH": "mr:meadow",
+		"GA9MU59GB792T80": "mr:besara",
+		"GIF16EM56A12FSB": "mr:forest",
+		"GHALLROOM00689":  "mr:h689",
+		"GHALLROOM00690":  "mr:h690",
+		"GHALLROOM00691":  "mr:h691",
+		"GHALLROOM00692":  "mr:h692",
+		"GHALLROOM00693":  "mr:h693",
+		"GHALLROOM00694":  "mr:h694",
+		"GHALLROOM00695":  "mr:h695",
+		"GHALLROOM00696":  "mr:h696",
+		"GHALLROOM00697":  "mr:h697",
+		"GHALLROOM00698":  "mr:h698",
+	}
+	for street, place := range allRooms {
+		if p, s := machinePlace(street, 0); p != place || s != street {
+			t.Fatalf("fixed machinePlace(%s, 0) = (%q, %q), want (%q, %q)", street, p, s, place, street)
+		}
+	}
+	// Player-placed machines (owner > 0) are not allowed in Group Hall rooms; fixed machines (owner 0) are not allowed in homes or public streets.
+	for _, s := range []string{"HOME_7", "HOUSE_7", "TOWER_7_0", "LA5101HF7F429V", "GHALLROOM00999"} {
+		if p, _ := machinePlace(s, 0); p != "" {
+			t.Fatalf("fixed machinePlace(%s, 0) = %q, want empty", s, p)
+		}
+	}
+	if p, _ := machinePlace("GHALLROOM00689", 7); p != "" {
+		t.Fatalf("player-placed machinePlace(GHALLROOM00689, 7) = %q, want empty", p)
+	}
+
+	ada, bo, cy := r.connect(7, "Ada"), r.connect(9, "Bo"), r.connect(11, "Cy")
+	r.join(ada, "GHALLROOM00689")
+	r.join(bo, "GHALLROOM00689")
+	r.join(cy, "GCR101Q98A12EHH")
+	drain(ada)
+	drain(bo)
+	drain(cy)
+
+	fixedResp := json.RawMessage(`{"id":"rm-hall689-3","owner":0,"class":"woodworker","place":"mr:h689","rx":169,"fuel":190,"music":true,"job":null,"waiting":[],"fixed":true}`)
+	r.site.answer = machineAnswer{Status: "settled", Machine: fixedResp, Cells: 3, Now: 100}
+
+	// Ada refuels the Woodworker in GHALLROOM00689; Bo in the same room sees home_machine_changed, Cy in Meadow does not.
+	r.do(ada, map[string]any{"t": "home_machine", "req": 500000001, "owner": 0, "verb": "refuel", "id": "rm-hall689-3", "all": true})
+	r.settle()
+	if len(r.site.calls) != 1 {
+		t.Fatalf("expected 1 site call, got %d", len(r.site.calls))
+	}
+	c := r.site.calls[0]
+	if c.Owner != 0 || c.Actor != 7 || c.Place != "mr:h689" || c.Verb != "refuel" || c.ID != "rm-hall689-3" || !c.All {
+		t.Fatalf("unexpected site call: %+v", c)
+	}
+	done := only(t, drain(ada), "home_machine_done")
+	if done["status"] != "settled" || done["owner"] != float64(0) || done["cells"] != float64(3) {
+		t.Fatalf("Ada done frame: %v", done)
+	}
+	changed := only(t, drain(bo), "home_machine_changed")
+	if changed["owner"] != float64(0) || changed["verb"] != "refuel" || changed["machine"].(map[string]any)["fuel"] != float64(190) {
+		t.Fatalf("Bo changed frame: %v", changed)
+	}
+	if got := drain(cy); len(got) != 0 {
+		t.Fatalf("Cy in another room should not receive broadcast: %v", got)
+	}
+
+	// All allowed fixed verbs work (use, collect, music, check).
+	for i, msg := range []map[string]any{
+		{"verb": "use", "id": "rm-hall689-3", "key": "board", "qty": 2},
+		{"verb": "collect", "id": "rm-hall689-3"},
+		{"verb": "music", "id": "rm-hall689-4", "on": false},
+		{"verb": "check", "id": "rm-hall689-3"},
+	} {
+		msg["t"], msg["req"], msg["owner"] = "home_machine", 500000010+i, 0
+		r.do(ada, msg)
+		r.settle()
+		if f := only(t, drain(ada), "home_machine_done"); f["status"] != "settled" {
+			t.Fatalf("verb %s failed: %v", msg["verb"], f)
+		}
+		only(t, drain(bo), "home_machine_changed")
+	}
+
+	// Forbidden verbs on fixed machines and ID/owner spoofing are all refused before hitting the site.
+	callsBefore := len(r.site.calls)
+	badCases := []struct {
+		wantWhy string
+		msg     map[string]any
+	}{
+		{"bad", map[string]any{"owner": 0, "verb": "take", "id": "rm-hall689-3"}},
+		{"bad", map[string]any{"owner": 0, "verb": "move", "id": "rm-hall689-3", "rx": 100}},
+		{"bad", map[string]any{"owner": 0, "verb": "place", "class": "woodworker", "rx": 100}},
+		{"bad", map[string]any{"owner": 0, "verb": "disassemble", "id": "rm-hall689-3"}},
+		{"bad", map[string]any{"owner": 0, "verb": "disassemble_full", "id": "rm-hall689-3"}},
+		{"bad", map[string]any{"owner": 0, "verb": "pickup", "id": "rm-hall689-3"}},
+		{"bad", map[string]any{"owner": 0, "verb": "stand_assemble", "id": "rm-hall689-3"}},
+		{"bad", map[string]any{"owner": 0, "verb": "add", "id": "rm-hall689-3", "class": "woodworker_fuser"}},
+		{"bad", map[string]any{"owner": 0, "verb": "install", "id": "rm-hall689-3"}},
+		{"bad", map[string]any{"owner": 0, "verb": "assemble_full", "id": "rm-hall689-3", "class": "woodworker"}},
+		{"bad", map[string]any{"owner": 0, "verb": "refuel", "id": "hm-00000000000000aa"}},
+		{"bad", map[string]any{"owner": 7, "verb": "take", "id": "rm-hall689-3"}},
+		{"bad", map[string]any{"owner": 7, "verb": "refuel", "id": "rm-hall689-3"}},
+	}
+	for i, tc := range badCases {
+		r.now = r.now.Add(time.Second)
+		tc.msg["t"], tc.msg["req"] = "home_machine", 500000100+i
+		r.do(ada, tc.msg)
+		if f := only(t, drain(ada), "home_machine_done"); f["status"] != "refused" || f["why"] != tc.wantWhy {
+			t.Fatalf("case %d (%v): got %v, want refused/%s", i, tc.msg, f, tc.wantWhy)
+		}
+	}
+	// Standing on a public street and acting on a fixed machine is refused with "away".
+	r.now = r.now.Add(time.Second)
+	r.join(ada, "LA5101HF7F429V")
+	drain(ada)
+	r.do(ada, map[string]any{"t": "home_machine", "req": 500000200, "owner": 0, "verb": "refuel", "id": "rm-hall689-3"})
+	if f := only(t, drain(ada), "home_machine_done"); f["status"] != "refused" || f["why"] != "away" {
+		t.Fatalf("fixed act away from machine room: got %v", f)
+	}
+	if len(r.site.calls) != callsBefore {
+		t.Fatalf("refused fixed acts must never reach the site: before=%d after=%d", callsBefore, len(r.site.calls))
+	}
+}
