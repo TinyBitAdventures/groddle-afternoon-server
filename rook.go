@@ -300,7 +300,7 @@ type rookWorld struct {
 	upgrades map[string]map[string]rookSpot
 	order    []string // every street, sorted (the world's schedule walks them in this order)
 	hubs     map[string][]string
-	values   map[string]int
+	values   map[string]float64
 	refused  map[string]bool
 }
 
@@ -308,7 +308,7 @@ func loadRookWorld(raw []byte) (*rookWorld, error) {
 	var file struct {
 		Streets  map[string][]any            `json:"streets"`
 		Upgrades map[string]map[string][]any `json:"upgrades"`
-		Values   map[string]int              `json:"values"`
+		Values   map[string]float64          `json:"values"`
 		Refused  []string                    `json:"refused"`
 	}
 	if err := json.Unmarshal(raw, &file); err != nil {
@@ -1407,10 +1407,10 @@ func (m *rook) strikeDamage(item string, count int, giant string, bonus float64)
 		damage = rookEmblemDamage * count
 	} else {
 		value := m.w.values[item]
-		if value == 0 {
+		if value <= 0 {
 			value = 1 // js/shrines.js donationValueFor's floor
 		}
-		damage = int(float64(value*count) * 0.1)
+		damage = int(value * float64(count) * 0.1)
 	}
 	if damage > 0 && bonus > 0 {
 		damage += int(math.Round(float64(damage) * bonus))

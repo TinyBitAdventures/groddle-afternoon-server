@@ -680,11 +680,18 @@ func (m *projects) load() error {
 		row.held = map[string]int64{}
 	}
 	for id, g := range st.Gives {
+		if g == nil || !projIDOK(id) {
+			delete(st.Gives, id)
+			continue
+		}
+		if g.Run != 0 && (st.Upkeep == nil || st.Upkeep.Since != g.Run) {
+			continue // a cleanup's give from an earlier run (even if restarted at Phase 0 before a crash): kept so staleUpkeep refunds it via giveBackShut
+		}
 		row := st.Jobs[g.Job]
-		if row == nil && (g.Claim != "" || g.Run != 0) && projIDOK(id) {
+		if row == nil && (g.Claim != "" || g.Run != 0) {
 			continue // a hall's give whose claim ran out, or a cleanup's whose run changed: asked again, and returned once taken
 		}
-		if row == nil || row.Phase != g.Phase || !projIDOK(id) {
+		if row == nil || row.Phase != g.Phase {
 			delete(st.Gives, id)
 			continue
 		}

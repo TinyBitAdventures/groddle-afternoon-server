@@ -629,3 +629,87 @@ func TestUpkeepMinimumContributionFloor(t *testing.T) {
 		t.Fatalf("finisher should qualify for performance rewards: winner=%v top5=%v", rFin["winner"], rFin["top5"])
 	}
 }
+
+func TestUpkeepForceRestartCrashPreservesStaleRunGive(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "projects.json")
+	t0 := eastern(2026, 12, 16, 10, 0)
+	r := upkeepWorld(t, path, t0)
+	r.m.st.Upkeep = &upkeepState{Day: "2026-12-16"}
+	r.m.ledger = r.led
+	r.m.trusted = false
+	if code, _ := callService(t, adminUpkeep, r.hub, map[string]any{"op": "start", "job": "clean-s06"}); code != 200 {
+		t.Fatalf("start clean-s06: %d", code)
+	}
+	cls, _ := r.m.t.class(r.m.t.Jobs["clean-s06"], 0)
+	var itemReq projReq
+	for _, q := range cls.Reqs {
+		if q.Type == "item" {
+			itemReq = q
+			break
+		}
+	}
+	if itemReq.ID == "" {
+		t.Fatal("no item req on clean-s06")
+	}
+	r.led.items[85] = map[string]int64{itemReq.C: 20}
+	r.led.items[86] = map[string]int64{itemReq.C: 20}
+	ada := r.player(85, "Ada", r.m.t.Jobs["clean-s06"].Offer[0])
+	bo := r.player(86, "Bo", r.m.t.Jobs["clean-s06"].Offer[0])
+	drain(ada)
+	drain(bo)
+
+	// Ada starts an in-flight give on Run 1 (ledger deducts 5 synchronously; gaveAnswer stays queued in r.timers).
+	r.do(ada, map[string]any{"t": "project_give", "job": "clean-s06", "req": itemReq.ID, "n": 5})
+	if r.led.items[85][itemReq.C] != 15 {
+		t.Fatalf("expected ledger to hold 15 while in-flight, got %d", r.led.items[85][itemReq.C])
+	}
+	var staleID string
+	for id, g := range r.m.st.Gives {
+		if g.Player == 85 {
+			staleID = id
+		}
+	}
+	if staleID == "" {
+		t.Fatal("missing in-flight give for Ada")
+	}
+
+	// Admin force-restarts the SAME cleanup (Run 2) at a later timestamp, AND Bo contributes to Run 2 so
+	// st.Jobs["clean-s06"] exists on disk (at Phase 0) before the server crashes!
+	r.now = t0.Add(2 * time.Minute)
+	if code, _ := callService(t, adminUpkeep, r.hub, map[string]any{"op": "start", "job": "clean-s06", "force": true}); code != 200 {
+		t.Fatalf("force restart clean-s06: %d", code)
+	}
+	// Simulate Run 2 having an active Phase 0 row persisted alongside Ada's stale Run 1 give (including
+	// a Phase-1 stale give case too: both must survive load() without adding to Run 2's held).
+	r.m.row("clean-s06").Got[itemReq.ID] = 1
+	r.m.save()
+	flushStateWrites(path)
+
+	// Server crashes (queued gaveAnswer lost) and boots fresh from disk with the same ledger!
+	r2 := newProjRig(t, path, r.led, t0.Add(3*time.Minute))
+	r2.m.ledger = r.led
+	r2.m.trusted = false
+	if _, ok := r2.m.st.Gives[staleID]; !ok {
+		t.Fatalf("load() dropped stale-run cleanup give %s; player items would be orphaned", staleID)
+	}
+	if held := r2.m.st.Jobs["clean-s06"].held[itemReq.ID]; held != 0 {
+		t.Fatalf("stale-run give polluted Run 2's held count: got %d, want 0", held)
+	}
+
+	// When Ada reconnects, connected() re-asks the ledger, staleUpkeep triggers giveBackShut,
+	// Run 2's row stays untouched (still Got==1), and Ada's 5 items are refunded to 20!
+	ada2 := r2.player(85, "Ada", r2.m.t.Jobs["clean-s06"].Offer[0])
+	r2.settle()
+	if r.led.items[85][itemReq.C] != 20 {
+		t.Fatalf("stale-run give not refunded after crash+restart: got %d, want 20", r.led.items[85][itemReq.C])
+	}
+	if got := r2.m.st.Jobs["clean-s06"].Got[itemReq.ID]; got != 1 {
+		t.Fatalf("Run 2 row mutated by refunded Run 1 give: Got=%d, want 1", got)
+	}
+	if len(r2.m.st.Gives) != 0 || len(r2.m.st.Credits) != 0 {
+		t.Fatalf("unsettled gives/credits left behind: gives=%v credits=%v", r2.m.st.Gives, r2.m.st.Credits)
+	}
+	if len(kinds(drain(ada2), "project_given")) != 0 {
+		t.Fatal("stale-run give should not send project_given")
+	}
+}

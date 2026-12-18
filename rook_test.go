@@ -158,7 +158,7 @@ func TestRookDataIsLoaded(t *testing.T) {
 		t.Fatalf("Hechey Track should be rookable with a shrine: %+v", sp)
 	}
 	if len(rookData.streets) < 100 || rookData.values["plank"] == 0 || !rookData.refused["pick"] {
-		t.Fatalf("data looks thin: %d streets, plank %d", len(rookData.streets), rookData.values["plank"])
+		t.Fatalf("data looks thin: %d streets, plank %v", len(rookData.streets), rookData.values["plank"])
 	}
 	raw, err := os.ReadFile("data/rook.json")
 	if err != nil || !strings.Contains(string(raw), "build-realtime-rook.mjs") {
