@@ -10,8 +10,9 @@ import (
 	"time"
 )
 
-// Hechey Track and its crop bed (data/gardens.json): the remake's own two beds, crop 4 by 2 and herb
-// 3 by 2. Community Gardens, the plan's pilot street, has its ten 2012 beds since G940.
+// Hechey Track and its starter crop bed (data/gardens.json): single crop bed 4 by 2 (#1500 removed
+// the remake's herb bed; herb beds exist only on the 3 Herb Gardens streets). Community Gardens,
+// the plan's pilot street, has its ten 2012 beds since G940.
 const gardenStreet = "GLI2V0UN7RD1T2J"
 
 type gardenRig struct {
@@ -111,7 +112,7 @@ func TestGardenSnapshotOnlyOnTheTenPublicStreets(t *testing.T) {
 		t.Fatalf("snapshot %v", snap)
 	}
 	beds := snap["beds"].(map[string]any)
-	if fmt.Sprint(beds["default"]) != "[4 2]" || fmt.Sprint(beds["herb"]) != "[3 2]" {
+	if len(beds) != 1 || fmt.Sprint(beds["default"]) != "[4 2]" || beds["herb"] != nil {
 		t.Fatalf("beds %v", beds)
 	}
 	// The ten public gardens, and the ten built Group Halls' Community Gardens (shut until built: group_hall_rooms_test.go).
@@ -487,13 +488,13 @@ func TestGardenRestartKeepsPlotsGrantsAndGivesTheLockAgain(t *testing.T) {
 	if m, _ := filepath.Glob(path + ".bad-*"); len(m) != 1 {
 		t.Fatalf("the torn file was not moved aside: %v", m)
 	}
-	// An old file naming a plot the layout no longer has drops it.
-	old := `{"v":1,"saved":1,"streets":{"GLI2V0UN7RD1T2J":{"default:9-9":{"s":"crop","seed":"seed_spinach"},"herb:1-1":{"s":"dirty"}},"NOWHERE":{"default:1-1":{"s":"dirty"}}},"grants":[]}`
+	// An old file naming a plot the layout no longer has drops it (including Hechey Track's removed herb bed, #1500).
+	old := `{"v":1,"saved":1,"streets":{"GLI2V0UN7RD1T2J":{"default:9-9":{"s":"crop","seed":"seed_spinach"},"default:1-1":{"s":"dirty"},"herb:1-1":{"s":"dirty"}},"NOWHERE":{"default:1-1":{"s":"dirty"}}},"grants":[]}`
 	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	r4 := newGardenRig(t, false)
-	if len(r4.g.plots[gardenStreet]) != 1 || r4.g.plots[gardenStreet]["herb:1-1"] == nil || len(r4.g.plots) != 1 {
+	if len(r4.g.plots[gardenStreet]) != 1 || r4.g.plots[gardenStreet]["default:1-1"] == nil || r4.g.plots[gardenStreet]["herb:1-1"] != nil || len(r4.g.plots) != 1 {
 		t.Fatalf("an old file kept %v", r4.g.plots)
 	}
 }
@@ -849,8 +850,9 @@ func TestGardenPumpkinSeedsPlantInEitherBed(t *testing.T) {
 	if ok := r.only(a, "garden_ok"); plotOf(t, ok, "default:1-1")["state"] != "seeds" {
 		t.Fatalf("a pumpkin seed in the crop bed answered %v", ok)
 	}
-	h := r.bed("herb")
-	b := r.player(2, "Bo", gardenStreet, h.x+20, h.y)
+	const chakra = "GA95U14319524O9"
+	h := gardenWorldData.streets[chakra]["herb"]
+	b := r.player(2, "Bo", chakra, h.x+20, h.y)
 	r.drain(b)
 	r.gact(b, 2, "herb:1-1", "plant", map[string]any{"seed": "seed_pumpkin"})
 	if ok := r.only(b, "garden_ok"); plotOf(t, ok, "herb:1-1")["state"] != "seeds" {

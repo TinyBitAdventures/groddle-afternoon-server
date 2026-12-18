@@ -152,3 +152,66 @@ func TestCreditsPutKeepsTheCallersID(t *testing.T) {
 		t.Fatal("took a credit with no ledger")
 	}
 }
+
+// #1500: Hechey Track's starter herb bed is removed (herb beds exist only on the 3 marsh Herb
+// Gardens streets); any existing planted herbs saved on GLI2V0UN7RD1T2J's herb bed are paid out
+// by mail to their planters on load while the starter crop bed stays intact.
+func TestGardenPayoutHecheyTrackRemovedHerbBed(t *testing.T) {
+	hechey := gardenWorldData.streets[gardenStreet]
+	if len(hechey) != 1 || hechey["default"] == nil || hechey["herb"] != nil {
+		t.Fatalf("Hechey Track beds = %v, want only default crop bed", hechey)
+	}
+	herbStreets := map[string]bool{"GA95U14319524O9": true, "GA97L62229522GS": true, "GA99U5PI39524GN": true}
+	for street, beds := range gardenWorldData.streets {
+		for key, b := range beds {
+			if b.bed == "herb" && !herbStreets[street] {
+				t.Fatalf("street %s has unexpected herb bed %s", street, key)
+			}
+		}
+	}
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "realtime-gardens.json")
+	defer func() { gardensFileForTest = "" }()
+	old := `{"v":1,"saved":1,"streets":{"GLI2V0UN7RD1T2J":{` +
+		`"herb:1-1":{"s":"seeds","seed":"herb_seed_rubeweed","planter":11},` +
+		`"herb:2-1":{"s":"shoots","seed":"herb_seed_purple_flower","planter":11},` +
+		`"herb:1-2":{"s":"crop","seed":"herb_seed_silvertongue","planter":12},` +
+		`"herb:3-2":{"s":"dirty"},` +
+		`"default:1-1":{"s":"shoots","seed":"seed_spinach","planter":11}}},"grants":[]}`
+	if err := os.WriteFile(path, []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	r, calls := payoutRig(t, path, true)
+	if len(r.g.plots[gardenStreet]) != 1 || r.g.plots[gardenStreet]["default:1-1"] == nil {
+		t.Fatalf("Hechey Track plots kept %v", r.g.plots[gardenStreet])
+	}
+	if len(r.g.payouts) != 2 {
+		t.Fatalf("Hechey Track payouts waiting %v", r.g.payouts)
+	}
+	r.visit(1)
+	if len(*calls) != 2 || len(r.g.payouts) != 0 {
+		t.Fatalf("Hechey Track credits %v, waiting %v", *calls, r.g.payouts)
+	}
+	byUser := map[int64]map[string]int{}
+	for _, c := range *calls {
+		if c.why != "garden" {
+			t.Fatalf("credit why = %q", c.why)
+		}
+		m := map[string]int{}
+		for _, it := range c.got.Items {
+			m[it.C] = it.N
+		}
+		byUser[c.user] = m
+	}
+	rube := gardenWorldData.seeds["herb_seed_rubeweed"]
+	purple := gardenWorldData.seeds["herb_seed_purple_flower"]
+	silver := gardenWorldData.seeds["herb_seed_silvertongue"]
+	if byUser[11][rube.crop] != rube.produces || byUser[11][purple.crop] != purple.produces || len(byUser[11]) != 2 {
+		t.Fatalf("planter 11 got %v", byUser[11])
+	}
+	if byUser[12][silver.crop] != silver.produces || len(byUser[12]) != 1 {
+		t.Fatalf("planter 12 got %v", byUser[12])
+	}
+}

@@ -201,6 +201,7 @@ type projClass struct {
 	Perf    projPerf    `json:"perf"`
 	Pct     int         `json:"pct"`
 	Cut     int         `json:"cut"`
+	MinPct  int         `json:"minPct,omitempty"`
 }
 
 type projPhaseDef struct {
@@ -1624,6 +1625,10 @@ func (m *projects) settleIfComplete(jobID string, by ...int64) {
 		// quest.js 1671: a type 5 job (a restoration, a Tower floor) has no winners and no top five.
 		if isHomeKind(job.Kind) {
 			break
+		}
+		// Minimum contribution share floor (e.g. daily cleanups: 3% share required to win performance rewards).
+		if cls.MinPct > 0 && total > 0 && c.Cost*100 < total*int64(cls.MinPct) {
+			continue
 		}
 		if i < nWin {
 			winners[c.ID] = true
