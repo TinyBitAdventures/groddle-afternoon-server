@@ -343,6 +343,7 @@ type projGive struct {
 	Cost     int64  `json:"cost"`
 	Option   string `json:"option,omitempty"`
 	Claim    string `json:"claim,omitempty"` // a group hall's claim it was given under: it counts only while that claim stands
+	Run      int64  `json:"run,omitempty"`   // upkeep.go: the cleanup run's Since it was given under
 	busy     bool
 	tries    int
 }
@@ -395,7 +396,7 @@ type projCredit struct {
 	ID     string          `json:"id"`
 	Player int64           `json:"player"`
 	Goods  tradeGoods      `json:"goods"`
-	Msg    json.RawMessage `json:"msg"`
+	Msg    json.RawMessage `json:"msg,omitempty"`
 	busy   bool
 	tries  int
 }
@@ -679,8 +680,8 @@ func (m *projects) load() error {
 	}
 	for id, g := range st.Gives {
 		row := st.Jobs[g.Job]
-		if row == nil && g.Claim != "" && projIDOK(id) {
-			continue // a hall's give whose claim ran out: asked again, and mailed back once taken (group_hall_rules.go)
+		if row == nil && (g.Claim != "" || g.Run != 0) && projIDOK(id) {
+			continue // a hall's give whose claim ran out, or a cleanup's whose run changed: asked again, and returned once taken
 		}
 		if row == nil || row.Phase != g.Phase || !projIDOK(id) {
 			delete(st.Gives, id)
@@ -1214,6 +1215,9 @@ func (m *projects) give(cl *Client, frame json.RawMessage) {
 	if r.Hall != nil {
 		g.Claim = r.Hall.Claim
 	}
+	if job.Kind == "upkeep" && m.st.Upkeep != nil {
+		g.Run = m.st.Upkeep.Since
+	}
 	if m.ledger == nil { // -trade-ledger off: the client's word (development only)
 		m.counted(g)
 		return
@@ -1287,7 +1291,14 @@ func (m *projects) release(g *projGive) {
 
 // counted: the ledger took it (or the client's word, ledger off). It goes in, the giver hears, the street sees.
 func (m *projects) counted(g *projGive) {
-	job, _ := m.job(g.Job)
+	job, ok := m.job(g.Job)
+	// A job shut or restarted while the ledger call was in flight (e.g. an admin force-switched cleanups):
+	// leave the shut row untouched, return what the ledger took, and tell the giver.
+	staleUpkeep := g.Run != 0 && (m.st.Upkeep == nil || m.st.Upkeep.Since != g.Run)
+	if !ok || m.shut(g.Job, job) || staleUpkeep {
+		m.giveBackShut(g)
+		return
+	}
 	// group_hall_rules.go: a give the ledger took after its hall's claim ran out goes back by mail.
 	lost := g.Claim != "" && job.Kind == "hall"
 	if r := m.st.Jobs[g.Job]; lost && r != nil && r.Hall != nil && r.Hall.Claim == g.Claim {
@@ -1321,6 +1332,26 @@ func (m *projects) counted(g *projGive) {
 	m.settleIfComplete(g.Job, g.Player)
 	m.save()
 	m.broadcast(g.Job)
+}
+
+// giveBackShut: a give settled in the ledger after its job disappeared, shut or restarted (e.g. an admin
+// force-switched cleanups mid-give). Leave the shut row untouched, credit what the ledger took back (no
+// project_given is sent, so the client still holds the items in its pack), and refuse the giver.
+func (m *projects) giveBackShut(g *projGive) {
+	log.Printf("project %s: give %s by %s settled after job shut; returning %d %s", g.Job, g.ID, g.Name, g.N, map[bool]string{true: "currants", false: g.Item}[g.Currants])
+	if cl := m.h.ClientLocked(g.Player); cl != nil {
+		m.refuse(cl, projectTextNoJob)
+	}
+	var c *projCredit
+	if m.ledger != nil {
+		cid := "job-r-b" + strings.TrimPrefix(g.ID, "job-g-")
+		c = &projCredit{ID: cid, Player: g.Player, Goods: g.goods()}
+		m.st.Credits[cid] = c
+	}
+	m.save()
+	if c != nil {
+		m.askCredit(c)
+	}
 }
 
 func (m *projects) work(cl *Client, frame json.RawMessage) {
@@ -1824,22 +1855,26 @@ func (m *projects) credited(c *projCredit, a ledgerAnswer) {
 	switch a.Status {
 	case "settled", "refused", "void":
 		var msg map[string]any
-		json.Unmarshal(c.Msg, &msg)
-		if a.Status != "settled" {
-			// A credit takes nothing out, so this is not expected: keep the rest of the reward, without the ledger's part.
-			log.Printf("project reward %s: the ledger said %s; sent without currants and items", c.ID, a.Status)
-			if rw, ok := msg["rewards"].(map[string]any); ok {
-				rw["currants"] = 0
-			}
-			if pf, ok := msg["performance"].(map[string]any); ok {
-				pf["currants"], pf["items"] = 0, []any{}
-			}
-			if msg["t"] == "project_refund" {
-				msg["items"], msg["currants"] = map[string]any{}, 0
-			}
-		}
+		_ = json.Unmarshal(c.Msg, &msg)
 		delete(m.st.Credits, c.ID)
-		m.owe(c.Player, c.ID, msg)
+		if msg != nil {
+			if a.Status != "settled" {
+				// A credit takes nothing out, so this is not expected: keep the rest of the reward, without the ledger's part.
+				log.Printf("project reward %s: the ledger said %s; sent without currants and items", c.ID, a.Status)
+				if rw, ok := msg["rewards"].(map[string]any); ok {
+					rw["currants"] = 0
+				}
+				if pf, ok := msg["performance"].(map[string]any); ok {
+					pf["currants"], pf["items"] = 0, []any{}
+				}
+				if msg["t"] == "project_refund" {
+					msg["items"], msg["currants"] = map[string]any{}, 0
+				}
+			}
+			m.owe(c.Player, c.ID, msg)
+		} else if a.Status != "settled" {
+			log.Printf("project refund %s: the ledger said %s", c.ID, a.Status)
+		}
 		m.save()
 	default:
 		c.tries++
@@ -1973,12 +2008,13 @@ func (m *projects) sync(cl *Client, frame json.RawMessage) {
 	}
 	_ = json.Unmarshal(frame, &ask)
 	m.expireHalls()
+	running := m.upkeepRunning()
 	built := map[string]any{}
 	for id, r := range m.st.Jobs {
 		if _, home := m.st.Homes[id]; home {
 			continue // a restoration is its home's, not the world's
 		}
-		if r.Done > 0 && (r.Hall == nil || r.Hall.Owned) && m.t.Jobs[id].Kind != "upkeep" { // upkeep.go: a cleanup builds nothing
+		if r.Done > 0 && (r.Hall == nil || r.Hall.Owned) && (m.t.Jobs[id].Kind != "upkeep" || id == running) { // upkeep.go: only the shown cleanup, so arriving players see it clean before project_street
 			built[id] = map[string]any{"at": r.Done, "option": r.Option}
 		}
 	}

@@ -303,3 +303,169 @@ func TestUpkeepAdminCall(t *testing.T) {
 		t.Fatalf("pause: %d %v", code, out)
 	}
 }
+
+func TestUpkeepProjectWorldBuiltIncludesOnlyFinishedActiveCleanup(t *testing.T) {
+	r := upkeepWorld(t, "", eastern(2026, 12, 16, 10, 0))
+	r.m.st.Upkeep = &upkeepState{Day: "2026-12-16"}
+	if code, _ := callService(t, adminUpkeep, r.hub, map[string]any{"op": "start", "job": "clean-s05"}); code != 200 {
+		t.Fatalf("start clean-s05: %d", code)
+	}
+	builtOf := func(cl *Client) map[string]any {
+		t.Helper()
+		ws := kinds(drain(cl), "project_world")
+		if len(ws) == 0 {
+			t.Fatal("missing project_world")
+		}
+		return ws[len(ws)-1]["built"].(map[string]any)
+	}
+	// Active but unfinished: must not appear in project_world.built.
+	ada := r.player(60, "Ada", r.m.t.Jobs["clean-s05"].Street)
+	if built := builtOf(ada); built["clean-s05"] != nil {
+		t.Fatalf("unfinished cleanup in project_world.built: %v", built["clean-s05"])
+	}
+	// Finished and still the active/shown cleanup: included so arriving players see it clean before project_street.
+	r.finishFeatured(ada)
+	drain(ada)
+	bo := r.player(61, "Bo", r.m.t.Jobs["clean-s05"].Street)
+	if built := builtOf(bo); built["clean-s05"] == nil {
+		t.Fatalf("finished active cleanup missing from project_world.built")
+	}
+	// Once another cleanup starts, the previous (inactive) finished cleanup is omitted from project_world.built.
+	if code, _ := callService(t, adminUpkeep, r.hub, map[string]any{"op": "start", "job": "clean-s06"}); code != 200 {
+		t.Fatalf("start clean-s06: %d", code)
+	}
+	drain(bo)
+	r.do(bo, map[string]any{"t": "project_sync"})
+	if built := builtOf(bo); built["clean-s05"] != nil || built["clean-s06"] != nil {
+		t.Fatalf("inactive or unfinished cleanups in project_world.built: s05=%v s06=%v", built["clean-s05"], built["clean-s06"])
+	}
+	// Finishing clean-s06 puts clean-s06 in project_world.built while keeping clean-s05 out.
+	r.finishFeatured(ada)
+	drain(bo)
+	r.do(bo, map[string]any{"t": "project_sync"})
+	if built := builtOf(bo); built["clean-s06"] == nil || built["clean-s05"] != nil {
+		t.Fatalf("after clean-s06 finishes: s06=%v s05=%v", built["clean-s06"], built["clean-s05"])
+	}
+}
+
+func TestUpkeepMorningTimerFiresWithZeroConnections(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "projects.json")
+	r := upkeepWorld(t, path, eastern(2026, 12, 16, 8, 0)) // Wednesday 8 AM Eastern, 0 connections
+	if r.m.upkeepRunning() != "" {
+		t.Fatalf("started before 9 AM: %q", r.m.upkeepRunning())
+	}
+	var armed *rigTimer
+	for _, tm := range r.timers {
+		if !tm.stopped && tm.d > 0 && tm.d <= time.Hour+2*time.Second {
+			armed = tm
+			break
+		}
+	}
+	if armed == nil {
+		t.Fatalf("morning timer not armed on boot (timers: %d)", len(r.timers))
+	}
+	// Still 0 connections: advance to 9:00:01 AM Eastern and let the armed boot timer fire.
+	r.now = eastern(2026, 12, 16, 9, 0).Add(time.Second)
+	armed.stopped = true
+	armed.fn()
+	id := r.m.upkeepRunning()
+	if id == "" || r.m.t.Jobs[id].Upkeep != "street" {
+		t.Fatalf("morning timer did not start a street cleanup with 0 connections: %q (note=%q)", id, r.m.upkeep().Note)
+	}
+	if r.m.st.Featured == nil || r.m.st.Featured.Job != id {
+		t.Fatalf("cleanup not featured after timer fire: %+v", r.m.st.Featured)
+	}
+
+	// Reboot between 9 AM and 3 PM next day with 0 connections: cleanup starts on boot, so the very first hello carries it.
+	ada := r.player(70, "Ada", "GOTHER")
+	r.finishFeatured(ada)
+	r.m.save()
+	flushStateWrites(path)
+	r2 := newProjRig(t, path, newFakeProjectLedger(), eastern(2026, 12, 17, 10, 0)) // Thursday 10 AM Eastern
+	next := r2.m.upkeepRunning()
+	if next == "" || next == id {
+		t.Fatalf("reboot at 10 AM did not start Thursday's cleanup on boot: %q (prev %q, note=%q)", next, id, r2.m.upkeep().Note)
+	}
+	bo := r2.hub.Connect(Claims{Sub: 71, Name: "Bo"})
+	hellos := kinds(drain(bo), "hello")
+	if len(hellos) != 1 || hellos[0]["upkeep"] != next {
+		t.Fatalf("first client hello missing upkeep %q: %v", next, hellos)
+	}
+}
+
+func TestUpkeepForceSwitchMidGiveReturnsLedgerItemsAndProtectsShutRow(t *testing.T) {
+	r := upkeepWorld(t, "", eastern(2026, 12, 16, 10, 0))
+	r.m.st.Upkeep = &upkeepState{Day: "2026-12-16"}
+	r.m.ledger = r.led
+	r.m.trusted = false
+	if code, _ := callService(t, adminUpkeep, r.hub, map[string]any{"op": "start", "job": "clean-s05"}); code != 200 {
+		t.Fatalf("start clean-s05: %d", code)
+	}
+	firstItemReq := func(jobID string) projReq {
+		t.Helper()
+		cls, _ := r.m.t.class(r.m.t.Jobs[jobID], 0)
+		for _, q := range cls.Reqs {
+			if q.Type == "item" {
+				return q
+			}
+		}
+		t.Fatalf("no item req on %s", jobID)
+		return projReq{}
+	}
+	req5 := firstItemReq("clean-s05")
+	r.led.items[80] = map[string]int64{req5.C: 20}
+	ada := r.player(80, "Ada", r.m.t.Jobs["clean-s05"].Offer[0])
+	drain(ada)
+
+	// Ada gives 5 items: ledger takes them synchronously in fake spawn, while gaveAnswer waits in r.timers (d==0).
+	r.do(ada, map[string]any{"t": "project_give", "job": "clean-s05", "req": req5.ID, "n": 5})
+	if r.led.items[80][req5.C] != 15 {
+		t.Fatalf("expected ledger to hold 15 while in-flight, got %d", r.led.items[80][req5.C])
+	}
+	// Admin force-switches to clean-s06 while Ada's give is still in flight.
+	if code, _ := callService(t, adminUpkeep, r.hub, map[string]any{"op": "start", "job": "clean-s06", "force": true}); code != 200 {
+		t.Fatalf("force start clean-s06: %d", code)
+	}
+	drain(ada)
+	// Deliver gaveAnswer and settle the ledger rollback credit.
+	r.settle()
+	if row := r.m.st.Jobs["clean-s05"]; row != nil && (row.Got[req5.ID] != 0 || len(row.Per) != 0 || row.Done != 0) {
+		t.Fatalf("shut cleanup row was mutated by late give: %+v", row)
+	}
+	if r.led.items[80][req5.C] != 20 {
+		t.Fatalf("in-flight ledger items orphaned: got %d, want 20", r.led.items[80][req5.C])
+	}
+	if len(r.m.st.Credits) != 0 {
+		t.Fatalf("rollback credit not settled: %+v", r.m.st.Credits)
+	}
+	got := drain(ada)
+	if len(kinds(got, "project_given")) != 0 {
+		t.Fatalf("shut give should not send project_given: %v", got)
+	}
+	if errs := kinds(got, "error"); len(errs) != 1 || errs[0]["message"] != projectTextNoJob {
+		t.Fatalf("expected refusal %q, got %v", projectTextNoJob, errs)
+	}
+
+	// Admin force-restarts the SAME cleanup mid-give: fresh row stays clean and ledger items return too.
+	req6 := firstItemReq("clean-s06")
+	r.led.items[80][req6.C] = 20
+	r.do(ada, map[string]any{"t": "join", "street": r.m.t.Jobs["clean-s06"].Offer[0]})
+	r.now = r.now.Add(time.Minute)
+	drain(ada)
+	r.do(ada, map[string]any{"t": "project_give", "job": "clean-s06", "req": req6.ID, "n": 5})
+	if r.led.items[80][req6.C] != 15 {
+		t.Fatalf("expected ledger to hold 15 while in-flight on s06, got %d", r.led.items[80][req6.C])
+	}
+	r.now = r.now.Add(time.Minute)
+	if code, _ := callService(t, adminUpkeep, r.hub, map[string]any{"op": "start", "job": "clean-s06", "force": true}); code != 200 {
+		t.Fatalf("force restart clean-s06: %d", code)
+	}
+	drain(ada)
+	r.settle()
+	if row := r.m.st.Jobs["clean-s06"]; row != nil {
+		t.Fatalf("restarted cleanup row was polluted by prior run's give: %+v", row)
+	}
+	if r.led.items[80][req6.C] != 20 {
+		t.Fatalf("restarted cleanup orphaned ledger items: got %d, want 20", r.led.items[80][req6.C])
+	}
+}

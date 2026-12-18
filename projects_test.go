@@ -92,6 +92,11 @@ func newProjRig(t *testing.T, path string, led *fakeProjectLedger, now time.Time
 	r := &projRig{t: t, led: led, now: now}
 	saved := modules
 	modules = []moduleFactory{func(h *Hub) Module {
+		h.afterFunc = func(d time.Duration, fn func()) func() bool {
+			tm := &rigTimer{d: d, fn: fn}
+			r.timers = append(r.timers, tm)
+			return func() bool { was := !tm.stopped; tm.stopped = true; return was }
+		}
 		var table projTable
 		if err := json.Unmarshal(projectsJSON, &table); err != nil {
 			t.Fatal(err)
@@ -105,11 +110,6 @@ func newProjRig(t *testing.T, path string, led *fakeProjectLedger, now time.Time
 	}}
 	r.hub = NewHub(func() time.Time { return r.now })
 	modules = saved
-	r.hub.afterFunc = func(d time.Duration, fn func()) func() bool {
-		tm := &rigTimer{d: d, fn: fn}
-		r.timers = append(r.timers, tm)
-		return func() bool { was := !tm.stopped; tm.stopped = true; return was }
-	}
 	return r
 }
 

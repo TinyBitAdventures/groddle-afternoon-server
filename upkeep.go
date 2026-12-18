@@ -27,8 +27,8 @@ package main
 //   - Finished: no road opens and no street rests; Global thanks everyone (builtText) and the featured slot goes
 //     back to the rule (nothing, while every street is built) until the next morning.
 //
-// The timer is armed by the first player to connect after a start (as the Glitchmas Tree's), and a morning
-// with nobody online is caught up by the first to come, until upkeepLate.
+// The timer is armed at startup (so mornings fire even with nobody online) and checked again on connect; a
+// restart later in the morning catches up until upkeepLate.
 //
 // Admin (the console, signed as every admin call: admin.go): POST /realtime/v1/upkeep
 //
@@ -117,9 +117,18 @@ func init() { serviceHandlers["upkeep"] = adminUpkeep }
 
 func (m *projects) registerUpkeep(r *Registry) {
 	r.OnConnect(func(*Client) { m.upkeepWake() })
+	r.OnShutdown(func() {
+		if m.upkeepTimer != nil {
+			m.upkeepTimer()
+			m.upkeepTimer = nil
+		}
+	})
 	if os.Getenv("GRODDLE_PROJECTS_DEV") == "1" {
 		r.Handle("project_upkeep_dev", m.upkeepDev)
 	}
+	m.h.mu.Lock()
+	m.upkeepWake()
+	m.h.mu.Unlock()
 }
 
 // upkeepMorning is the morning of `now` (9 AM Eastern) and its day key.
