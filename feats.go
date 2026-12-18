@@ -47,6 +47,7 @@ package main
 //	{"t":"feat_ack","id":"feat-r-…"}                                  you applied a feat_first / feat_reward and saved
 //	{"t":"feat_sync"}                                                  on connect: the Feat, and what you are owed
 //	{"t":"feat_dev","end_in":30,"feat":"tottlys_toys"}                QA only, GRODDLE_FEATS_DEV=1
+//	{"t":"feat_board","which":"run"|"last"}                            #1526: everyone who contributed, in place order (board)
 //
 // Server to client:
 //
@@ -58,6 +59,7 @@ package main
 //	     (a report with an id: "id", "done" what that id has counted in all, "want" its whole amount; reason "dup": done already)
 //	{"t":"feat_goal","run":n,"feat":"…","tier":1-3,"total":n}                                     to everyone: a goal was met
 //	{"t":"feat_ended","run":n,"feat":"…","total":n,"goal":n,"tier":0-3,"count":n,"top":[…]}       to everyone: the day is over (tier 0: failed)
+//	{"t":"feat_board","which":"run"|"last","run":n,"feat":"…","count":n,"rows":[…],"partial":bool}  to the asker: the whole list (board)
 //	{"t":"feat_first","id":"feat-f-<feat>-<player>","feat":"…","run":n,"counters":[{"counter","n"}],"grants":[…],"remaining":n|-1}
 //	{"t":"feat_run_first","feat":"…","run":n,"remaining":n|-1}      #1120: the first count this run of a Feat put into before (the vog_text only)
 //	{"t":"feat_reward","id":"feat-r-<run>-<feat>-<player>","feat":"…","run":n,"place":n,"count":n,"tier":n,"total":n,"goal":n,"mine":n,"scale":x,
@@ -146,7 +148,9 @@ var featsJSON []byte
 
 const (
 	ledgerRouteFeat = "/groddle/v1/ledger/feat"
-	featTop         = 5 // the top contributors players see
+	featTop         = 5     // the top contributors players see
+	featBoardMax    = 2_000 // report #1538's neighbour #1526: the most rows a feat_board carries (and featLast keeps)
+	featBoardGapMs  = 1_000 // one feat_board of each kind a second per player
 	featMaxN        = 100_000
 	featKeepSeen    = 20_000
 	featKeepFirst   = 4_000   // the streets kept per player for first-street (the archive has 1,422)
@@ -319,6 +323,9 @@ type featLast struct {
 	Tier  int          `json:"tier"`
 	Count int          `json:"count"`
 	Top   []featTopRow `json:"top"`
+	// All (#1526): every contributor in place order (at most featBoardMax), for feat_board "last".
+	// A Feat that ended before it was kept has none: the board then has only Top.
+	All []featTopRow `json:"all,omitempty"`
 }
 
 type featCredit struct {
@@ -392,10 +399,11 @@ type feats struct {
 
 	buckets    map[int64]map[string]*featBucket
 	endStop    func() bool
-	carryAt    bool   // a drain of the carry is due (G786)
-	progressAt bool   // a feat_progress is due
-	saveAt     bool   // a save is due
-	dayAt      string // the UTC day players were last counted for (noteDay)
+	carryAt    bool             // a drain of the carry is due (G786)
+	progressAt bool             // a feat_progress is due
+	saveAt     bool             // a save is due
+	dayAt      string           // the UTC day players were last counted for (noteDay)
+	boardAt    map[string]int64 // #1526: "<player>:<which>" -> ms of the last feat_board answered
 }
 
 func newFeats(h *Hub) Module {
@@ -453,8 +461,12 @@ func (m *feats) Register(r *Registry) {
 	r.Handle("feat_ack", m.ack)
 	r.Handle("feat_sync", m.sync)
 	r.Handle("feat_dev", m.devMsg)
+	r.Handle("feat_board", m.board)
 	r.OnConnect(m.connected)
 	r.OnDisconnect(func(cl *Client) {
+		for _, k := range []string{"run", "last"} {
+			delete(m.boardAt, fmt.Sprintf("%d:%s", cl.ID(), k))
+		}
 		m.forgetFullBuckets(cl.ID()) // a reload never refills the pace (R3): only a bucket already full goes
 		m.pace.drop(cl)
 	})
@@ -732,6 +744,63 @@ func ranked(r *featRun) []*featEntry {
 		return out[a].ID < out[b].ID
 	})
 	return out
+}
+
+// boardRows is every contributor in place order (place = index + 1), at most featBoardMax.
+func boardRows(sorted []*featEntry) []featTopRow {
+	out := make([]featTopRow, 0, min(featBoardMax, len(sorted)))
+	for _, e := range sorted[:min(featBoardMax, len(sorted))] {
+		out = append(out, featTopRow{ID: e.ID, Name: e.Name, N: e.N})
+	}
+	return out
+}
+
+// board answers feat_board (#1526, "it would be nice to have the option to see everyone there"): the
+// whole ranked list of today's Feat ({"which":"run"}, the default) or of the one that ended last
+// ({"which":"last"}), only to the player who asked and only when asked (the panel's Show all), so the
+// once-a-second feat_progress stays the top five. One of each a second per player; more are dropped.
+//
+//	{"t":"feat_board","which":"run"|"last","run":n,"feat":"…","count":n,"rows":[{"id","name","n"}],"partial":bool}
+//
+// Names are the ones the top five already shows (the name each player had when they last contributed).
+func (m *feats) board(cl *Client, frame json.RawMessage) {
+	var msg struct {
+		Which string `json:"which"`
+	}
+	_ = json.Unmarshal(frame, &msg)
+	which := "run"
+	if msg.Which == "last" {
+		which = "last"
+	}
+	now := m.h.Now().UnixMilli()
+	key := fmt.Sprintf("%d:%s", cl.ID(), which)
+	if at, ok := m.boardAt[key]; ok && now-at < featBoardGapMs {
+		return
+	}
+	if m.boardAt == nil {
+		m.boardAt = map[string]int64{}
+	}
+	m.boardAt[key] = now
+	out := map[string]any{"t": "feat_board", "which": which, "run": int64(0), "feat": "", "count": 0, "rows": []featTopRow{}}
+	if which == "last" {
+		if l := m.st.Last; l != nil {
+			rows, partial := l.All, false
+			if len(rows) == 0 && len(l.Top) > 0 {
+				rows, partial = l.Top, true
+			}
+			out["run"], out["feat"], out["count"], out["rows"] = l.Run, l.Feat, l.Count, rows
+			if partial || l.Count > len(rows) {
+				out["partial"] = true
+			}
+		}
+	} else if r := m.current(); r != nil {
+		sorted := ranked(r)
+		out["run"], out["feat"], out["count"], out["rows"] = r.Run, r.Feat, len(sorted), boardRows(sorted)
+		if len(sorted) > featBoardMax {
+			out["partial"] = true
+		}
+	}
+	m.h.SendLocked(cl, out)
 }
 
 func topRows(sorted []*featEntry) []featTopRow {
@@ -1247,7 +1316,7 @@ func (m *feats) end(r *featRun) {
 	g := m.goalsOf(r)
 	sorted := ranked(r)
 	tier := m.tierOf(g, r.Total)
-	m.st.Last = &featLast{Run: r.Run, Feat: r.Feat, Total: r.Total, Goal: g.Goal, Tier: tier, Count: len(sorted), Top: topRows(sorted)}
+	m.st.Last = &featLast{Run: r.Run, Feat: r.Feat, Total: r.Total, Goal: g.Goal, Tier: tier, Count: len(sorted), Top: topRows(sorted), All: boardRows(sorted)}
 	m.st.Run = nil
 	m.toAll(map[string]any{"t": "feat_ended", "run": r.Run, "feat": r.Feat, "total": r.Total, "goal": g.Goal, "tier": tier, "count": len(sorted), "top": topRows(sorted)})
 	if tier == 0 || g.Goal <= 0 {
@@ -1420,7 +1489,9 @@ func (m *feats) stateJSON(r *featRun, reader int64) map[string]any {
 	}
 	var last any
 	if m.st.Last != nil {
-		last = m.st.Last
+		l := *m.st.Last
+		l.All = nil // the whole list goes only to who asks (feat_board), never with every feat_state
+		last = &l
 	}
 	return map[string]any{"t": "feat_state", "now": m.ms(), "run": r.Run, "feat": r.Feat, "start": r.Start, "end": r.End, "total": r.Total,
 		"goal": g.Goal, "bonus": g.Bonus, "super": g.Super, "basis": basis, "tier": r.Tier, "count": len(sorted), "mine": mine, "place": place, "top": topRows(sorted), "last": last}
