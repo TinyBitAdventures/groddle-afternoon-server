@@ -18,6 +18,12 @@ package main
 //     canContain 666-672 and bag_generic's parent_canContain 719-721) is given
 //     whole, contents unseen; the receiver unwraps it
 //     (bag_gift_box_wrapped.js unwrap 419-484).
+//   - #1586 (Austin 2026-12-19): a bag goes whole with what it holds, as the
+//     Give verb moved the bag's own itemstack (takeable.js 276
+//     targetPC.addItemStack(this)), refused when anything inside is soulbound
+//     (takeable_give_conditions 225-233). The giver's game names the bag (its
+//     pack key, for the giver's own pack) and lists each slot it holds; the
+//     site moves the bag and every class inside in one transaction or nothing.
 //
 // Nothing moves on the client's word. A give is asked of the site's ledger
 // (groddle-afternoon-site src/LedgerGift.php, POST groddle/v1/ledger/gift,
@@ -34,11 +40,12 @@ package main
 //	{"t":"gift_give","to":7,"ref":"…","item":{"c":"apple","n":3,"r":40}}                     a stack (r: a tool's points left)
 //	{"t":"gift_give","to":7,"ref":"…","item":{"c":"note","n":1},"note":{"title":"…","body":"…","author":9}}  a written note (author: the writer its game names, 0 for the giver)
 //	{"t":"gift_give","to":7,"ref":"<box id>","box":[{"c":"apple","n":3},…]}                  a wrapped Gift Box
+//	{"t":"gift_give","to":7,"ref":"…","item":{"c":"bag_bigger","n":1},"bag":[{"c":"apple","n":3},{"c":"pick","n":1,"r":40},…],"bagKey":"b2"}  a bag and its slots (#1586)
 //
 // Server to client:
 //
-//	{"t":"gift_given","op":"gift-…","ref":"…","to":{"id":7,"name":"Ada"},"status":"settled"|"refused","why":"…","text":"…","item":{…}|null,"box":[…]|null,"note":bool,"level":4}
-//	{"t":"gift_got","op":"gift-…","from":{"id":9,"name":"Bo"},"item":{…}|null,"box":[…]|null,"note":{"title":"…","body":"…","author":{"id":7,"name":"Ada"}|null,"remake"?:true}|null}
+//	{"t":"gift_given","op":"gift-…","ref":"…","to":{"id":7,"name":"Ada"},"status":"settled"|"refused","why":"…","text":"…","item":{…}|null,"box":[…]|null,"bag"?:[…],"bagKey"?:"b2","note":bool,"level":4}
+//	{"t":"gift_got","op":"gift-…","from":{"id":9,"name":"Bo"},"item":{…}|null,"box":[…]|null,"bag"?:[…],"note":{"title":"…","body":"…","author":{"id":7,"name":"Ada"}|null,"remake"?:true}|null}
 //
 // A note's writer (notes2, Austin 2026-12-02): Glitch's note kept its last_editor wherever it went
 // (note.js 228-260), so a note Ada wrote reads "Ada" when Bo gives it on. The giver's game names a
@@ -75,6 +82,7 @@ import (
 const (
 	ledgerRouteGift = "/groddle/v1/ledger/gift"
 	giftBoxSlots    = 3    // bag_gift_box.js onCreate 687: capacity 3
+	giftBagSlots    = 16   // #1586: the biggest pack bag's slots (bag_bigger.js, bag_toolbox_*.js onCreate: capacity 16)
 	giftNoteTitle   = 150  // note.js:246
 	giftNoteBody    = 1000 // note.js:247
 	giftBurst       = 6
@@ -92,12 +100,20 @@ const (
 	giftTextBusy      = "Wait a moment, you are still giving something."                           // ours
 	giftTextOff       = "You can't give things right now."                                         // ours: no ledger to move them
 	giftTextBad       = "Give a stack, a note or a wrapped Gift Box."                              // ours
+	giftTextBagLocked = "This contains items locked to you and can't be given to another player."  // takeable.js:231
+	giftTextBagCant   = "Something in this bag can't be given. Take it out first."                 // ours (#1586)
+	giftTextBagNote   = "Take the notes out first. A note is given on its own."                    // ours (#1586)
 )
 
 var (
 	giftRefRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
 	// bag_generic parent_canContain 719-721: no bags, elements, furniture or no_bag (npc_crafty_bot) in a box.
 	giftNoBoxRe = regexp.MustCompile(`^(bag_|furniture_|element_)|^npc_crafty_bot$`)
+	// #1586: the bags a pack slot holds (spike js/pack-slots.js BAG_DEFS) that the trade table carries.
+	giftPackBagRe = regexp.MustCompile(`^bag_(generic|bigger)(_(blue|gray|green|pink))?$|^bag_toolbox_(red|green|chrome)$|^bag_(spicerack|alchemistry_kit|cubimal_case|elemental_pouch)$`)
+	// #1586: never inside a given bag: a bag (PackDisplayManager.as:675), furniture, a no_bag item.
+	giftNoBagRe  = regexp.MustCompile(`^(bag_|furniture_)|^npc_crafty_bot$`)
+	giftBagKeyRe = regexp.MustCompile(`^[A-Za-z0-9_]{1,40}$`) // js/pack-slots.js cleanKey
 )
 
 func init() { modules = append(modules, newGifts) }
@@ -120,6 +136,13 @@ type giftCall struct {
 	Box  bool       `json:"box"`
 	Ref  string     `json:"ref,omitempty"`
 	Note *giftNote  `json:"note,omitempty"`
+	Bag  *giftBag   `json:"bag,omitempty"` // #1586: Gave.Items is the bag, then each slot it held
+}
+
+// giftBag marks a give of a bag with what it holds: the giver's own pack key for it (the site's catch-up
+// takes that very bag out of a save that missed the answer).
+type giftBag struct {
+	Key string `json:"key"`
 }
 
 type giftNote struct {
@@ -135,7 +158,7 @@ type giftSite interface {
 }
 
 func (l *httpLedger) gift(c giftCall) giftAnswer {
-	body, _ := json.Marshal(map[string]any{"op": c.Op, "from": c.From, "to": c.To, "gave": goodsJSON(c.Gave), "box": c.Box, "ref": c.Ref, "note": c.Note})
+	body, _ := json.Marshal(map[string]any{"op": c.Op, "from": c.From, "to": c.To, "gave": goodsJSON(c.Gave), "box": c.Box, "ref": c.Ref, "note": c.Note, "bag": c.Bag})
 	for try := 0; try < ledgerTries; try++ {
 		if try > 0 {
 			l.pause(time.Duration(try) * ledgerPauseStep)
@@ -283,11 +306,13 @@ func (m *gifts) give(cl *Client, frame json.RawMessage) {
 		return
 	}
 	var msg struct {
-		To   int64           `json:"to"`
-		Ref  string          `json:"ref"`
-		Item *tradeItem      `json:"item"`
-		Box  []tradeItem     `json:"box"`
-		Note json.RawMessage `json:"note"`
+		To     int64           `json:"to"`
+		Ref    string          `json:"ref"`
+		Item   *tradeItem      `json:"item"`
+		Box    []tradeItem     `json:"box"`
+		Bag    []tradeItem     `json:"bag"`
+		BagKey string          `json:"bagKey"`
+		Note   json.RawMessage `json:"note"`
 	}
 	if json.Unmarshal(frame, &msg) != nil {
 		m.refuse(cl, "", 0, "", "bad", giftTextBad)
@@ -328,9 +353,50 @@ func (m *gifts) give(cl *Client, frame json.RawMessage) {
 		}
 	}
 	call := giftCall{From: from, To: to, Ref: ref}
-	var itemOut, boxOut any
+	var itemOut, boxOut, bagOut any
+	noNote := len(msg.Note) == 0 || string(msg.Note) == "null"
 	switch {
-	case msg.Item != nil && msg.Box == nil:
+	case msg.Item != nil && msg.Box == nil && msg.Bag != nil && noNote:
+		// #1586: a bag and every slot it holds, the bag itself first.
+		bag := *msg.Item
+		if bag.N != 1 || bag.R != nil || len(bag.T) > 0 || !giftPackBagRe.MatchString(bag.C) || !giftBagKeyRe.MatchString(msg.BagKey) || msg.BagKey == "pack" || len(msg.Bag) < 1 || len(msg.Bag) > giftBagSlots {
+			m.refuse(cl, ref, to, toName, "bad", giftTextBad)
+			return
+		}
+		if why := m.stack(&bag); why != "" {
+			m.refuse(cl, ref, to, toName, "item", why)
+			return
+		}
+		items := []tradeItem{bag}
+		// takeable_give_conditions 225-233: anything soulbound inside keeps the bag, whatever else it holds.
+		for _, raw := range msg.Bag {
+			if m.table.Untradeable[raw.C] == "soulbound" {
+				m.refuse(cl, ref, to, toName, "bag", giftTextBagLocked)
+				return
+			}
+		}
+		for _, raw := range msg.Bag {
+			it := raw
+			if it.C == "note" {
+				m.refuse(cl, ref, to, toName, "bag", giftTextBagNote)
+				return
+			}
+			if giftNoBagRe.MatchString(it.C) {
+				m.refuse(cl, ref, to, toName, "bag", giftTextBagCant)
+				return
+			}
+			if why := m.stack(&it); why != "" {
+				if why == giftTextCant || why == giftTextSoulbound {
+					why = giftTextBagCant
+				}
+				m.refuse(cl, ref, to, toName, "bag", why)
+				return
+			}
+			items = append(items, it)
+		}
+		call.Gave, call.Bag = tradeGoods{Items: items}, &giftBag{Key: msg.BagKey}
+		itemOut, bagOut = items[0], items[1:]
+	case msg.Item != nil && msg.Box == nil && msg.Bag == nil:
 		it := *msg.Item
 		if why := m.stack(&it); why != "" {
 			m.refuse(cl, ref, to, toName, "item", why)
@@ -352,7 +418,7 @@ func (m *gifts) give(cl *Client, frame json.RawMessage) {
 		}
 		call.Gave = tradeGoods{Items: []tradeItem{it}}
 		itemOut = it
-	case msg.Box != nil && msg.Item == nil && (len(msg.Note) == 0 || string(msg.Note) == "null"):
+	case msg.Box != nil && msg.Item == nil && msg.Bag == nil && noNote:
 		if len(msg.Box) < 1 || len(msg.Box) > giftBoxSlots {
 			m.refuse(cl, ref, to, toName, "box", giftTextBoxBad)
 			return
@@ -401,6 +467,9 @@ func (m *gifts) give(cl *Client, frame json.RawMessage) {
 				a.Status, a.Why, a.Text = "refused", "off", giftTextOff
 			}
 			out := map[string]any{"t": "gift_given", "op": call.Op, "ref": ref, "to": map[string]any{"id": to, "name": toName}, "status": a.Status, "why": a.Why, "text": a.Text, "item": itemOut, "box": boxOut, "note": call.Note != nil}
+			if call.Bag != nil {
+				out["bag"], out["bagKey"] = bagOut, call.Bag.Key
+			}
 			if a.Status == "settled" {
 				out["level"] = a.Level
 			}
@@ -416,7 +485,11 @@ func (m *gifts) give(cl *Client, frame json.RawMessage) {
 				if call.Note != nil {
 					note = giftNoteOut(call.Note, a.Note, from, fromName)
 				}
-				m.h.SendLocked(o, map[string]any{"t": "gift_got", "op": call.Op, "from": map[string]any{"id": from, "name": fromName}, "item": itemOut, "box": boxOut, "note": note})
+				got := map[string]any{"t": "gift_got", "op": call.Op, "from": map[string]any{"id": from, "name": fromName}, "item": itemOut, "box": boxOut, "note": note}
+				if call.Bag != nil {
+					got["bag"] = bagOut
+				}
+				m.h.SendLocked(o, got)
 			}
 		})
 	})
