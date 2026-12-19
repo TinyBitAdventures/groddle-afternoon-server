@@ -19,6 +19,11 @@ if [ "${players:-0}" != 0 ] && [ "${FORCE:-}" != 1 ]; then
 	echo "$players players online on $host: run again at 0, or with FORCE=1" >&2
 	exit 1
 fi
+# A drop-in that replaces ExecStart keeps an old flag list: new state files then default to read-only /etc.
+if ssh "$host" 'grep -ls "^ExecStart=" /etc/systemd/system/groddle-realtime.service.d/*.conf 2>/dev/null' | grep -q .; then
+	echo "a drop-in in /etc/systemd/system/groddle-realtime.service.d/ replaces ExecStart: move its flags to Environment=GRODDLE_REALTIME_EXTRA=..." >&2
+	exit 1
+fi
 scp -q "$tmp/groddle-realtime" "$host:/opt/groddle-realtime/groddle-realtime.new"
 scp -q "$tmp/src/deploy/groddle-realtime.service" "$host:/etc/systemd/system/groddle-realtime.service"
 ssh "$host" 'chmod 0755 /opt/groddle-realtime/groddle-realtime.new \
