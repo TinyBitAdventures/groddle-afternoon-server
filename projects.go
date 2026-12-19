@@ -24,7 +24,8 @@ package main
 // Server to client:
 //
 //	{"t":"project_world","now":ms,"built":{"62":{"at":ms,"option":""}},"rest":{"GLI…":ms}}   answering a sync: every finished project
-//	{"t":"project_built","now":ms,"job":"62","at":ms,"option":"","rest":{…}}                   a project finished (everyone)
+//	     a finished street upgrade's entry adds "top":[{"name","cost"}], its last phase's top 3 (upgradeLeaders)
+//	{"t":"project_built","now":ms,"job":"62","at":ms,"option":"","rest":{…}}                   a project finished (everyone); an upgrade's adds "top" too
 //	{"t":"project_street","street":"GLI…","now":ms,"jobs":{"62":Row}}                          answering a sync: the street's projects
 //	{"t":"project_mine","now":ms,"jobs":{"62":Row}}                                            answering a sync with mine: your projects, anywhere
 //	{"t":"project_state","job":"62","now":ms,"row":Row}                                        a change (everyone on the board's street; a seasonal project's to everyone, and on every sync)
@@ -126,6 +127,7 @@ const (
 	projectGiveEvery   = 250 * time.Millisecond
 	projectTopFive     = 5  // quest.js getTopFive
 	projectBoardSize   = 10 // items/include/jobs.js getJobLeaderboard 538: the top ten
+	projectLeadSize    = 3  // locations/location.js getLoadingInfo 3209: the loading card's top 3 of an upgrade
 	projectMaxN        = 1_000_000
 	projectMaxID       = 40
 	projectCapFraction      = 0.25           // Call #4: max 25% per player per requirement in each phase
@@ -1806,7 +1808,11 @@ func (m *projects) settleIfComplete(jobID string, by ...int64) {
 			m.st.Rest[job.Street] = now
 			rest[job.Street] = now
 		}
-		m.toAll(map[string]any{"t": "project_built", "now": now, "job": jobID, "at": now, "option": option, "rest": rest})
+		msg := map[string]any{"t": "project_built", "now": now, "job": jobID, "at": now, "option": option, "rest": rest}
+		if top := upgradeLeaders(job, r); len(top) > 0 {
+			msg["top"] = top // #1568: as project_world's, so a loading card later this session names them
+		}
+		m.toAll(msg)
 		log.Printf("project %s done: %s %s", jobID, job.Kind, job.Street)
 		m.featuredBuilt(jobID) // projects_featured.go: thanks in Global, and the next one
 	} else {
@@ -2027,7 +2033,11 @@ func (m *projects) sync(cl *Client, frame json.RawMessage) {
 			continue // a restoration is its home's, not the world's
 		}
 		if r.Done > 0 && (r.Hall == nil || r.Hall.Owned) && (m.t.Jobs[id].Kind != "upkeep" || id == running) { // upkeep.go: only the shown cleanup, so arriving players see it clean before project_street
-			built[id] = map[string]any{"at": r.Done, "option": r.Option}
+			b := map[string]any{"at": r.Done, "option": r.Option}
+			if top := upgradeLeaders(m.t.Jobs[id], r); len(top) > 0 {
+				b["top"] = top // #1568: the loading card's "Led by" on a first visit, before project_street
+			}
+			built[id] = b
 		}
 	}
 	m.h.SendLocked(cl, map[string]any{"t": "project_world", "now": m.ms(), "built": built, "rest": m.st.Rest})
@@ -2068,6 +2078,37 @@ func (m *projects) mine(cl *Client) {
 		jobs[id] = m.rowJSON(id, r, cl.ID())
 	}
 	m.h.SendLocked(cl, map[string]any{"t": "project_mine", "now": m.ms(), "jobs": jobs})
+}
+
+// projLead is one leader of a finished upgrade on the loading card: the name the board's leaderboard
+// already shows to anyone at it (rowJSON "top") and the base cost put in. No player id goes out.
+type projLead struct {
+	Name string `json:"name"`
+	Cost int64  `json:"cost"`
+}
+
+// upgradeLeaders is a finished street upgrade's top 3 for the loading card's "Led by" (#1568; GSJS
+// locations/location.js getLoadingInfo 3201-3229: the top 3 of getJobLeaderboard, the last phase's
+// contributors by base cost, as rowJSON's "top" once done). Sent with the world list (project_world)
+// and project_built, so the card has them on a first visit, before the street's project_street row.
+// Nil for anything but a done upgrade, and for one nobody contributed to (built from the start).
+// Austin 2026-12-19, Explainer dec-19-afternoon-check call 4 (A).
+func upgradeLeaders(job projJob, r *projRow) []projLead {
+	if job.Kind != "upgrade" || r == nil || r.Done <= 0 || len(r.Per) == 0 {
+		return nil
+	}
+	sorted := append([]projContrib(nil), r.Per[len(r.Per)-1].Mine...)
+	sort.SliceStable(sorted, func(a, b int) bool { return sorted[a].Cost > sorted[b].Cost })
+	var out []projLead
+	for _, c := range sorted {
+		if len(out) == projectLeadSize {
+			break
+		}
+		if c.Cost > 0 {
+			out = append(out, projLead{Name: c.Name, Cost: c.Cost})
+		}
+	}
+	return out
 }
 
 // contributedTo: did player put any base cost into any phase of the row?
