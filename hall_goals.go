@@ -23,6 +23,13 @@ package main
 //     share of its fruit by mail, more for more tending. What it grows into is the server's and stays
 //     out of every answer until it is ready.
 //
+//   - #1548 (Austin 2026-12-18): a member's share of the week's request is capped at 25% of it for the
+//     first 12 hours of the week (it opens at the week's turn), as a street project's phase is
+//     (projects.go reqCap: projectCapFraction, projectCapWindow, projectCapMinNeed, the same words);
+//     then the cap lifts so a small group can still finish. Counted per character, as street
+//     projects count. A give or an act report past it is cut to what is left of the share; a give's
+//     part in flight with the ledger counts toward it, so two gives at once cannot pass it.
+//
 // On by default since v0.100.0 (Austin 2026-12-08: the Group Halls land in this release) while the
 // hall work is on (hall_features.go); GRODDLE_HALL_GOALS=0 is its kill switch.
 //
@@ -39,11 +46,12 @@ package main
 // Server to client:
 //
 //	{"t":"hall_goals","on":true,"group":12,"job":"692","week":{"n","start","end"},"active":n,"fulfilled":n,
-//	     "req":{"id","giant","target","total","mine","done","by":[{"id","name","n"}]}|null,
+//	     "req":{"id","giant","target","total","mine","done","by":[{"id","name","n"}],"cap","capLeft","capLiftsAt"(while the cap holds)}|null,
 //	     "seed":{"stage","kind"(ready only),"planted","stageAt","growAt","helpers","tends":{"water":[uid]…},"by":[…],"harvested"}|null,
 //	     "garden":bool,"canPlant":bool,"plantedWeek":bool}   answering a sync, and to every watcher on a change
 //	{"t":"hall_goals","on":false,"group":12}                             the goals are off (or the group's hall is not yours)
 //	{"t":"hall_goal_said","group":12,"ok":bool,"what":"add|give|plant|tend|harvest","op":"…","n":n,"why":"…","text":"…"}  to the asker
+//	     (a give or an add cut to the share left: ok, "n" what counts, "capped":true, "text" the cap's words; none left: why "cap")
 //	{"t":"hall_goal_reward","id":"hgr-…","group":12,"kind":"request|seed","giant":"…","favor":n,"mood":n,"items":[{"c","n"}],"label":"…"}
 //
 // The site's call (signed, teleport.go serviceHandlers): hall_goals {"group":12} answers the same
@@ -58,10 +66,12 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"math"
 	"net/http"
 	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -172,6 +182,7 @@ type hallReq struct {
 	Total  int64                  `json:"total"`
 	By     map[string]*hallHelper `json:"by,omitempty"` // player id -> their part
 	Done   int64                  `json:"done,omitempty"`
+	held   map[int64]int64        // #1548: player id -> a give's part with the ledger now (counts toward the cap)
 }
 
 type hallSeed struct {
@@ -241,6 +252,10 @@ type hallGoals struct {
 	watch   map[int64]map[int64]bool // group -> players watching it now
 	buckets map[string]*hallGoalBucket
 	saveAt  bool
+	// #1548: a member's share of the week's request (projects.go's street project cap): capFrac of
+	// the target for capWindow after the week's turn. capFrac <= 0 turns it off.
+	capFrac   float64
+	capWindow time.Duration
 }
 
 func init() { modules = append(modules, newHallGoals) }
@@ -263,7 +278,8 @@ func newHallGoals(h *Hub) Module {
 
 func newHallGoalsWith(h *Hub, t hallGoalsTable, path string) *hallGoals {
 	m := &hallGoals{h: h, t: t, byID: map[string]hallReqDef{}, groups: map[int64]*hallGoalGroup{}, path: path,
-		spawn: func(fn func()) { go fn() }, watch: map[int64]map[int64]bool{}, buckets: map[string]*hallGoalBucket{}}
+		spawn: func(fn func()) { go fn() }, watch: map[int64]map[int64]bool{}, buckets: map[string]*hallGoalBucket{},
+		capFrac: projectCapFraction, capWindow: projectCapWindow}
 	for _, d := range t.Pool {
 		m.byID[d.ID] = d
 	}
@@ -549,6 +565,9 @@ func (m *hallGoals) state(id int64, g *hallGoalGroup, you int64) map[string]any 
 				mine = h.N
 			}
 			r["mine"] = mine
+			if capMax, capLeft, liftsAt, capped := m.reqCap(g.Req, you, now); capped {
+				r["cap"], r["capLeft"], r["capLiftsAt"] = capMax, capLeft, liftsAt
+			}
 		}
 		out["req"] = r
 	}
@@ -712,13 +731,25 @@ func (m *hallGoals) add(cl *Client, raw json.RawMessage) {
 		m.refuse(cl, c.Group, "add", "bad", hallGoalsTextBad, nil)
 		return
 	}
-	n := m.take(cl.ID(), c.Group, c.Act, c.N)
+	want, cut := c.N, false
+	if _, capLeft, liftsAt, capped := m.reqCap(g.Req, cl.ID(), m.ms()); capped {
+		if capLeft <= 0 {
+			m.refuse(cl, c.Group, "add", "cap", hallGoalsCapText(liftsAt, m.ms()), map[string]any{"n": 0})
+			return
+		}
+		if capLeft < want {
+			want, cut = capLeft, true
+		}
+	}
+	n := m.take(cl.ID(), c.Group, c.Act, want)
 	if n <= 0 {
 		m.refuse(cl, c.Group, "add", "pace", hallGoalsTextPace, map[string]any{"n": 0})
 		return
 	}
 	m.count(c.Group, g, cl.ID(), cl.Name(), n)
-	m.said(cl, c.Group, "add", true, map[string]any{"n": n, "act": c.Act})
+	extra := map[string]any{"n": n, "act": c.Act}
+	m.capNote(g.Req, cl.ID(), cut, extra)
+	m.said(cl, c.Group, "add", true, extra)
 }
 
 func (m *hallGoals) give(cl *Client, raw json.RawMessage) {
@@ -743,21 +774,39 @@ func (m *hallGoals) give(cl *Client, raw json.RawMessage) {
 		m.refuse(cl, c.Group, "give", "already", hallGoalsTextBad, extra)
 		return
 	}
+	// #1548: past the member's share it is cut to what is left (only that much is taken); none left, refused.
+	n, cut := c.N, false
+	if _, capLeft, liftsAt, capped := m.reqCap(g.Req, cl.ID(), m.ms()); capped {
+		if capLeft <= 0 {
+			m.refuse(cl, c.Group, "give", "cap", hallGoalsCapText(liftsAt, m.ms()), extra)
+			return
+		}
+		if capLeft < n {
+			n, cut = capLeft, true
+			extra["n"] = n
+		}
+	}
 	if g.Ops == nil {
 		g.Ops = map[string]int64{}
 	}
 	g.Ops[c.Op] = m.ms()
 	m.trimOps(g)
-	id, name, group, week, n, op := cl.ID(), cl.Name(), c.Group, g.Req.Week, c.N, c.Op
+	id, name, group, week, op, req := cl.ID(), cl.Name(), c.Group, g.Req.Week, c.Op, g.Req
 	if m.spender == nil {
 		if m.trusted {
 			m.count(group, g, id, name, n) // -trade-ledger off: the client's word (development only)
+			m.capNote(req, id, cut, extra)
 			m.said(cl, group, "give", true, extra)
 		} else {
 			m.refuse(cl, group, "give", "off", hallGoalsTextSpend, extra)
 		}
 		return
 	}
+	// Held toward the giver's share until the ledger answers: a second give meanwhile sees it.
+	if req.held == nil {
+		req.held = map[int64]int64{}
+	}
+	req.held[id] += n
 	site := m.spender
 	gave := tradeGoods{Items: []tradeItem{{C: c.Class, N: int(n)}}}
 	m.spawn(func() {
@@ -766,12 +815,17 @@ func (m *hallGoals) give(cl *Client, raw json.RawMessage) {
 			// No answer: it may have been taken all the same; give it back so nothing is lost.
 			site.refundSpend(op, id)
 		}
-		m.h.After(0, func() { m.given(group, week, id, name, n, a, extra) })
+		m.h.After(0, func() {
+			if req.held[id] -= n; req.held[id] <= 0 {
+				delete(req.held, id)
+			}
+			m.given(group, week, id, name, n, a, extra, cut)
+		})
 	})
 }
 
 // given is the ledger's answer to a give: settled counts it all (even past the goal, as feats do).
-func (m *hallGoals) given(group, week, id int64, name string, n int64, a ledgerAnswer, extra map[string]any) {
+func (m *hallGoals) given(group, week, id int64, name string, n int64, a ledgerAnswer, extra map[string]any, cut bool) {
 	g := m.groups[group]
 	cl := m.h.ClientLocked(id)
 	if a.Status != "settled" {
@@ -797,8 +851,52 @@ func (m *hallGoals) given(group, week, id int64, name string, n int64, a ledgerA
 	}
 	m.count(group, g, id, name, n)
 	if cl != nil {
+		m.capNote(g.Req, id, cut, extra)
 		m.said(cl, group, "give", true, extra)
 	}
+}
+
+// —— #1548: a member's share (projects.go reqCap, the street projects' cap) ——
+
+// reqCap is player's share of req now: the most they may put in (capMax), what is left of it
+// (capLeft: their part so far and a give with the ledger now taken off) and when it lifts. active
+// false: no cap (off, done, a request under projectCapMinNeed, or capWindow past the week's turn).
+func (m *hallGoals) reqCap(req *hallReq, player, now int64) (capMax, capLeft, liftsAt int64, active bool) {
+	if req == nil || req.Done > 0 || m.capFrac <= 0 || m.capFrac >= 1 || m.capWindow <= 0 || req.Target < projectCapMinNeed {
+		return 0, 0, 0, false
+	}
+	wk, start, _ := m.week(now)
+	if wk != req.Week {
+		return 0, 0, 0, false
+	}
+	liftsAt = start + m.capWindow.Milliseconds()
+	if now >= liftsAt {
+		return 0, 0, 0, false
+	}
+	capMax = max(int64(1), int64(math.Ceil(float64(req.Target)*m.capFrac)))
+	used := req.held[player]
+	if h := req.By[strconv.FormatInt(player, 10)]; h != nil {
+		used += h.N
+	}
+	return capMax, max(int64(0), capMax-used), liftsAt, true
+}
+
+// hallGoalsCapText is the street projects' words (projects.go projectCapRefusal) for a request.
+func hallGoalsCapText(liftsAt, now int64) string {
+	return strings.Replace(projectCapRefusal(liftsAt, now), "your share of this phase", "your share of this request", 1)
+}
+
+// capNote marks an answer cut to the share left: capped, and the words.
+func (m *hallGoals) capNote(req *hallReq, player int64, cut bool, extra map[string]any) {
+	if !cut {
+		return
+	}
+	_, _, liftsAt, active := m.reqCap(req, player, m.ms())
+	if !active { // that met the request (or the cap lifted meanwhile): nothing to say
+		return
+	}
+	extra["capped"] = true
+	extra["text"] = hallGoalsCapText(liftsAt, m.ms())
 }
 
 func (m *hallGoals) trimOps(g *hallGoalGroup) {
