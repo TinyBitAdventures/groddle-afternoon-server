@@ -124,7 +124,29 @@ type giftAnswer struct {
 	Why    string          `json:"why,omitempty"`
 	Text   string          `json:"text,omitempty"`
 	Level  int             `json:"level,omitempty"`
-	Note   json.RawMessage `json:"note,omitempty"` // notes2: the note's words with the writer the site found
+	Note   json.RawMessage `json:"note,omitempty"`  // notes2: the note's words with the writer the site found
+	Items  []tradeItem     `json:"items,omitempty"` // red-team 12-19: the goods as settled, each tool's points from the giver's save (siteWear)
+}
+
+// siteWear is what was given with each tool's points as the site settled them (the giver's stored wear,
+// LedgerGift::heldWear), so a tool given worn never reaches the receiver repaired on the giver's word.
+// The site's points only ever lower the giver's; nil when its list does not line up with what was asked.
+func siteWear(gave, site []tradeItem) []tradeItem {
+	if len(site) != len(gave) {
+		return nil
+	}
+	out := make([]tradeItem, len(gave))
+	for i, it := range gave {
+		if site[i].C != it.C || site[i].N != it.N {
+			return nil
+		}
+		if r := site[i].R; r != nil && (it.R == nil || *r < *it.R) {
+			v := *r
+			it.R = &v
+		}
+		out[i] = it
+	}
+	return out
 }
 
 // giftCall is one give as the site is asked it.
@@ -465,6 +487,16 @@ func (m *gifts) give(cl *Client, frame json.RawMessage) {
 			if a.Status == "" {
 				// No answer: the op is idempotent at the site; a settled one reaches both games on their next connect.
 				a.Status, a.Why, a.Text = "refused", "off", giftTextOff
+			}
+			if w := siteWear(call.Gave.Items, a.Items); a.Status == "settled" && w != nil {
+				switch {
+				case call.Bag != nil:
+					itemOut, bagOut = w[0], w[1:]
+				case call.Box:
+					boxOut = w[1:]
+				default:
+					itemOut = w[0]
+				}
 			}
 			out := map[string]any{"t": "gift_given", "op": call.Op, "ref": ref, "to": map[string]any{"id": to, "name": toName}, "status": a.Status, "why": a.Why, "text": a.Text, "item": itemOut, "box": boxOut, "note": call.Note != nil}
 			if call.Bag != nil {
