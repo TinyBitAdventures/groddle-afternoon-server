@@ -39,8 +39,9 @@ package main
 // Kept: the last reactKeep lines of each street, party and channel, none older
 // than reactKeepFor, at most reactLinesMax in all, in memory only (the server's
 // chat keeps no more than that: Local and party have no history, a channel its
-// last chanHistory lines; a restart forgets channel history and reactions
-// alike). IM reactions are kept with the IM line in -im-file.
+// last chanHistory lines; a restart forgets reactions, except those on a
+// channel room's kept lines, which channels_persist.go saves with each line and
+// hands back here). IM reactions are kept with the IM line in -im-file.
 //
 // The chat log (chatlog.go) does not record reactions: it is there to read what
 // players wrote, for moderation, and a reaction is one of a few fixed marks.

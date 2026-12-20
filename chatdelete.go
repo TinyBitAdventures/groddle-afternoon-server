@@ -184,6 +184,7 @@ func chatDeleteService(h *Hub, body []byte) (int, any) {
 	if rx != nil {
 		delete(rx.lines, c.Lid)
 	}
+	h.saveChannelHistoryLocked() // channels_persist.go: a restart does not bring the line back
 
 	// Everyone reading the channel, in the game and on the website.
 	name := room

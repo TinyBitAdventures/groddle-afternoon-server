@@ -73,7 +73,8 @@ package main
 //     game hides them (buddies-feature realtimeHidden); nothing is refused here.
 //
 // Ours: each chat keeps its last chanHistory lines, sent to whoever opens it
-// (and the site keeps every line for good, chatstore.go);
+// (a channel room's across a restart too, channels_persist.go -channels-file;
+// the site keeps every line for good, chatstore.go);
 // a /who in a channel names at most chanWhoNames players; rates; the chat a
 // player has open survives a new socket for the same character (a reload).
 
@@ -162,6 +163,11 @@ type channels struct {
 	rates  map[string]*bucket
 
 	rosterFor int64 // who a roster is being made for (names): you are in your own, hidden or not
+
+	// channels_persist.go: the channel rooms' lines across a restart (#1613).
+	histPath  string
+	histSaved []byte                  // the file's content as last written
+	histRx    map[int64]chanHistoryRx // loaded lines not yet handed to the reactions module
 }
 
 func newChannels(h *Hub) Module {
@@ -174,8 +180,10 @@ func newChannels(h *Hub) Module {
 		// No secret leaves group chat off: every watch is refused, so no chat opens.
 		secret, _ = readSecret(path)
 	}
-	return &channels{h: h, secret: secret, watch: map[int64]*chanWatch{}, rooms: map[string]*chanRoom{},
+	m := &channels{h: h, secret: secret, watch: map[int64]*chanWatch{}, rooms: map[string]*chanRoom{},
 		open: map[int64]map[string]string{}, rates: map[string]*bucket{}}
+	m.initHistory() // channels_persist.go
+	return m
 }
 
 func (m *channels) Register(r *Registry) {
@@ -185,6 +193,7 @@ func (m *channels) Register(r *Registry) {
 	r.Handle("channel_say", m.say)
 	r.Handle("channel_who", m.who)
 	r.OnDisconnect(m.disconnected)
+	r.OnShutdown(func() { m.saveHistory() }) // channels_persist.go
 	// reactions.go: who has a channel line (everyone in the room now), and whether id may react there.
 	r.Provide("channels.audience", m.audience)
 	r.Provide("channels.self", m) // webchat.go, chatdelete.go
@@ -691,6 +700,7 @@ func (m *channels) leaveRoom(cl *Client, ch, room string, tell bool) {
 
 // history is room's kept lines as viewer gets them: each with its reactions viewer may see.
 func (m *channels) history(room string, viewer int64) []chanLine {
+	m.adoptHistory() // channels_persist.go: the reactions of lines kept across a restart
 	r := m.rooms[room]
 	if r == nil {
 		return []chanLine{}

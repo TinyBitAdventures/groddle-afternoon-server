@@ -316,5 +316,6 @@ func (h *Hub) purgeLocked(player, since int64) map[string]int {
 			im.saveSoon()
 		}
 	}
+	h.saveChannelHistoryLocked() // channels_persist.go: a restart does not bring the lines back
 	return n
 }

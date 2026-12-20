@@ -42,8 +42,8 @@ package main
 //
 // Once, the first time a server runs this (the state file's "imported"), the
 // IM lines im.go already keeps are sent too, so the conversations players
-// have now are not lost; channel history is in memory only and a restart has
-// already forgotten it, so channels start fresh.
+// have now are not lost; channel lines are not sent again (each was sent when
+// said; channels_persist.go keeps a channel's last lines across a restart).
 
 import (
 	"bytes"
