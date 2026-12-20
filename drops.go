@@ -195,6 +195,12 @@ const (
 	// this, or higher over the feet, is put at the feet. The game puts it a step ahead (72 px) on the
 	// ground and at the feet in the air; below the feet it has fallen to a line under them.
 	dropFloatNear = 120.0
+	// I357 (Austin Option B): mid-air item placement under Nudgery III (nudgery_3, Steward),
+	// restricted to the owner's own home street or rooms with strict anti-abuse guardrails.
+	dropNudgeryFloatMax = 40
+	dropFloatMinY       = -2000.0
+	dropFloatMaxY       = 2000.0
+	dropFloatMaxX       = 20000.0
 	// A drop on a house or Tower floor joins a like stack this near (Eleven Location.addItem 475-503:
 	// dist² < 10000, the rebuild of apiPutItemIntoPosition's default merge; takeable.js 202-207).
 	dropMergeRadius = 100.0
@@ -229,6 +235,10 @@ const (
 	pickTextStale     = "That stack changed. Have another look."                                           // ours: a count no longer there
 	pickTextRare      = "This does not belong to you!"                                                     // rare_item canPickup (antique_spigot.js:332)
 	moveTextPlace     = "Only the owner can move things here."                                             // main.js:4853 "You are not at home"
+	dropTextFloatPlace  = "Mid-air placement only works in your own home street or rooms."
+	dropTextFloatCap    = "You can float up to 40 items in one home room or street."
+	dropTextFloatBounds = "You can only float items inside walkable room bounds and within reach."
+	dropTextFloatSkill  = "You need Nudgery III (Steward) to place items in mid-air."
 )
 
 var moveOpRe = regexp.MustCompile(`^move-[0-9a-f]{16}$`)
@@ -251,6 +261,31 @@ func dropHomeOwner(street string) int64 {
 		return id
 	}
 	return towerOwner(street)
+}
+
+// dropFloatHomeOwner is whose owned home place street is for Nudgery III mid-air placement
+// (HOME_<id>, HOUSE_<id>, HOUSE_<id>_1, HOUSE_<id>_2, TOWER_<id>_<f>, APT_<id>, TREE_<id>),
+// or 0 for public streets, Group Halls, party spaces, and quest rooms.
+func dropFloatHomeOwner(street string) int64 {
+	if id := dropHomeOwner(street); id > 0 {
+		return id
+	}
+	if id := apartmentOwner(street); id > 0 {
+		return id
+	}
+	return treehouseOwner(street)
+}
+
+// nudgeryFloatCount returns how many non-physics-exempt stacks on street are currently floated
+// via Nudgery III (subject to dropNudgeryFloatMax).
+func (m *drops) nudgeryFloatCount(street string) int {
+	n := 0
+	for _, s := range m.byStreet[street] {
+		if s.Float && !m.table.Items[s.C].Float {
+			n++
+		}
+	}
+	return n
 }
 
 // dropFull is whether a place holds all the shared stacks it may: a house or a Tower floor never
@@ -324,6 +359,7 @@ type groundStack struct {
 	R      *int
 	T      json.RawMessage // one copy's own words (copytags.go), as the dropper's game sent them, checked
 	X, Y   float64
+	Float  bool // I357: explicitly placed in mid-air via Nudgery III (owned homes only)
 	By     int64
 	ByName string
 	At     time.Time
@@ -342,6 +378,9 @@ func (s *groundStack) view() map[string]any {
 	if len(s.T) > 0 {
 		out["t"] = s.T
 	}
+	if s.Float {
+		out["float"] = true
+	}
 	return out
 }
 
@@ -355,6 +394,7 @@ type dropRow struct {
 	Street string          `json:"street"`
 	X      float64         `json:"x"`
 	Y      float64         `json:"y"`
+	Float  bool            `json:"float,omitempty"`
 	C      string          `json:"c"`
 	N      int             `json:"n"`
 	R      *int            `json:"r,omitempty"`
@@ -369,6 +409,7 @@ type dropCall struct {
 	Street string    `json:"street"`
 	X      int       `json:"x"`
 	Y      int       `json:"y"`
+	Float  bool      `json:"float,omitempty"`
 	Item   tradeItem `json:"item"`
 	Into   string    `json:"into,omitempty"` // a like stack on a house or Tower floor it joins (below its pile)
 	Max    int       `json:"max,omitempty"`  // the class's pile there (pileMax), with Into
@@ -717,7 +758,7 @@ func (m *drops) addRow(row dropRow) *groundStack {
 	if !dropOpRe.MatchString(row.ID) || !dropShared(row.Street) || row.N < 1 || m.stacks[row.ID] != nil {
 		return m.stacks[row.ID]
 	}
-	s := &groundStack{ID: row.ID, Street: row.Street, C: row.C, N: row.N, R: row.R, X: row.X, Y: row.Y, By: row.By, ByName: row.Name, At: time.Unix(row.At, 0)}
+	s := &groundStack{ID: row.ID, Street: row.Street, C: row.C, N: row.N, R: row.R, X: row.X, Y: row.Y, Float: row.Float, By: row.By, ByName: row.Name, At: time.Unix(row.At, 0)}
 	if len(row.T) > 0 {
 		// The site's stored words, checked again as any are (a stack that lay through a rules change).
 		it := tradeItem{C: row.C, N: row.N, T: row.T}
@@ -848,6 +889,7 @@ func (m *drops) dropFrame(cl *Client, frame json.RawMessage) {
 		Ox    *float64   `json:"ox"`
 		Into  string     `json:"into"`  // the like stack it was set on (Decoration Mode); none: the nearest within dropMergeRadius
 		Merge *bool      `json:"merge"` // false: on its own (HandOfDecorator.as shouldMerge 1656-1670 sent no_merge off a stack)
+		Float bool       `json:"float"` // I357: explicit opt-in Nudgery III mid-air placement (owned homes only)
 	}
 	if json.Unmarshal(frame, &msg) != nil || msg.Item == nil {
 		m.refuseDrop(cl, "", "bad", dropTextBad)
@@ -858,6 +900,10 @@ func (m *drops) dropFrame(cl *Client, frame json.RawMessage) {
 		ref = msg.Ref
 	}
 	street := cl.Street()
+	if msg.Float && dropFloatHomeOwner(street) != cl.ID() {
+		m.refuseDrop(cl, ref, "float_place", dropTextFloatPlace)
+		return
+	}
 	if !dropShared(street) {
 		m.refuseDrop(cl, ref, "private", dropTextPrivate)
 		return
@@ -914,27 +960,60 @@ func (m *drops) dropFrame(cl *Client, frame json.RawMessage) {
 		m.refuseDrop(cl, ref, "full", dropTextFull)
 		return
 	}
-	// Where it lands: where the client put it, near the dropper (or a recent position on this street
-	// within posHistWindow, #1367); else at their feet (takeable.js 166-172).
-	// The owner in their own house or Tower sets it anywhere there (Decoration Mode: takeable_drop takes
-	// msg.drop_x and drop_y as they come, takeable.js 166-172).
+	// I357 (Austin Option B): explicit mid-air Nudgery III drop for non-physics-exempt items,
+	// strictly on the owner's own home street/rooms, capped at dropNudgeryFloatMax, within
+	// room bounds, outside the attic, and within reach of a recent player position.
+	floated := msg.Float && !cls.Float
 	px, py := cl.Pos()
 	x, y := px, py-dropLift
-	anywhere := dropIndoors(street) && dropHomeOwner(street) == cl.ID()
-	if msg.X != nil && msg.Y != nil && !math.IsNaN(*msg.X) && !math.IsNaN(*msg.Y) && math.Abs(*msg.X) <= 1e6 && math.Abs(*msg.Y) <= 1e6 {
+	ox := dropOrigin(street, msg.Ox)
+	if floated {
+		if m.nudgeryFloatCount(street) >= dropNudgeryFloatMax {
+			m.refuseDrop(cl, ref, "float_cap", dropTextFloatCap)
+			return
+		}
+		if msg.X == nil || msg.Y == nil || math.IsNaN(*msg.X) || math.IsNaN(*msg.Y) ||
+			math.Abs(*msg.X) > dropFloatMaxX || *msg.Y < dropFloatMinY || *msg.Y > dropFloatMaxY {
+			m.refuseDrop(cl, ref, "float_bounds", dropTextFloatBounds)
+			return
+		}
 		mx, my := *msg.X, *msg.Y
-		if anywhere || cl.NearRecentPos(m.h.Now(), posHistWindow, func(rx, ry float64) bool {
-			return math.Hypot(mx-rx, my-ry) <= dropPlaceNear && dropFloatAt(cls, rx, ry, mx, my)
+		if houseAtticStack(street, mx-ox, my) {
+			m.refuseDrop(cl, ref, "float_bounds", dropTextFloatBounds)
+			return
+		}
+		if !cl.NearRecentPos(m.h.Now(), posHistWindow, func(rx, ry float64) bool {
+			return math.Abs(mx-rx) <= dropFloatNear && my >= ry-dropFloatNear && my <= ry+dropFloatNear
 		}) {
-			x, y = mx, my
+			m.refuseDrop(cl, ref, "float_bounds", dropTextFloatBounds)
+			return
+		}
+		x, y = mx, my
+	} else {
+		// Where it lands: where the client put it, near the dropper (or a recent position on this street
+		// within posHistWindow, #1367); else at their feet (takeable.js 166-172).
+		// The owner in their own house or Tower sets it anywhere there (Decoration Mode: takeable_drop takes
+		// msg.drop_x and drop_y as they come, takeable.js 166-172).
+		anywhere := dropIndoors(street) && dropHomeOwner(street) == cl.ID()
+		if msg.X != nil && msg.Y != nil && !math.IsNaN(*msg.X) && !math.IsNaN(*msg.Y) && math.Abs(*msg.X) <= 1e6 && math.Abs(*msg.Y) <= 1e6 {
+			mx, my := *msg.X, *msg.Y
+			if anywhere || cl.NearRecentPos(m.h.Now(), posHistWindow, func(rx, ry float64) bool {
+				return math.Hypot(mx-rx, my-ry) <= dropPlaceNear && dropFloatAt(cls, rx, ry, mx, my)
+			}) {
+				x, y = mx, my
+			}
 		}
 	}
 	// On a home street the stack is kept from the house (the header, "A home street").
-	x -= dropOrigin(street, msg.Ox)
-	call := dropCall{Op: "drop-" + m.newID(), ID: cl.ID(), Street: dropSiteStreet(street), X: int(math.Round(x)), Y: int(math.Round(y)), Item: it}
+	x -= ox
+	call := dropCall{Op: "drop-" + m.newID(), ID: cl.ID(), Street: dropSiteStreet(street), X: int(math.Round(x)), Y: int(math.Round(y)), Float: floated, Item: it}
 	from, name := cl.ID(), cl.Name()
 	// On a house or Tower floor it joins a like stack there (the header, "Merging").
-	into := m.mergeTarget(street, from, it, float64(call.X), float64(call.Y), msg.Into, msg.Merge == nil || *msg.Merge)
+	// Floated drops stay at their exact mid-air coordinates instead of merging onto floor piles.
+	var into *groundStack
+	if !floated {
+		into = m.mergeTarget(street, from, it, float64(call.X), float64(call.Y), msg.Into, msg.Merge == nil || *msg.Merge)
+	}
 	if into != nil {
 		call.Into, call.Max = into.ID, pileMax(cls)
 		into.picking = from // nobody takes from it, or eats it, while the site weighs the merge
@@ -971,7 +1050,7 @@ func (m *drops) dropFrame(cl *Client, frame json.RawMessage) {
 						t = noteDropTag(*note, from, name)
 					}
 				}
-				s = m.addRow(dropRow{ID: call.Op, By: from, Name: name, Street: street, X: float64(call.X), Y: float64(call.Y), C: it.C, N: it.N, R: it.R, T: t, At: m.h.Now().Unix()})
+				s = m.addRow(dropRow{ID: call.Op, By: from, Name: name, Street: street, X: float64(call.X), Y: float64(call.Y), Float: floated, C: it.C, N: it.N, R: it.R, T: t, At: m.h.Now().Unix()})
 				if s != nil {
 					out["stack"] = s.view()
 				}
@@ -1047,7 +1126,7 @@ func (m *drops) mergeTarget(street string, by int64, it tradeItem, x, y float64,
 		return nil
 	}
 	like := func(s *groundStack) bool {
-		return s != nil && s.Street == street && s.C == it.C && s.R == nil && len(s.T) == 0 && s.picking == 0 && !s.eating && !s.melting &&
+		return s != nil && s.Street == street && s.C == it.C && s.R == nil && len(s.T) == 0 && !s.Float && s.picking == 0 && !s.eating && !s.melting &&
 			s.N < limit && s.By == by
 	}
 	if named != "" {
@@ -1148,6 +1227,10 @@ func (m *drops) moveFrame(cl *Client, frame json.RawMessage) {
 	}
 	x := math.Round(*msg.X - dropOrigin(street, msg.Ox))
 	y := math.Round(*msg.Y)
+	if s.Float && houseAtticStack(street, x, y) {
+		m.refuseMove(cl, s.ID, "float_bounds", dropTextFloatBounds)
+		return
+	}
 	call := moveCall{Op: "move-" + m.newID(), ID: cl.ID(), Drop: s.ID, Street: dropSiteStreet(street), X: int(x), Y: int(y)}
 	var into *groundStack
 	if msg.Into != "" && msg.Into != s.ID {

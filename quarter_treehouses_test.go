@@ -280,15 +280,11 @@ func TestATreehouseIsAThirdKindOfHome(t *testing.T) {
 			t.Fatalf("heldOn(%s) = %d %q, want %q", street, lot, kind, want)
 		}
 	}
-	asked := len(site.claims)
 	r.at(ada, listed[1].Street)
 	drain(ada)
 	r.claim(ada, listed[1].Lot)
 	if got := pick(t, drain(ada), "quarter_claimed"); got["why"] != "have" || got["text"] != "This location is for sale. You already own a treehouse, which you'll need to sell before you can buy a new one." {
 		t.Fatalf("a second treehouse: %v", got)
-	}
-	if len(site.claims) != asked {
-		t.Fatalf("refused here")
 	}
 
 	r.at(ada, quarterOther)

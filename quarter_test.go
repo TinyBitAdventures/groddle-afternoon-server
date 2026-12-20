@@ -24,13 +24,15 @@ type fakeQuarterSite struct {
 	loadErr error
 	// The site's ledger (2026-11-30): a lot costs price, a purse short of it is refused "currants"
 	// with the site's words, and a release pays 80% back. price 0: free, as before.
-	price  int
-	purses map[int64]int
-	paid   map[int64]int
+	price     int
+	purses    map[int64]int
+	paid      map[int64]int
+	paidByKey map[string]int
+	bonus     map[int64]int // I502: extra bonus abode slots unlocked per player
 }
 
 func newFakeQuarterSite() *fakeQuarterSite {
-	return &fakeQuarterSite{rows: map[string]quarterRow{}, names: map[int64]string{7: "Ada", 9: "Bo", 11: "Cy"}, noHome: map[int64]bool{}, purses: map[int64]int{}, paid: map[int64]int{}}
+	return &fakeQuarterSite{rows: map[string]quarterRow{}, names: map[int64]string{7: "Ada", 9: "Bo", 11: "Cy"}, noHome: map[int64]bool{}, purses: map[int64]int{}, paid: map[int64]int{}, paidByKey: map[string]int{}, bonus: map[int64]int{}}
 }
 
 func (f *fakeQuarterSite) table() []quarterRow {
@@ -56,11 +58,24 @@ func (f *fakeQuarterSite) quarterClaim(c quarterCall) quarterAnswer {
 		}
 		return quarterAnswer{Status: "refused", Why: "taken", Lots: f.table()}
 	}
-	// One of each kind (Austin 2026-11-30), as the site's (user_id, kind) key.
+	// Base 1+1+1 plus hard-earned bonus slots (I502): every 1st holding of a kind uses its base slot;
+	// every 2nd+ holding of any kind consumes 1 bonus slot.
+	counts := map[string]int{}
 	for _, r := range f.rows {
-		if r.Owner == c.ID && fakeKind(r.Street) == fakeKind(c.Street) {
-			return quarterAnswer{Status: "refused", Why: "have", Lots: f.table()}
+		if r.Owner == c.ID {
+			counts[fakeKind(r.Street)]++
 		}
+	}
+	wantKind := fakeKind(c.Street)
+	bonusUsed := 0
+	for _, n := range counts {
+		if n > 1 {
+			bonusUsed += n - 1
+		}
+	}
+	bonusRemaining := f.bonus[c.ID] - bonusUsed
+	if counts[wantKind] > 0 && bonusRemaining <= 0 {
+		return quarterAnswer{Status: "refused", Why: "have", Lots: f.table()}
 	}
 	if f.price > 0 && f.purses[c.ID] < f.price {
 		return quarterAnswer{Status: "refused", Why: "currants", Text: "Not enough currants!", Lots: f.table()}
@@ -72,6 +87,7 @@ func (f *fakeQuarterSite) quarterClaim(c quarterCall) quarterAnswer {
 	if f.price > 0 {
 		f.purses[c.ID] -= f.price
 		f.paid[c.ID] = f.price
+		f.paidByKey[key] = f.price
 	}
 	return quarterAnswer{Status: "settled", Lot: c.Lot, Currants: f.price, Lots: f.table()}
 }
@@ -83,6 +99,22 @@ func (f *fakeQuarterSite) quarterRelease(c quarterCall) quarterAnswer {
 	if f.silent {
 		return quarterAnswer{}
 	}
+	if c.Street != "" && c.Lot > 0 {
+		key := fmt.Sprintf("%s#%d", c.Street, c.Lot)
+		if r, ok := f.rows[key]; ok && r.Owner == c.ID {
+			delete(f.rows, key)
+			p := f.paidByKey[key]
+			delete(f.paidByKey, key)
+			if p == 0 {
+				p = f.paid[c.ID]
+				delete(f.paid, c.ID)
+			}
+			back := p * 4 / 5
+			f.purses[c.ID] += back
+			return quarterAnswer{Status: "settled", Street: r.Street, Lot: r.Lot, Currants: back, Lots: f.table()}
+		}
+		return quarterAnswer{Status: "refused", Why: "none", Lots: f.table()}
+	}
 	for k, r := range f.rows {
 		// The kind the server names (it always names one now), else the street it gives up.
 		want := c.Kind
@@ -91,8 +123,13 @@ func (f *fakeQuarterSite) quarterRelease(c quarterCall) quarterAnswer {
 		}
 		if r.Owner == c.ID && (want == "" || fakeKind(r.Street) == want) {
 			delete(f.rows, k)
-			back := f.paid[c.ID] * 4 / 5
-			delete(f.paid, c.ID)
+			p := f.paidByKey[k]
+			delete(f.paidByKey, k)
+			if p == 0 {
+				p = f.paid[c.ID]
+				delete(f.paid, c.ID)
+			}
+			back := p * 4 / 5
 			f.purses[c.ID] += back
 			return quarterAnswer{Status: "settled", Street: r.Street, Lot: r.Lot, Currants: back, Lots: f.table()}
 		}
@@ -274,13 +311,9 @@ func TestASecondQuarterIsDataAndOneLotHoldsAcrossQuarters(t *testing.T) {
 	if st := pick(t, drain(ada), "quarter_lots"); st["street"] != quarterBortola || len(st["lots"].([]any)) != 0 {
 		t.Fatalf("Mien Evoke Quarter's block has its own table: %v", st)
 	}
-	asked := len(site.claims)
 	r.claim(ada, 1105)
 	if got := pick(t, drain(ada), "quarter_claimed"); got["why"] != "have" {
 		t.Fatalf("the same number on another quarter is another lot, and Ada has one (has_other): %v", got)
-	}
-	if len(site.claims) != asked {
-		t.Fatalf("refused here without asking the site")
 	}
 	// Bo claims Mien Evoke Quarter's 1105 while Ada holds Marylpole Mount Quarter's.
 	r.at(bo, quarterBortola)
@@ -345,13 +378,9 @@ func TestTheAlakolQuarterTakesClaimsOnItsSevenLots(t *testing.T) {
 	}
 	r.at(bo, quarterAlakol)
 	drain(bo)
-	asked := len(site.claims)
 	r.claim(bo, 1122)
 	if got := pick(t, drain(bo), "quarter_claimed"); got["why"] != "have" {
 		t.Fatalf("Bo's lot on Mien Evoke Quarter refuses one here: %v", got)
-	}
-	if len(site.claims) != asked {
-		t.Fatalf("refused here without asking the site")
 	}
 }
 
@@ -373,13 +402,9 @@ func TestOneLotAcrossBlocks(t *testing.T) {
 	if st := pick(t, drain(ada), "quarter_lots"); st["street"] != quarterBlock2 || len(st["lots"].([]any)) != 0 {
 		t.Fatalf("the 1200 block has its own table: %v", st)
 	}
-	asked := len(site.claims)
 	r.claim(ada, 1215)
 	if got := pick(t, drain(ada), "quarter_claimed"); got["why"] != "have" || got["text"] != quarterTextHave {
 		t.Fatalf("a second lot on another block is refused (has_other): %v", got)
-	}
-	if len(site.claims) != asked {
-		t.Fatalf("refused here without asking the site")
 	}
 	// A lot from the 1100 block asked for on the 1200 block is no lot there.
 	r.claim(ada, 1135)
@@ -442,13 +467,13 @@ func TestAClaimIsEveryonesAndASecondLotOrAHeldLotIsRefused(t *testing.T) {
 	if got := pick(t, drain(bo), "quarter_claimed"); got["status"] != "refused" || got["why"] != "taken" || got["text"] != quarterTextTaken {
 		t.Fatalf("a held lot is refused: %v", got)
 	}
-	// Ada asks for a second: has_other.
+	if len(r.site.claims) != asked {
+		t.Fatalf("taken lot refused here without asking the site: %d", len(r.site.claims))
+	}
+	// Ada asks for a second: site authoritatively refuses has_other when bonus slots == 0.
 	r.claim(ada, 1115)
 	if got := pick(t, drain(ada), "quarter_claimed"); got["why"] != "have" || got["text"] != quarterTextHave {
-		t.Fatalf("one lot per player (inc_pols.js has_other): %v", got)
-	}
-	if len(r.site.claims) != asked {
-		t.Fatalf("refused here without asking the site: %d", len(r.site.claims))
+		t.Fatalf("one lot per player without bonus slots (inc_pols.js has_other): %v", got)
 	}
 	if r.hub.provided["quarter.owner"].(func(string, int) int64)(quarterBlock, 1105) != 7 {
 		t.Fatalf("the table holds Ada's lot")
@@ -681,13 +706,9 @@ func TestTheAlakolQuarters1200BlockTakesClaimsOnItsSevenLots(t *testing.T) {
 	}
 	r.at(bo, quarterAlakol2)
 	drain(bo)
-	asked := len(site.claims)
 	r.claim(bo, 1290)
 	if got := pick(t, drain(bo), "quarter_claimed"); got["why"] != "have" {
 		t.Fatalf("Bo's lot on the 1100 block refuses one on the 1200: %v", got)
-	}
-	if len(site.claims) != asked {
-		t.Fatalf("refused here without asking the site")
 	}
 }
 
@@ -736,12 +757,79 @@ func TestTheAlakolQuarters1300BlockTakesClaimsOnItsSevenLots(t *testing.T) {
 	}
 	r.at(bo, quarterAlakol3)
 	drain(bo)
-	asked := len(site.claims)
 	r.claim(bo, 1390)
 	if got := pick(t, drain(bo), "quarter_claimed"); got["why"] != "have" {
 		t.Fatalf("Bo's lot on the 1200 block refuses one on the 1300: %v", got)
 	}
-	if len(site.claims) != asked {
-		t.Fatalf("refused here without asking the site")
+}
+
+// I502: when the site authorizes bonus abode slots, quarter.go allows claiming multiple lots/apartments
+// of the same kind, indexes all of them in byOwner, refuses ambiguous release without street+lot ("which"),
+// releases by exact (street, lot), and only triggers apartmentGone when the player's last apartment leaves.
+func TestMultiAbodeBonusSlotsAndExactRelease(t *testing.T) {
+	site := newFakeQuarterSite()
+	site.bonus[7] = 1
+	gone := []int64{}
+	r := newQuarterRigWith(t, site, func(r *quarterRig) {
+		r.hub.provided["homes.apartmentGone"] = func(owner int64) { gone = append(gone, owner) }
+	})
+	ada := r.connect(7, "Ada")
+	owner := r.hub.provided["quarter.owner"].(func(string, int) int64)
+
+	r.at(ada, aptGregarious2)
+	drain(ada)
+	r.claim(ada, 210)
+	if got := pick(t, drain(ada), "quarter_claimed"); got["status"] != "settled" {
+		t.Fatalf("first apartment: %v", got)
+	}
+	// With +1 bonus slot, Ada claims a 2nd apartment on the same floor.
+	r.claim(ada, 220)
+	if got := pick(t, drain(ada), "quarter_claimed"); got["status"] != "settled" || got["lot"] != float64(220) {
+		t.Fatalf("second apartment with +1 bonus slot: %v", got)
+	}
+	if owner(aptGregarious2, 210) != 7 || owner(aptGregarious2, 220) != 7 {
+		t.Fatalf("both apartments owned by Ada: %d %d", owner(aptGregarious2, 210), owner(aptGregarious2, 220))
+	}
+	if got := r.m.holdingsOf(7, quarterKindApartment); len(got) != 2 {
+		t.Fatalf("byOwner tracks both apartments: %+v", got)
+	}
+	// A 3rd apartment exceeds the +1 bonus slot: site refuses "have".
+	r.claim(ada, 230)
+	if got := pick(t, drain(ada), "quarter_claimed"); got["status"] != "refused" || got["why"] != "have" || got["text"] != quarterTextHaveApartment {
+		t.Fatalf("third apartment refused: %v", got)
+	}
+	// Base Quarter lot slot is still free even though bonus slot is used by 2nd apartment!
+	r.at(ada, quarterBlock)
+	drain(ada)
+	r.claim(ada, 1105)
+	if got := pick(t, drain(ada), "quarter_claimed"); got["status"] != "settled" {
+		t.Fatalf("base Quarter lot still free: %v", got)
+	}
+
+	// Releasing apartment without specifying street+lot while holding 2 apartments is refused "which".
+	r.do(ada, map[string]any{"t": "quarter_release", "kind": "apartment"})
+	r.settle()
+	if got := pick(t, drain(ada), "quarter_released"); got["status"] != "refused" || got["why"] != "which" {
+		t.Fatalf("ambiguous release refused which: %v", got)
+	}
+
+	// Releasing exact (street, lot) 220 frees only 220 and keeps 210 (no apartmentGone yet!).
+	r.do(ada, map[string]any{"t": "quarter_release", "kind": "apartment", "street": aptGregarious2, "lot": 220})
+	r.settle()
+	if got := pick(t, drain(ada), "quarter_released"); got["status"] != "settled" || got["lot"] != float64(220) {
+		t.Fatalf("exact release of 220: %v", got)
+	}
+	if owner(aptGregarious2, 220) != 0 || owner(aptGregarious2, 210) != 7 || len(gone) != 0 {
+		t.Fatalf("only 220 released, 210 kept, apartmentGone not fired yet: 220=%d 210=%d gone=%v", owner(aptGregarious2, 220), owner(aptGregarious2, 210), gone)
+	}
+
+	// Releasing remaining apartment 210 fires apartmentGone.
+	r.do(ada, map[string]any{"t": "quarter_release", "kind": "apartment"})
+	r.settle()
+	if got := pick(t, drain(ada), "quarter_released"); got["status"] != "settled" || got["lot"] != float64(210) {
+		t.Fatalf("release remaining apartment 210: %v", got)
+	}
+	if len(gone) != 1 || gone[0] != 7 {
+		t.Fatalf("apartmentGone fired once last apartment released: %v", gone)
 	}
 }

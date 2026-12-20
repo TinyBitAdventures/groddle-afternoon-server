@@ -706,11 +706,15 @@ type objects struct {
 	// flies: each street's Fireflies let out of a jar, and the let-out and catch budget (objects_fireflies.go).
 	flies      map[string]*streetFlies
 	fflyLimits map[int64]*objBucket
+	// bogSac: each street's Bog Sac Powder daily use & 15-minute 3x harvest window (objects_bogsac.go, I554).
+	bogSac       map[string]*bogSacState
+	bogSacAsking map[string]bool
 }
 
 func newObjects(h *Hub) Module {
 	o := &objects{h: h, w: sharedWorld, roll: rand.Float64, streets: map[string]map[string]*liveObj{}, limits: map[int64]*objBucket{}, bogs: map[int64]*bogRun{}, laidFor: map[string]string{},
 		flies: map[string]*streetFlies{}, fflyLimits: map[int64]*objBucket{},
+		bogSac: map[string]*bogSacState{}, bogSacAsking: map[string]bool{},
 		dev: os.Getenv("GRODDLE_TREES_DEV") == "1", resumed: true}
 	o.initUses()
 	if o.path = statePath(objectsFileForTest, objectsFileFlag, "realtime-objects.json"); o.path != "" {
@@ -744,6 +748,7 @@ func (o *objects) Register(r *Registry) {
 	r.Handle("obj_dig", o.kept(o.handleDig))
 	r.Handle("obj_dev", o.kept(o.pigDev))
 	r.Handle("obj_dust", o.kept(o.handleDust))
+	r.Handle("obj_bog_sac", o.kept(o.handleBogSac)) // I554: Bog Sac Powder street buff (objects_bogsac.go)
 	r.Handle("obj_day_dev", o.kept(o.dayDev))
 	r.Handle("obj_guano_dev", o.kept(o.guanoDev))
 	r.Handle("bog_start", o.kept(o.handleBogStart))
@@ -1171,6 +1176,10 @@ func (o *objects) handleSync(cl *Client, frame json.RawMessage) {
 	o.harvestSnapshot(msg, cl.ID(), street)
 	// #930: the Fireflies let out of a jar here, [[n,x,y],…] (objects_fireflies.go).
 	msg["flies"] = o.fliesSnapshot(street)
+	// I554: Bog Sac Powder street buff state (objects_bogsac.go).
+	if bs := o.bogSacSnapshot(street); bs != nil {
+		msg["bogSac"] = bs
+	}
 	o.h.SendLocked(cl, msg)
 }
 
@@ -1860,7 +1869,15 @@ func (o *objects) useNode(street string, ob *liveObj, verb string, perks map[str
 		return scrape
 	}
 	y := objNodeYield[class]
-	return verdict{ok: true, got: creditItem(y.c, y.n), before: before}
+	mult := 1
+	if isBogSacNode(class) && o.bogSacActive(street) {
+		mult = bogSacMultiplier
+	}
+	v := verdict{ok: true, got: creditItem(y.c, y.n*mult), before: before}
+	if mult > 1 {
+		v.extra = map[string]any{"bogSacMult": mult}
+	}
+	return v
 }
 
 // scrapeHelp is ice_knob.js onScrapingComplete 270-317 for one landed scrape: one more Ice for

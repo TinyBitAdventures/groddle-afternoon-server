@@ -75,7 +75,6 @@ func TestOneOfEachKindALotAndAnApartment(t *testing.T) {
 	if got := pick(t, drain(ada), "quarter_claimed"); got["status"] != "settled" || got["lot"] != float64(240) {
 		t.Fatalf("a lot and an apartment: one of each: %v", got)
 	}
-	asked := len(site.claims)
 	r.claim(ada, 230)
 	if got := pick(t, drain(ada), "quarter_claimed"); got["why"] != "have" || got["text"] != quarterTextHaveApartment {
 		t.Fatalf("a second apartment is refused, naming the apartment: %v", got)
@@ -89,9 +88,6 @@ func TestOneOfEachKindALotAndAnApartment(t *testing.T) {
 	r.claim(ada, 1215)
 	if got := pick(t, drain(ada), "quarter_claimed"); got["why"] != "have" || got["text"] != quarterTextHave {
 		t.Fatalf("a second Quarter lot is refused, naming the lot: %v", got)
-	}
-	if len(site.claims) != asked {
-		t.Fatalf("refused here without asking the site")
 	}
 
 	// Away from both, a give-up that names no kind is refused: which one?
@@ -147,16 +143,19 @@ func TestOneOfEachKindALotAndAnApartment(t *testing.T) {
 	}
 }
 
-// The site's table may hold one of each for a player: both reach the blocks.
-func TestTheTableKeepsOneOfEachPerPlayer(t *testing.T) {
+// The site's table may hold multiple holdings of any kind for a player (I502): all reach the blocks and byOwner.
+func TestTheTableKeepsMultipleHoldingsPerPlayer(t *testing.T) {
 	site := newFakeQuarterSite()
 	site.rows[quarterBlock+"#1105"] = quarterRow{Street: quarterBlock, Lot: 1105, Owner: 7, Name: "Ada"}
 	site.rows[aptGregarious2+"#240"] = quarterRow{Street: aptGregarious2, Lot: 240, Owner: 7, Name: "Ada"}
-	site.rows[quarterBlock+"#1115"] = quarterRow{Street: quarterBlock, Lot: 1115, Owner: 7, Name: "Ada"} // a second lot: not kept
+	site.rows[quarterBlock+"#1115"] = quarterRow{Street: quarterBlock, Lot: 1115, Owner: 7, Name: "Ada"} // a second lot (bonus slot): kept!
 	r := newQuarterRig(t, site)
 	owner := r.hub.provided["quarter.owner"].(func(string, int) int64)
-	if owner(quarterBlock, 1105) != 7 || owner(aptGregarious2, 240) != 7 || owner(quarterBlock, 1115) != 0 {
-		t.Fatalf("one of each: %d %d %d", owner(quarterBlock, 1105), owner(aptGregarious2, 240), owner(quarterBlock, 1115))
+	if owner(quarterBlock, 1105) != 7 || owner(aptGregarious2, 240) != 7 || owner(quarterBlock, 1115) != 7 {
+		t.Fatalf("all holdings kept: %d %d %d", owner(quarterBlock, 1105), owner(aptGregarious2, 240), owner(quarterBlock, 1115))
+	}
+	if len(r.m.holdingsOf(7, quarterKindLot)) != 2 || len(r.m.holdingsOf(7, "")) != 3 {
+		t.Fatalf("byOwner tracks all holdings: %+v", r.m.holdingsOf(7, ""))
 	}
 }
 

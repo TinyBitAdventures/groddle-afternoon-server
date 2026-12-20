@@ -209,6 +209,13 @@ type quarterHold struct {
 	at    int64 // claimed at, unix seconds (quarterRow.At)
 }
 
+// quarterHolding indexes one holding owned by a player across all blocks (I502: a player may hold multiple of any kind).
+type quarterHolding struct {
+	Street string
+	Lot    int
+	Kind   string
+}
+
 type quarter struct {
 	h        *Hub
 	data     quarterData
@@ -218,6 +225,7 @@ type quarter struct {
 	loaded   bool
 	loading  bool
 	lots     map[string]map[int]*quarterHold // street -> lot -> owner
+	byOwner  map[int64][]quarterHolding      // owner -> all holdings across all kinds, sorted by street, lot
 	asking   map[int64]string                // player -> the op the site is weighing
 	claiming map[string]int64                // "street#lot" -> the player whose claim the site is weighing
 	rates    map[int64]*bucket
@@ -225,7 +233,7 @@ type quarter struct {
 
 func newQuarter(h *Hub) Module {
 	m := &quarter{h: h, data: parseQuarterData(quartersJSON), spawn: func(fn func()) { go fn() },
-		lots: map[string]map[int]*quarterHold{}, asking: map[int64]string{}, claiming: map[string]int64{}, rates: map[int64]*bucket{},
+		lots: map[string]map[int]*quarterHold{}, byOwner: map[int64][]quarterHolding{}, asking: map[int64]string{}, claiming: map[string]int64{}, rates: map[int64]*bucket{},
 		newID: func() string {
 			b := make([]byte, 8)
 			rand.Read(b)
@@ -316,16 +324,31 @@ func quarterHaveText(kind string) string {
 	return quarterTextHave
 }
 
-// lotOf is the home of a kind a player holds: its street and number, or "", 0.
-func (m *quarter) lotOf(id int64, kind string) (string, int) {
-	for street, lots := range m.lots {
-		if m.kindOf(street) != kind {
-			continue
+// holdingsOf lists every holding a player owns (filtered by kind when kind != "").
+func (m *quarter) holdingsOf(id int64, kind string) []quarterHolding {
+	all := m.byOwner[id]
+	if len(all) == 0 {
+		return nil
+	}
+	if kind == "" {
+		out := make([]quarterHolding, len(all))
+		copy(out, all)
+		return out
+	}
+	out := []quarterHolding{}
+	for _, h := range all {
+		if h.Kind == kind {
+			out = append(out, h)
 		}
-		for lot, h := range lots {
-			if h.owner == id {
-				return street, lot
-			}
+	}
+	return out
+}
+
+// lotOf is the first home of a kind a player holds: its street and number, or "", 0.
+func (m *quarter) lotOf(id int64, kind string) (string, int) {
+	for _, h := range m.byOwner[id] {
+		if h.Kind == kind {
+			return h.Street, h.Lot
 		}
 	}
 	return "", 0
@@ -334,12 +357,12 @@ func (m *quarter) lotOf(id int64, kind string) (string, int) {
 // setTable takes the site's whole table; it answers the blocks whose owners changed. A row without its
 // claim time keeps the one held here for the same owner, else (live: a change seen as it happened, not
 // the load) is taken as claimed now, so a treehouse sold here shows as sold today in the listing.
+// I502: a player may hold multiple lots of the same kind (the site's Quarter::claim enforces slot limits).
 func (m *quarter) setTable(rows []quarterRow, live bool) []string {
 	next := map[string]map[int]*quarterHold{}
-	seen := map[string]bool{} // "owner#kind": one of each kind
+	byOwner := map[int64][]quarterHolding{}
 	for _, r := range rows {
-		k := fmt.Sprintf("%d#%s", r.Owner, m.kindOf(r.Street))
-		if !m.hasLot(r.Street, r.Lot) || r.Owner <= 0 || seen[k] {
+		if !m.hasLot(r.Street, r.Lot) || r.Owner <= 0 {
 			continue
 		}
 		if next[r.Street] == nil {
@@ -352,7 +375,6 @@ func (m *quarter) setTable(rows []quarterRow, live bool) []string {
 		if name == "" {
 			name = unnamedPlayer
 		}
-		seen[k] = true
 		at := r.At
 		if prev := m.lots[r.Street][r.Lot]; at <= 0 && prev != nil && prev.owner == r.Owner {
 			at = prev.at
@@ -360,6 +382,16 @@ func (m *quarter) setTable(rows []quarterRow, live bool) []string {
 			at = m.h.Now().Unix()
 		}
 		next[r.Street][r.Lot] = &quarterHold{owner: r.Owner, name: name, at: at}
+		byOwner[r.Owner] = append(byOwner[r.Owner], quarterHolding{Street: r.Street, Lot: r.Lot, Kind: m.kindOf(r.Street)})
+	}
+	for id, list := range byOwner {
+		sort.Slice(list, func(i, j int) bool {
+			if list[i].Street != list[j].Street {
+				return list[i].Street < list[j].Street
+			}
+			return list[i].Lot < list[j].Lot
+		})
+		byOwner[id] = list
 	}
 	changed := []string{}
 	for street := range m.data.Streets {
@@ -369,6 +401,7 @@ func (m *quarter) setTable(rows []quarterRow, live bool) []string {
 	}
 	sort.Strings(changed)
 	m.lots = next
+	m.byOwner = byOwner
 	return changed
 }
 
@@ -516,7 +549,9 @@ func (m *quarter) answer(cl *Client, kind, op string, lot int, status, why, text
 	m.h.SendLocked(cl, msg)
 }
 
-// judgeClaim is pols_canBuy against the table here (the site checks again): "" or why.
+// judgeClaim checks block/lot validity, closed blocks, and whether someone else owns or is claiming
+// the lot. Slot ownership limits (base 1+1+1 plus hard-earned bonus abode slots, I502) are enforced
+// authoritatively by the site's Quarter::claim so unlocked players are never blocked here.
 func (m *quarter) judgeClaim(id int64, street string, lot int) string {
 	if !m.isBlock(street) || !m.hasLot(street, lot) {
 		return "lot"
@@ -529,9 +564,6 @@ func (m *quarter) judgeClaim(id int64, street string, lot int) string {
 	}
 	if by, ok := m.claiming[fmt.Sprintf("%s#%d", street, lot)]; ok && by != id {
 		return "taken"
-	}
-	if s, l := m.lotOf(id, m.kindOf(street)); l != 0 && (s != street || l != lot) {
-		return "have" // inc_pols.js 31-36 'has_other', per kind (one of each)
 	}
 	return ""
 }
@@ -587,13 +619,15 @@ func (m *quarter) claimFrame(cl *Client, frame json.RawMessage) {
 	})
 }
 
-// releaseFrame gives up the sender's lot.
+// releaseFrame gives up the sender's lot (accepting optional street+lot for multi-abode holdings, I502).
 func (m *quarter) releaseFrame(cl *Client, frame json.RawMessage) {
 	if !m.allow(cl) {
 		return
 	}
 	var msg struct {
-		Kind string `json:"kind"`
+		Kind   string `json:"kind"`
+		Street string `json:"street"`
+		Lot    int    `json:"lot"`
 	}
 	_ = json.Unmarshal(frame, &msg)
 	id := cl.ID()
@@ -605,16 +639,15 @@ func (m *quarter) releaseFrame(cl *Client, frame json.RawMessage) {
 		m.answer(cl, "quarter_released", "", 0, "refused", "busy", "")
 		return
 	}
-	kind, why := m.releaseKind(id, cl.Street(), msg.Kind)
+	street, lot, kind, why := m.releaseTarget(id, cl.Street(), msg.Kind, msg.Street, msg.Lot)
 	if why != "" {
 		text := ""
-		if why == "none" && msg.Kind == quarterKindTreehouse {
+		if why == "none" && (msg.Kind == quarterKindTreehouse || kind == quarterKindTreehouse) {
 			text = quarterTextNoneTreehouse
 		}
 		m.answer(cl, "quarter_released", "", 0, "refused", why, text)
 		return
 	}
-	street, lot := m.lotOf(id, kind)
 	call := quarterCall{Op: "quarter-" + m.newID(), ID: id, Street: street, Lot: lot, Kind: kind}
 	m.asking[id] = call.Op
 	site := m.site
@@ -629,43 +662,64 @@ func (m *quarter) releaseFrame(cl *Client, frame json.RawMessage) {
 	})
 }
 
-// releaseKind is which home a give-up gives up: the kind named, else the kind of the block the
-// sender stands on when they hold one there, else the only home held; or why not ("none", "which":
-// several held and none named).
-func (m *quarter) releaseKind(id int64, at, named string) (string, string) {
+// releaseTarget resolves which holding a give-up gives up: an explicit (street, lot) when named,
+// else the single holding of the named kind, else the single holding of the block's kind the sender
+// stands on, else the only home held; multiple matches without (street, lot) are refused "which".
+func (m *quarter) releaseTarget(id int64, at, namedKind, namedStreet string, namedLot int) (string, int, string, string) {
+	if namedLot > 0 {
+		street := namedStreet
+		if street == "" && m.isBlock(at) {
+			street = at
+		}
+		k := namedKind
+		if street != "" && m.isBlock(street) {
+			k = m.kindOf(street)
+		}
+		if h := m.lots[street][namedLot]; h != nil && h.owner == id {
+			return street, namedLot, m.kindOf(street), ""
+		}
+		return "", 0, k, "none"
+	}
 	for _, k := range quarterKinds {
-		if named != k {
+		if namedKind != k {
 			continue
 		}
-		if _, l := m.lotOf(id, named); l != 0 {
-			return named, ""
+		matches := m.holdingsOf(id, namedKind)
+		switch len(matches) {
+		case 0:
+			return "", 0, namedKind, "none"
+		case 1:
+			return matches[0].Street, matches[0].Lot, namedKind, ""
+		default:
+			return "", 0, namedKind, "which"
 		}
-		return "", "none"
 	}
 	if m.isBlock(at) {
-		if _, l := m.lotOf(id, m.kindOf(at)); l != 0 {
-			return m.kindOf(at), ""
+		matches := m.holdingsOf(id, m.kindOf(at))
+		if len(matches) == 1 {
+			return matches[0].Street, matches[0].Lot, matches[0].Kind, ""
+		}
+		if len(matches) > 1 {
+			return "", 0, "", "which"
 		}
 	}
-	held := []string{}
-	for _, k := range quarterKinds {
-		if _, l := m.lotOf(id, k); l != 0 {
-			held = append(held, k)
-		}
-	}
-	switch len(held) {
+	all := m.holdingsOf(id, "")
+	switch len(all) {
 	case 0:
-		return "", "none"
+		return "", 0, "", "none"
 	case 1:
-		return held[0], ""
+		return all[0].Street, all[0].Lot, all[0].Kind, ""
 	}
-	return "", "which"
+	return "", 0, "", "which"
 }
 
 // settle tells the asker and, when the site sent the table, every block whose owners changed.
 func (m *quarter) settle(id int64, kind string, call quarterCall, a quarterAnswer) {
 	if a.Status == "" {
 		a.Status, a.Why = "refused", "off"
+	}
+	if a.Status == "refused" && a.Text == "" && a.Why == "have" {
+		a.Text = quarterHaveText(m.kindOf(call.Street))
 	}
 	lot := call.Lot
 	if a.Lot != 0 {
@@ -679,15 +733,23 @@ func (m *quarter) settle(id int64, kind string, call quarterCall, a quarterAnswe
 	} else if c := m.h.ClientLocked(id); c != nil {
 		m.answer(c, kind, call.Op, lot, a.Status, a.Why, a.Text, a.Currants)
 	}
-	// Giving the apartment up takes its keys back and walks everyone out of it (homes.go apartmentGone).
-	if kind == "quarter_released" && a.Status == "settled" && call.Kind == quarterKindApartment {
+	var changed []string
+	if a.Lots != nil {
+		changed = m.setTable(a.Lots, true)
+	}
+	// Giving the last apartment up takes its keys back and walks everyone out of it (homes.go apartmentGone).
+	stillHasKind := len(m.holdingsOf(id, call.Kind)) > 0
+	if a.Lots == nil {
+		stillHasKind = len(m.holdingsOf(id, call.Kind)) > 1
+	}
+	if kind == "quarter_released" && a.Status == "settled" && call.Kind == quarterKindApartment && !stillHasKind {
 		if gone, ok := m.h.ProvidedLocked("homes.apartmentGone").(func(int64)); ok {
 			gone(id)
 		}
 	}
-	// Giving the treehouse up walks everyone but the house's key-holders out of it (homes.go treehouseGone);
+	// Giving the last treehouse up walks everyone but the house's key-holders out of it (homes.go treehouseGone);
 	// its keys are the house's and stay.
-	if kind == "quarter_released" && a.Status == "settled" && call.Kind == quarterKindTreehouse {
+	if kind == "quarter_released" && a.Status == "settled" && call.Kind == quarterKindTreehouse && !stillHasKind {
 		if gone, ok := m.h.ProvidedLocked("homes.treehouseGone").(func(int64)); ok {
 			gone(id)
 		}
@@ -696,7 +758,7 @@ func (m *quarter) settle(id int64, kind string, call quarterCall, a quarterAnswe
 		return
 	}
 	trees := false
-	for _, street := range m.setTable(a.Lots, true) {
+	for _, street := range changed {
 		log.Printf("quarter: %s %d on %s: %s", kind, id, street, a.Status)
 		m.h.BroadcastStreetLocked(street, m.lotsMsg(street), 0)
 		trees = trees || m.kindOf(street) == quarterKindTreehouse

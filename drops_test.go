@@ -1430,3 +1430,216 @@ func TestAtticStacksAreOwnerOnly(t *testing.T) {
 		}
 	}
 }
+
+// I357 (Austin Option B): Nudgery III (nudgery_3, Steward) mid-air item placement in owned homes
+// only, with strict anti-abuse guardrails: owned home scope, explicit opt-in, 40-stack cap per
+// room/street, room/attic/reach bounds, site skill refusal, and persistence across reload.
+func TestNudgeryFloatDropOwnHomeAllowedAndNonHomeRefused(t *testing.T) {
+	// Own home street, house floors, and tower floor accept explicit float: true.
+	for _, tc := range []struct {
+		street string
+		ox     float64
+		px, py float64
+		dx, dy float64
+	}{
+		{"HOME_7", 640, 1000, 720, 1000, 620},
+		{"HOUSE_7", 640, 1000, 500, 1000, 440},
+		{"HOUSE_7_1", 0, 500, 500, 500, 430},
+		{"HOUSE_7_2", 0, 500, 500, 500, 430},
+		{"TOWER_7_0", 0, 500, 500, 500, 430},
+	} {
+		r := newDropRig(t)
+		ada := r.connect(7, "Ada")
+		r.at(ada, tc.street, tc.px, tc.py)
+		drain(ada)
+		msg := map[string]any{"t": "ground_drop", "ref": "f1", "item": map[string]any{"c": "apple", "n": 1}, "x": tc.dx, "y": tc.dy, "float": true}
+		if tc.ox != 0 {
+			msg["ox"] = tc.ox
+		}
+		r.do(ada, msg)
+		r.settle()
+		got := pick(t, drain(ada), "ground_dropped")
+		if got["status"] != "settled" {
+			t.Fatalf("%s: expected settled, got %v", tc.street, got)
+		}
+		stack, ok := got["stack"].(map[string]any)
+		if !ok || stack["float"] != true || stack["y"] != tc.dy {
+			t.Fatalf("%s: expected float:true at y=%.0f, got %v", tc.street, tc.dy, got["stack"])
+		}
+		if len(r.site.drops) != 1 || !r.site.drops[0].Float || r.site.drops[0].Y != int(tc.dy) {
+			t.Fatalf("%s: expected site dropCall with Float:true y=%.0f, got %+v", tc.street, tc.dy, r.site.drops)
+		}
+	}
+
+	// Public streets, other players' homes, group halls, and quest/party rooms strictly refuse float: true.
+	for _, street := range []string{
+		dropStreet,
+		"HOME_9",
+		"HOUSE_9",
+		"HOUSE_9_1",
+		"TOWER_9_0",
+		"APT_9",
+		"TREE_9",
+		"HALL_7",
+		"HALLCLUB_5",
+		"HALLLIB_5",
+		"PARTY_AB12",
+		"QI_ROOM",
+	} {
+		r := newDropRig(t)
+		ada := r.connect(7, "Ada")
+		r.at(ada, street, 500, 500)
+		drain(ada)
+		r.do(ada, map[string]any{"t": "ground_drop", "ref": "fbad", "item": map[string]any{"c": "apple", "n": 1}, "x": 500, "y": 440, "float": true})
+		r.settle()
+		got := pick(t, drain(ada), "ground_dropped")
+		if got["status"] != "refused" || got["why"] != "float_place" || got["text"] != dropTextFloatPlace {
+			t.Fatalf("%s: expected float_place refusal, got %v", street, got)
+		}
+		if len(r.site.drops) != 0 {
+			t.Fatalf("%s: refused float drop must not call site ledger", street)
+		}
+	}
+
+	// Owned APT_7 and TREE_7 are recognized as owned homes for float ownership (not float_place),
+	// and stay private (owner save) as drops.go does not share them in groddle_drops.
+	for _, street := range []string{"APT_7", "TREE_7"} {
+		if dropFloatHomeOwner(street) != 7 {
+			t.Fatalf("%s: expected dropFloatHomeOwner=7, got %d", street, dropFloatHomeOwner(street))
+		}
+		r := newDropRig(t)
+		ada := r.connect(7, "Ada")
+		r.at(ada, street, 500, 500)
+		drain(ada)
+		r.do(ada, map[string]any{"t": "ground_drop", "ref": "fown", "item": map[string]any{"c": "apple", "n": 1}, "x": 500, "y": 440, "float": true})
+		r.settle()
+		got := pick(t, drain(ada), "ground_dropped")
+		if got["status"] != "refused" || got["why"] != "private" {
+			t.Fatalf("%s: expected private fallback for owner apartment/treehouse, got %v", street, got)
+		}
+	}
+}
+
+func TestNudgeryFloatDropCapAndBoundsEnforced(t *testing.T) {
+	r := newDropRig(t)
+	ada := r.connect(7, "Ada")
+	ox := 640.0
+	r.at(ada, "HOUSE_7", ox+400, 500)
+	drain(ada)
+
+	// Physics-exempt (obey_physics false) cubimals do NOT count toward the 40 Nudgery float cap.
+	for i := 0; i < 5; i++ {
+		r.m.addRow(dropRow{ID: fmt.Sprintf("drop-000000000000cc%02d", i), Street: "HOUSE_7", C: "npc_cubimal_fox", N: 1, X: 300, Y: 350, Float: true, By: 7, Name: "Ada", At: r.now.Unix()})
+	}
+	// 39 existing floated apples + 1 more = 40 allowed; 41st refused with float_cap.
+	for i := 0; i < dropNudgeryFloatMax-1; i++ {
+		r.m.addRow(dropRow{ID: fmt.Sprintf("drop-000000000000aa%02d", i), Street: "HOUSE_7", C: "apple", N: 1, X: 300, Y: 350, Float: true, By: 7, Name: "Ada", At: r.now.Unix()})
+	}
+	// Non-floated apples on the floor do not count toward the float cap either.
+	for i := 0; i < 10; i++ {
+		r.m.addRow(dropRow{ID: fmt.Sprintf("drop-000000000000bb%02d", i), Street: "HOUSE_7", C: "apple", N: 1, X: 300, Y: 620, Float: false, By: 7, Name: "Ada", At: r.now.Unix()})
+	}
+
+	// 40th floated apple succeeds and does NOT merge into existing floated/floor stacks.
+	r.do(ada, map[string]any{"t": "ground_drop", "ref": "f40", "item": map[string]any{"c": "apple", "n": 1}, "x": ox + 400, "y": 460, "ox": ox, "float": true})
+	r.settle()
+	if got := pick(t, drain(ada), "ground_dropped"); got["status"] != "settled" {
+		t.Fatalf("40th floated drop should succeed, got %v", got)
+	}
+	if len(r.site.drops) != 1 || r.site.drops[0].Into != "" {
+		t.Fatalf("floated drop must not merge into an existing stack: %+v", r.site.drops)
+	}
+
+	// 41st floated apple is refused with float_cap without touching the site ledger.
+	r.do(ada, map[string]any{"t": "ground_drop", "ref": "f41", "item": map[string]any{"c": "apple", "n": 1}, "x": ox + 400, "y": 460, "ox": ox, "float": true})
+	r.settle()
+	if got := pick(t, drain(ada), "ground_dropped"); got["status"] != "refused" || got["why"] != "float_cap" || got["text"] != dropTextFloatCap {
+		t.Fatalf("41st floated drop should be refused with float_cap, got %v", got)
+	}
+	if len(r.site.drops) != 1 {
+		t.Fatalf("capped float drop must not hit site ledger, got %d drops", len(r.site.drops))
+	}
+
+	// Standard non-float drop still works even when the float cap is full.
+	r.do(ada, map[string]any{"t": "ground_drop", "ref": "std1", "item": map[string]any{"c": "apple", "n": 1}, "x": ox + 400, "y": 620, "ox": ox})
+	r.settle()
+	if got := pick(t, drain(ada), "ground_dropped"); got["status"] != "settled" {
+		t.Fatalf("standard drop should succeed even at float cap, got %v", got)
+	}
+
+	// Bounds checks on a fresh room: attic band, out-of-reach, missing coords, extreme coords all refused.
+	r2 := newDropRig(t)
+	ada2 := r2.connect(7, "Ada")
+	r2.at(ada2, "HOUSE_7", ox+400, 500)
+	drain(ada2)
+	for _, bc := range []struct {
+		name string
+		msg  map[string]any
+	}{
+		{"too far horizontally (> dropFloatNear)", map[string]any{"t": "ground_drop", "ref": "b1", "item": map[string]any{"c": "apple", "n": 1}, "x": ox + 600, "y": 480, "ox": ox, "float": true}},
+		{"too high above feet (> dropFloatNear)", map[string]any{"t": "ground_drop", "ref": "b2", "item": map[string]any{"c": "apple", "n": 1}, "x": ox + 400, "y": 300, "ox": ox, "float": true}},
+		{"too far below feet (> dropFloatNear)", map[string]any{"t": "ground_drop", "ref": "b3", "item": map[string]any{"c": "apple", "n": 1}, "x": ox + 400, "y": 700, "ox": ox, "float": true}},
+		{"missing coordinates", map[string]any{"t": "ground_drop", "ref": "b4", "item": map[string]any{"c": "apple", "n": 1}, "ox": ox, "float": true}},
+		{"extreme x out of bounds", map[string]any{"t": "ground_drop", "ref": "b5", "item": map[string]any{"c": "apple", "n": 1}, "x": 50000.0, "y": 480, "ox": ox, "float": true}},
+	} {
+		r2.do(ada2, bc.msg)
+		r2.settle()
+		got := pick(t, drain(ada2), "ground_dropped")
+		if got["status"] != "refused" || got["why"] != "float_bounds" {
+			t.Fatalf("%s: expected float_bounds refusal, got %v", bc.name, got)
+		}
+	}
+	// Inside the attic band (house-relative x >= 0, y in [0, 188)): refused even when standing at y=160!
+	r2.at(ada2, "HOUSE_7", ox+300, 160)
+	drain(ada2)
+	r2.do(ada2, map[string]any{"t": "ground_drop", "ref": "battic", "item": map[string]any{"c": "apple", "n": 1}, "x": ox + 300, "y": 140, "ox": ox, "float": true})
+	r2.settle()
+	if got := pick(t, drain(ada2), "ground_dropped"); got["status"] != "refused" || got["why"] != "float_bounds" {
+		t.Fatalf("attic float drop should be refused with float_bounds, got %v", got)
+	}
+	if len(r2.site.drops) != 0 {
+		t.Fatalf("refused bounds float drops must not hit site ledger, got %d", len(r2.site.drops))
+	}
+}
+
+func TestNudgeryFloatDropReloadAndSkillRefusal(t *testing.T) {
+	// Persistence across server reload: dropsOnGround returns a floated stack with Float: true and its y.
+	r := newDropRig(t)
+	r.m.loaded = false
+	r.site.ground = []dropRow{
+		{ID: "drop-000000000000f001", By: 7, Name: "Ada", Street: "HOUSE-7", X: 320, Y: 380, Float: true, C: "apple", N: 2, At: r.now.Unix()},
+		{ID: "drop-000000000000f002", By: 7, Name: "Ada", Street: "HOUSE-7", X: 400, Y: 620, Float: false, C: "apple", N: 1, At: r.now.Unix()},
+	}
+	r.m.load()
+	r.settle()
+
+	ada := r.connect(7, "Ada")
+	r.at(ada, "HOUSE_7", 960, 620)
+	state := pick(t, drain(ada), "ground_state")
+	stacks, _ := state["stacks"].([]any)
+	if len(stacks) != 2 {
+		t.Fatalf("expected 2 reloaded stacks, got %v", stacks)
+	}
+	first := stacks[0].(map[string]any)
+	second := stacks[1].(map[string]any)
+	if first["id"] != "drop-000000000000f001" || first["y"] != 380.0 || first["float"] != true {
+		t.Fatalf("reloaded floated stack lost y or float flag: %v", first)
+	}
+	if second["id"] != "drop-000000000000f002" || second["float"] != nil {
+		t.Fatalf("reloaded normal stack should not have float:true: %v", second)
+	}
+
+	// Site-authoritative nudgery_3 skill refusal is cleanly forwarded and creates no stack.
+	r.site.answer = dropAnswer{Status: "refused", Why: "float_skill", Text: dropTextFloatSkill}
+	r.at(ada, "HOUSE_7", 960, 500)
+	drain(ada)
+	r.do(ada, map[string]any{"t": "ground_drop", "ref": "fskill", "item": map[string]any{"c": "apple", "n": 1}, "x": 960, "y": 460, "ox": 640, "float": true})
+	r.settle()
+	got := pick(t, drain(ada), "ground_dropped")
+	if got["status"] != "refused" || got["why"] != "float_skill" || got["text"] != dropTextFloatSkill {
+		t.Fatalf("expected float_skill refusal, got %v", got)
+	}
+	if r.m.nudgeryFloatCount("HOUSE_7") != 1 {
+		t.Fatalf("refused drop must not increase float count, got %d", r.m.nudgeryFloatCount("HOUSE_7"))
+	}
+}

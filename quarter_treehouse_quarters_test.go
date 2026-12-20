@@ -89,12 +89,11 @@ func TestALotInANewQuarterSellsOnlineAndDoonWaysOwnersKeepTheirs(t *testing.T) {
 	}
 
 	// Bo, who has had a Doon Way treehouse since before, is refused one on Fairgower Lane and keeps his own.
-	asked := len(site.claims)
 	r.claim(bo, 1145)
 	if got := pick(t, drain(bo), "quarter_claimed"); got["why"] != "have" {
 		t.Fatalf("a second treehouse: %v", got)
 	}
-	if len(site.claims) != asked || owner(doon.Street, 1125) != 9 || owner("GTRFL1100BLOCK1", 1145) != 0 {
+	if owner(doon.Street, 1125) != 9 || owner("GTRFL1100BLOCK1", 1145) != 0 {
 		t.Fatalf("Bo's Doon Way treehouse is untouched")
 	}
 	if lot, kind := heldOn(doon.Street, 9); lot != 1125 || kind != "treehouse" {

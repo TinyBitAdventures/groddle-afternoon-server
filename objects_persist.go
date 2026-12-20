@@ -118,6 +118,8 @@ type objFile struct {
 	Harvests *harvestRec `json:"harvests,omitempty"`
 	// #930: each street's Fireflies let out of a jar (objects_fireflies.go).
 	Flies map[string]*streetFlies `json:"flies,omitempty"`
+	// I554: each street's Bog Sac Powder daily use & active 15-minute window (objects_bogsac.go).
+	BogSac map[string]*bogSacRec `json:"bogSac,omitempty"`
 }
 
 func msOf(t time.Time) int64 {
@@ -319,6 +321,7 @@ func (o *objects) load() error {
 	o.capturesLoad(f.Captures)
 	o.harvestsLoad(f.Harvests)
 	o.fliesLoad(f.Flies)
+	o.bogSacLoad(f.BogSac)
 	if f.GuanoStart > 0 {
 		o.guanoStart = timeOf(f.GuanoStart)
 		for street, at := range f.GuanoAt {
@@ -484,7 +487,7 @@ func (o *objects) save() bool {
 	if o.path == "" {
 		return true
 	}
-	f := objFile{V: 1, Streets: map[string]map[string]*objRec{}, Captures: o.capturesRecord(), GuanoStart: msOf(o.guanoStart), Harvests: o.harvestsRecord(), Flies: o.fliesRecord()}
+	f := objFile{V: 1, Streets: map[string]map[string]*objRec{}, Captures: o.capturesRecord(), GuanoStart: msOf(o.guanoStart), Harvests: o.harvestsRecord(), Flies: o.fliesRecord(), BogSac: o.bogSacRecord()}
 	for street, at := range o.guanoAt {
 		if partyInstance(street) {
 			continue
