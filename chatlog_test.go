@@ -199,6 +199,20 @@ func TestChatlogPrunesOldDaysAtStartAndOnANewDay(t *testing.T) {
 		t.Fatalf("after a new day: %s", got)
 	}
 	c.close()
+
+	// days == 0 keeps every day's file and deleted.jsonl forever (never prunes).
+	dirKeep := t.TempDir()
+	for _, n := range []string{"2025-01-01.jsonl", "2026-09-29.jsonl", "2026-10-31.jsonl", chatlogDeletedFile} {
+		os.WriteFile(filepath.Join(dirKeep, n), []byte("{\"at\":\"2025-01-01T00:00:00Z\",\"lid\":1}\n"), 0o600)
+	}
+	ck := newChatLog(dirKeep, 0, func() time.Time { return now }, 8)
+	go ck.run()
+	ck.flush()
+	ck.close()
+	es, _ := os.ReadDir(dirKeep)
+	if len(es) != 4 {
+		t.Fatalf("days=0 should never prune: left %d files", len(es))
+	}
 }
 
 func TestChatlogAFloodOfRefusedLinesIsCappedAndCounted(t *testing.T) {
@@ -241,7 +255,7 @@ func TestChatlogQueryFiltersNewestFirstAndPages(t *testing.T) {
 	os.WriteFile(filepath.Join(r.dir, "2026-10-29.jsonl"), []byte("not json\n{\"at\":\"2026-10-29T10:00:00.000Z\",\"kind\":\"party\",\"where\":\"party-9-x\",\"id\":9,\"name\":\"Cy\",\"text\":\"old gold\",\"delivered\":true}\n{\"at\":\"half a li"), 0o600)
 
 	code, out := r.query(map[string]any{})
-	if code != 200 || out["status"] != "ok" || out["days"] != 30.0 || out["dropped"] != 0.0 {
+	if code != 200 || out["status"] != "ok" || out["days"] != 0.0 || out["dropped"] != 0.0 {
 		t.Fatalf("%d %v", code, out)
 	}
 	all := texts2(out["lines"].([]any))

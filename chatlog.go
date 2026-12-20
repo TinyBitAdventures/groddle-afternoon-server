@@ -43,9 +43,9 @@ package main
 // shutdown). On SIGTERM the shutdown hook drains the queue, flushes, fsyncs and
 // closes (main.go, Hub.Shutdown).
 //
-// Retention: -chatlog-days (default 30; 0 turns the log off). A day's file is
-// removed once every line in it is more than that many days old, checked at
-// start and whenever the UTC day changes (the writer looks each minute).
+// Retention: -chatlog-days (default 0: keep forever; positive N removes a day's
+// file once every line in it is more than N days old, checked at start and
+// whenever the UTC day changes; use -chatlog-dir off to turn the log off).
 //
 // A channel or thread line (kind channel, delivered) carries "lid", the line's
 // id (reactions.go), since 2026-11-07. An administrator may delete such a line
@@ -106,11 +106,11 @@ const (
 
 var (
 	chatlogDirFlag  = flag.String("chatlog-dir", "", "directory for the chat log, one file a UTC day (default: chatlog beside -secret-file; off: no log)")
-	chatlogDaysFlag = flag.Int("chatlog-days", 30, "days the chat log keeps; 0 turns it off")
+	chatlogDaysFlag = flag.Int("chatlog-days", 0, "days the chat log keeps; 0 keeps forever (use -chatlog-dir off to turn the log off)")
 
 	// Under go test the flags are ignored: a test sets the directory (none: no log) and may change the rest.
 	chatlogDirForTest  string
-	chatlogDaysForTest = 30
+	chatlogDaysForTest = 0
 	chatlogQueue       = 4096
 	chatlogHoldForTest chan struct{} // the writer waits for this before it starts (a full-queue test)
 
@@ -199,7 +199,7 @@ func newChatlogModule(h *Hub) Module {
 		days = chatlogDaysForTest
 	}
 	dir := statePath(chatlogDirForTest, chatlogDirFlag, "chatlog")
-	if dir == "" || days <= 0 {
+	if dir == "" || days < 0 {
 		return &chatlogModule{}
 	}
 	err := os.MkdirAll(dir, 0o700)
@@ -536,7 +536,11 @@ func deletedMark(l chatLine, at time.Time, dels []chatDeletion) *chatlogDeleted 
 }
 
 // prune removes each day's file whose every line is more than c.days days old.
+// When c.days <= 0, every day's file and deletion record is kept forever.
 func (c *chatLog) prune() {
+	if c.days <= 0 {
+		return
+	}
 	cutoff := c.now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -c.days)
 	c.pruneDeletions(cutoff)
 	entries, err := os.ReadDir(c.dir)

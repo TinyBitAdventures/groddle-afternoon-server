@@ -206,10 +206,10 @@ func TestChannelHistoryMissingCorruptAndOld(t *testing.T) {
 	}
 
 	ms := now.UnixMilli()
-	old := now.Add(-chanHistoryKeepFor - time.Hour).UnixMilli()
+	old := now.Add(-60 * 24 * time.Hour).UnixMilli()
 	f := chanHistoryFile{V: 1, Rooms: map[string][]chanLine{
 		"global": {
-			{ID: 7, Name: "Ada", Text: "too old", At: old, Lid: old},
+			{ID: 7, Name: "Ada", Text: "older line kept", At: old, Lid: old},
 			{ID: 7, Name: "Ada", Text: "no lid", At: ms},
 			{ID: 7, Name: "Ada", Text: "kept", At: ms, Lid: ms + 1},
 			{ID: 7, Name: "Ada", Text: "twice", At: ms, Lid: ms + 1},
@@ -227,7 +227,7 @@ func TestChannelHistoryMissingCorruptAndOld(t *testing.T) {
 	}
 	cl = r.connect(7, "Ada")
 	r.watch(cl, nil, "global", "")
-	if got := histTexts(r.joinHistory(cl, "global")); len(got) != 1 || got[0] != "kept" {
+	if got := histTexts(r.joinHistory(cl, "global")); len(got) != 2 || got[0] != "older line kept" || got[1] != "kept" {
 		t.Fatalf("loaded = %q", got)
 	}
 }

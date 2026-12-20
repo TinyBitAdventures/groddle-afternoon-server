@@ -29,7 +29,7 @@ import (
 
 const (
 	chanHistorySaveEvery = 5 * time.Second
-	chanHistoryKeepFor   = 30 * 24 * time.Hour // chatlog.go's default -chatlog-days
+	chanHistoryKeepFor   = 0 // keep channel history regardless of age (0 = no age cutoff)
 )
 
 var chanHistoryFileFlag = flag.String("channels-file", "", "file that keeps each chat channel's last lines across a restart (default: realtime-channels.json beside -secret-file; off: memory only)")
@@ -69,7 +69,10 @@ func (m *channels) loadHistory() error {
 	if err != nil || !ok {
 		return err
 	}
-	cut := m.h.Now().Add(-chanHistoryKeepFor).UnixMilli()
+	var cut int64
+	if chanHistoryKeepFor > 0 {
+		cut = m.h.Now().Add(-chanHistoryKeepFor).UnixMilli()
+	}
 	n := 0
 	for room, lines := range f.Rooms {
 		if !chanRooms[room] {
@@ -79,7 +82,7 @@ func (m *channels) loadHistory() error {
 		var kept []chanLine
 		for _, l := range lines {
 			// A player's line has its speaker and lid; the server's own note has neither.
-			if l.At < cut || l.Text == "" || (l.Note && (l.ID != 0 || l.Lid != 0)) || (!l.Note && (l.ID <= 0 || l.Lid <= 0)) || (l.Lid > 0 && seen[l.Lid]) {
+			if (cut > 0 && l.At < cut) || l.Text == "" || (l.Note && (l.ID != 0 || l.Lid != 0)) || (!l.Note && (l.ID <= 0 || l.Lid <= 0)) || (l.Lid > 0 && seen[l.Lid]) {
 				continue
 			}
 			if l.Lid > 0 {
