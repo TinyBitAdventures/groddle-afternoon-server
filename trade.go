@@ -1316,6 +1316,11 @@ func (j *tradeJournal) writeSynced(e tradeEntry) error {
 		return err
 	}
 	j.lines++
+	// compact() may have taken its snapshot and set compacting before compactAsync holds syncMu: this line
+	// goes to the old file, so the rewrite must copy it too, as writeAsync's do (release red team, v0.83.1).
+	if j.compacting {
+		j.compactAdds = append(j.compactAdds, e)
+	}
 	f := j.f
 	j.mu.Unlock()
 	return f.Sync()
