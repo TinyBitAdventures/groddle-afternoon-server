@@ -184,8 +184,9 @@ func TestPatchTheLayoutIsThePagesOwn(t *testing.T) {
 	// #1175 (Austin 2026-12-11, "shared Patches everywhere"): the plan's 100 soil streets and every
 	// street with a shared street tree (data/objects.json, its own row's or a built upgrade's), so the
 	// plot a dead street tree leaves is everyone's on every street.
-	if len(w.streets) != 812 {
-		t.Fatalf("%d streets with Patches, want 812 (the plan's 100 with soil, 712 for their trees alone)", len(w.streets))
+	// 2a411a9: the tutorial's practice street (each new player's own) left the shared Patch streets.
+	if len(w.streets) != 811 {
+		t.Fatalf("%d streets with Patches, want 811 (the plan's 100 with soil, 711 for their trees alone)", len(w.streets))
 	}
 	n, soil := 0, 0
 	for _, st := range w.streets {
