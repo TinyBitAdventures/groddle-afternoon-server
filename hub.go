@@ -90,7 +90,7 @@ const (
 	maxLook     = 4096
 	maxChat     = 1000 // InputField.as 32 MAX_CHARS: the original chat box took 1,000; the site's history keeps as many (ChatHistory::TEXT_MAX)
 	maxAnim     = 24
-	sendBuffer  = 64
+	sendBuffer  = 512
 	movesPerSec = 20
 	// #1367 (R31): how long a client keeps recent positions on its current street, so a drop queued
 	// behind save/network latency while the player walked on still settles where they dropped it.
@@ -248,6 +248,11 @@ type Hub struct {
 	// The close lines' reconnect-loop watch (closeNoteLocked, noteConnectLocked): connects per character a minute.
 	rates      map[int64]*connRate
 	ratesSwept time.Time
+
+	// Deferred slow-client evictions: pushLocked inside a broadcast loop marks slow clients closed
+	// and queues them here instead of calling leaveLocked re-entrantly mid-iteration.
+	evictDepth int
+	evictQueue []*Client
 }
 
 // coneWord is whether a character is under the chat cone, as of a signed ticket or groups list made at iat.
@@ -432,7 +437,7 @@ func (h *Hub) Handle(cl *Client, frame []byte) {
 		}
 		cl.player.X, cl.player.Y, cl.player.Dir, cl.player.Anim = nx, ny, sign(m.Dir), word(m.Anim, cl.player.Anim)
 		cl.recordPos(now, nx, ny)
-		h.broadcastLocked(cl, map[string]any{"t": "moved", "id": cl.id, "x": cl.player.X, "y": cl.player.Y, "dir": cl.player.Dir, "anim": cl.player.Anim})
+		h.broadcastEphemeralLocked(cl, map[string]any{"t": "moved", "id": cl.id, "x": cl.player.X, "y": cl.player.Y, "dir": cl.player.Dir, "anim": cl.player.Anim})
 	case "chat":
 		text := cleanChat(m.Text)
 		if cl.street == "" || text == "" {
@@ -471,11 +476,13 @@ func (h *Hub) Handle(cl *Client, frame []byte) {
 		}
 		cl.typingAt = now
 		b, _ := json.Marshal(map[string]any{"t": "typing", "id": cl.id})
+		h.beginBroadcastLocked()
 		for id, o := range h.streets[cl.street] {
 			if id != cl.id && !blockedBetween(h, cl.id, id) {
 				h.pushLocked(o, b)
 			}
 		}
+		h.endBroadcastLocked()
 	case "emote":
 		e := word(m.E, "")
 		if cl.street == "" || e == "" {
@@ -644,9 +651,26 @@ func (h *Hub) broadcastLocked(cl *Client, msg any) {
 		return
 	}
 	b, _ := json.Marshal(msg)
+	h.beginBroadcastLocked()
 	for id, o := range room {
 		if id != cl.id {
 			h.pushLocked(o, b)
+		}
+	}
+	h.endBroadcastLocked()
+}
+
+// broadcastEphemeralLocked sends a droppable frame (such as "moved") to everyone on cl's street
+// but cl: recipients whose send queue is at least half full drop the frame instead of being evicted.
+func (h *Hub) broadcastEphemeralLocked(cl *Client, msg any) {
+	room := h.streets[cl.street]
+	if len(room) == 0 {
+		return
+	}
+	b, _ := json.Marshal(msg)
+	for id, o := range room {
+		if id != cl.id {
+			h.pushEphemeralLocked(o, b)
 		}
 	}
 }
@@ -657,7 +681,34 @@ func (h *Hub) queueLocked(cl *Client, msg any) {
 	h.pushLocked(cl, b)
 }
 
+func (h *Hub) beginBroadcastLocked() {
+	h.evictDepth++
+}
+
+func (h *Hub) endBroadcastLocked() {
+	h.evictDepth--
+	h.drainEvictionsLocked()
+}
+
+// pushEphemeralLocked queues a droppable frame unless cl's send queue is already at least half full.
+func (h *Hub) pushEphemeralLocked(cl *Client, b []byte) {
+	if cl.closed {
+		return
+	}
+	if len(cl.send) >= cap(cl.send)/2 {
+		return
+	}
+	select {
+	case cl.send <- b:
+		cl.recent[cl.nsent%len(cl.recent)] = b
+		cl.nsent++
+	default:
+	}
+}
+
 // pushLocked drops a client that has stopped reading rather than stall the street.
+// Inside a broadcast loop (evictDepth > 0), cleanup is deferred until the loop ends so a slow
+// client never triggers re-entrant leaveLocked broadcasts mid-iteration.
 func (h *Hub) pushLocked(cl *Client, b []byte) {
 	if cl.closed {
 		return
@@ -670,16 +721,38 @@ func (h *Hub) pushLocked(cl *Client, b []byte) {
 		// The close line (main.go) says how far behind and what was being sent.
 		cl.detail = "queue=" + itoa(len(cl.send)) + " last=" + strings.Join(cl.recentKindsLocked(), ",")
 		h.closeLocked(cl, closeSlow)
-		if cl.web {
-			h.dropWebLocked(cl)
-			return
+		h.evictQueue = append(h.evictQueue, cl)
+		if h.evictDepth == 0 {
+			h.drainEvictionsLocked()
 		}
-		h.leaveLocked(cl)
-		if h.clients[cl.id] == cl {
-			delete(h.clients, cl.id)
-			for _, fn := range h.onDisconnect {
-				fn(cl)
-			}
+	}
+}
+
+func (h *Hub) drainEvictionsLocked() {
+	if h.evictDepth > 0 || len(h.evictQueue) == 0 {
+		return
+	}
+	h.evictDepth++
+	defer func() { h.evictDepth-- }()
+	for len(h.evictQueue) > 0 {
+		batch := h.evictQueue
+		h.evictQueue = nil
+		for _, cl := range batch {
+			h.evictSlowLocked(cl)
+		}
+	}
+}
+
+func (h *Hub) evictSlowLocked(cl *Client) {
+	if cl.web {
+		h.dropWebLocked(cl)
+		return
+	}
+	h.leaveLocked(cl)
+	if h.clients[cl.id] == cl {
+		delete(h.clients, cl.id)
+		for _, fn := range h.onDisconnect {
+			fn(cl)
 		}
 	}
 }

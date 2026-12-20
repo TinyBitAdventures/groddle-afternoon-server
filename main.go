@@ -29,9 +29,10 @@ const (
 	closeTicket         = 4003 // no ticket, or one that does not check out
 	closeSlow           = 4008 // stopped reading
 
-	authWait  = 5 * time.Second
-	pingEvery = 25 * time.Second
-	maxFrame  = 8192
+	authWait       = 5 * time.Second
+	pingEvery      = 25 * time.Second
+	closeDrainWait = 2 * time.Second
+	maxFrame       = 8192
 
 	// Ours: what one socket may send, a token bucket in the read loop (frameGate). The game sends a move
 	// at most every 100 ms and a handful of other frames around it, so 60 a second with a burst of 120
@@ -98,7 +99,8 @@ func main() {
 		defer cancel()
 		httpServer.Shutdown(shut)
 		srv.hub.Shutdown()
-		flushStateWrites("") // statewrite.go: every state the shutdown hooks saved is on disk before exit
+		flushStateWrites("")  // statewrite.go: every state the shutdown hooks saved is on disk before exit
+		waitProofCompacts("") // proofs.go: wait for any in-flight proof journal compaction
 		close(done)
 	}()
 	log.Printf("groddle realtime listening on %s", *addr)
@@ -295,17 +297,21 @@ func (s *Server) write(ctx context.Context, conn *websocket.Conn, cl *Client) {
 				return
 			}
 		case <-cl.done:
-			// Flush what is queued, then close with the hub's reason.
-			for {
-				select {
-				case b := <-cl.send:
-					wctx, cancel := context.WithTimeout(ctx, time.Second)
-					conn.Write(wctx, websocket.MessageText, b)
-					cancel()
-					continue
-				default:
+			// Flush what is queued within one total deadline, unless closed as too slow.
+			if cl.why != closeSlow {
+				dctx, cancel := context.WithTimeout(ctx, closeDrainWait)
+			drain:
+				for {
+					select {
+					case b := <-cl.send:
+						if err := conn.Write(dctx, websocket.MessageText, b); err != nil {
+							break drain
+						}
+					default:
+						break drain
+					}
 				}
-				break
+				cancel()
 			}
 			if reason, ok := closeReasons[cl.why]; ok { // hub.go
 				conn.Close(websocket.StatusCode(cl.why), reason)

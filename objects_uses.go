@@ -188,11 +188,14 @@ var (
 // the ones that got no answer: POST ledger/use/void, again after a backoff (creditBackoffMin doubling
 // to creditBackoffMax) until the site answers. Its own lock; writes happen off the hub lock.
 type useVoids struct {
-	mu    sync.Mutex
-	path  string           // "": memory only
-	ops   map[string]int64 // op -> player: asked and not answered, or being given back
-	call  func(route string, payload any) ledgerAnswer
-	pause func(time.Duration)
+	mu       sync.Mutex
+	saveMu   sync.Mutex // serializes disk fsync off mu
+	seq      uint64
+	savedSeq uint64
+	path     string           // "": memory only
+	ops      map[string]int64 // op -> player: asked and not answered, or being given back
+	call     func(route string, payload any) ledgerAnswer
+	pause    func(time.Duration)
 }
 
 func openUseVoids(path string, call func(route string, payload any) ledgerAnswer, pause func(time.Duration)) *useVoids {
@@ -222,9 +225,10 @@ func (v *useVoids) asking(op string, id int64) {
 		return
 	}
 	v.mu.Lock()
-	defer v.mu.Unlock()
 	v.ops[op] = id
-	v.saveLocked()
+	seq, b := v.snapshotLocked()
+	v.mu.Unlock()
+	v.save(seq, b)
 }
 
 func (v *useVoids) answered(op string) {
@@ -232,10 +236,15 @@ func (v *useVoids) answered(op string) {
 		return
 	}
 	v.mu.Lock()
-	defer v.mu.Unlock()
+	var seq uint64
+	var b []byte
 	if _, ok := v.ops[op]; ok {
 		delete(v.ops, op)
-		v.saveLocked()
+		seq, b = v.snapshotLocked()
+	}
+	v.mu.Unlock()
+	if b != nil {
+		v.save(seq, b)
 	}
 }
 
@@ -261,14 +270,29 @@ func (v *useVoids) giveBack(op string, id int64) {
 	}
 }
 
-func (v *useVoids) saveLocked() {
+func (v *useVoids) snapshotLocked() (uint64, []byte) {
 	if v.path == "" {
+		return 0, nil
+	}
+	v.seq++
+	b, _ := json.Marshal(v.ops)
+	return v.seq, b
+}
+
+func (v *useVoids) save(seq uint64, b []byte) {
+	if v.path == "" || b == nil {
 		return
 	}
-	b, _ := json.Marshal(v.ops)
+	v.saveMu.Lock()
+	defer v.saveMu.Unlock()
+	if seq <= v.savedSeq {
+		return
+	}
 	if err := writeFileSynced(v.path, b); err != nil {
 		log.Printf("uses %s: %v", v.path, err)
+		return
 	}
+	v.savedSeq = seq
 }
 
 // useAsker asks the site's ledger before one module's shared acts that use something up.

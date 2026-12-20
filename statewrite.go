@@ -15,7 +15,20 @@ import (
 	"log"
 	"sync"
 	"testing"
+	"time"
 )
+
+// stateSaveDebounce coalesces high-churn whole-state marshals/writes in production (owe.go,
+// projects.go, feats.go). Under go test it defaults to 0 so tests that inspect disk immediately
+// without firing timers keep working; tests of debouncing itself override it temporarily.
+var stateSaveDebounce = defaultStateSaveDebounce()
+
+func defaultStateSaveDebounce() time.Duration {
+	if testing.Testing() {
+		return 0
+	}
+	return 500 * time.Millisecond
+}
 
 type stateWriter struct {
 	mu      sync.Mutex

@@ -274,7 +274,7 @@ func TestCloseLinesNameTheCodeAndWhy(t *testing.T) {
 	h.mu.Unlock()
 	h.CloseNote(cl, 1006, "")
 	line := waitLog(t, buf, "realtime: close player=31")
-	for _, want := range []string{`name="Slow"`, "via=game", "code=4008", `reason="too far behind"`, "queue=64", "last=project_given,project_given,project_given,project_given", "after="} {
+	for _, want := range []string{`name="Slow"`, "via=game", "code=4008", `reason="too far behind"`, "queue=" + itoa(sendBuffer), "last=project_given,project_given,project_given,project_given", "after="} {
 		if !strings.Contains(line, want) {
 			t.Fatalf("missing %q: %s", want, line)
 		}

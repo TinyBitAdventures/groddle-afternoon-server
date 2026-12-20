@@ -44,7 +44,8 @@ Restart=always
 RestartSec=2
 # SIGTERM closes the listener and lets sockets finish (main.go).
 KillSignal=SIGTERM
-TimeoutStopSec=15
+TimeoutStopSec=30
+LimitNOFILE=65536
 StateDirectory=groddle-realtime
 NoNewPrivileges=yes
 ProtectSystem=strict

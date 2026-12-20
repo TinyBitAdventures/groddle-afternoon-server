@@ -58,6 +58,12 @@ const (
 	actLedgerChain = 2
 	// What the hub adds on top of the ledger: queues, the answer's write.
 	actAnswerMargin = 2 * time.Second
+
+	// Shared pooled HTTP transport and global outbound concurrency cap for Go -> WordPress calls.
+	ledgerMaxIdleConns        = 128
+	ledgerMaxIdleConnsPerHost = 64
+	ledgerIdleConnTimeout     = 90 * time.Second
+	ledgerMaxInFlight         = 64
 )
 
 // ledgerCallWorst is the longest one call can take: every try runs out its timeout, with the pauses between.
@@ -155,10 +161,82 @@ type httpLedger struct {
 	pause  func(time.Duration)
 }
 
+// ledgerLimitedTransport wraps a pooled http.RoundTripper with a global concurrency semaphore
+// so slow WordPress responses cannot pile up unbounded in-flight outbound requests.
+type ledgerLimitedTransport struct {
+	base http.RoundTripper
+	sem  chan struct{}
+}
+
+type semCloseBody struct {
+	io.ReadCloser
+	once sync.Once
+	sem  chan struct{}
+}
+
+func (b *semCloseBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.once.Do(func() { <-b.sem })
+	return err
+}
+
+func (t *ledgerLimitedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	select {
+	case t.sem <- struct{}{}:
+	case <-req.Context().Done():
+		return nil, req.Context().Err()
+	}
+	res, err := t.base.RoundTrip(req)
+	if err != nil {
+		<-t.sem
+		return nil, err
+	}
+	if res.Body != nil {
+		res.Body = &semCloseBody{ReadCloser: res.Body, sem: t.sem}
+	} else {
+		<-t.sem
+	}
+	return res, nil
+}
+
 // newLedgerFromFlags: the site's ledger the flags name; missing when trades
 // must settle there but no -ledger-url was given (trades are then refused).
 // ledgerLogOnce keeps the "settle at" line to one per process.
-var ledgerLogOnce sync.Once
+var (
+	ledgerLogOnce     sync.Once
+	ledgerTransportMu sync.Mutex
+	ledgerTransportCA string
+	ledgerTransport   *http.Transport
+	ledgerRoundTrip   *ledgerLimitedTransport
+	ledgerSem         = make(chan struct{}, ledgerMaxInFlight)
+)
+
+func sharedLedgerRoundTripper(ca string) (http.RoundTripper, error) {
+	ledgerTransportMu.Lock()
+	defer ledgerTransportMu.Unlock()
+	if ledgerRoundTrip != nil && ledgerTransportCA == ca {
+		return ledgerRoundTrip, nil
+	}
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.MaxIdleConns = ledgerMaxIdleConns
+	tr.MaxIdleConnsPerHost = ledgerMaxIdleConnsPerHost
+	tr.IdleConnTimeout = ledgerIdleConnTimeout
+	if ca != "" {
+		pool, err := x509.SystemCertPool()
+		if err != nil || pool == nil {
+			pool = x509.NewCertPool()
+		}
+		pem, err := os.ReadFile(expandHome(ca))
+		if err != nil || !pool.AppendCertsFromPEM(pem) {
+			return nil, fmt.Errorf("-ledger-ca %s: %v", ca, errOr(err, "no certificates in it"))
+		}
+		tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	}
+	ledgerTransportCA = ca
+	ledgerTransport = tr
+	ledgerRoundTrip = &ledgerLimitedTransport{base: tr, sem: ledgerSem}
+	return ledgerRoundTrip, nil
+}
 
 func newLedgerFromFlags() (site ledgerSite, missing bool) {
 	if *tradeLedgerFlag == "off" {
@@ -178,22 +256,14 @@ func newLedgerFromFlags() (site ledgerSite, missing bool) {
 		log.Printf("trade ledger: %v (trading is off)", err)
 		return nil, true
 	}
-	tr := http.DefaultTransport.(*http.Transport).Clone()
-	if ca := strings.TrimSpace(*ledgerCAFlag); ca != "" {
-		pool, err := x509.SystemCertPool()
-		if err != nil || pool == nil {
-			pool = x509.NewCertPool()
-		}
-		pem, err := os.ReadFile(expandHome(ca))
-		if err != nil || !pool.AppendCertsFromPEM(pem) {
-			log.Printf("trade ledger: -ledger-ca %s: %v (trading is off)", ca, errOr(err, "no certificates in it"))
-			return nil, true
-		}
-		tr.TLSClientConfig = &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	rt, err := sharedLedgerRoundTripper(strings.TrimSpace(*ledgerCAFlag))
+	if err != nil {
+		log.Printf("trade ledger: %v (trading is off)", err)
+		return nil, true
 	}
 	// trade.go, projects.go and party_spaces.go each build one: say it once.
 	ledgerLogOnce.Do(func() { log.Printf("trade ledger: trades settle at %s", base) })
-	return &httpLedger{base: base, secret: secret, client: &http.Client{Timeout: ledgerTimeout, Transport: tr}, now: time.Now, pause: time.Sleep}, false
+	return &httpLedger{base: base, secret: secret, client: &http.Client{Timeout: ledgerTimeout, Transport: rt}, now: time.Now, pause: time.Sleep}, false
 }
 
 func errOr(err error, text string) error {

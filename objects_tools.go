@@ -42,7 +42,7 @@ import (
 )
 
 const (
-	toolFresh   = 10 * time.Minute
+	toolFresh   = 2 * time.Minute
 	toolNoFresh = 5 * time.Second
 	toolWaitMax = 4
 )
@@ -102,9 +102,8 @@ func toolFor(spot *objSpot, verb string) *toolNeed {
 	return nil
 }
 
-// toolCheck is one player's last answer, for one street visit.
+// toolCheck is one player's cached ledger/has answer across street visits until toolFresh.
 type toolCheck struct {
-	street  string
 	at      time.Time
 	held    map[string]bool // group -> holds one
 	asking  bool
@@ -122,7 +121,7 @@ func (o *objects) withTool(cl *Client, street string, need *toolNeed, refuse fun
 	id := cl.ID()
 	now := o.h.Now()
 	c := o.uses.tools[id]
-	if c != nil && !c.asking && c.street == street {
+	if c != nil && !c.asking {
 		age := now.Sub(c.at)
 		if c.held[need.group] && age < toolFresh {
 			act(true)
@@ -152,7 +151,7 @@ func (o *objects) withTool(cl *Client, street string, need *toolNeed, refuse fun
 		c.waiting = append(c.waiting, then)
 		return
 	}
-	c = &toolCheck{street: street, asking: true, waiting: []func(map[string]bool, bool){then}}
+	c = &toolCheck{asking: true, waiting: []func(map[string]bool, bool){then}}
 	o.uses.tools[id] = c
 	o.uses.spawn(func() {
 		classes, ok := site.has(id, toolClasses)

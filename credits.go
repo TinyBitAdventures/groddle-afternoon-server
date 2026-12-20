@@ -193,11 +193,14 @@ type creditOutbox struct {
 	site  creditSite
 	sleep func(time.Duration)
 
-	mu      sync.Mutex
-	queue   []creditEvent
-	dropped int
-	wake    chan struct{}
-	journal *creditJournal // nil: memory only
+	flushMu     sync.Mutex // serializes flushOnce so journal.f stays open during off-lock Sync/compact
+	mu          sync.Mutex
+	queue       []creditEvent
+	dropped     int
+	wake        chan struct{}
+	journal     *creditJournal // nil: memory only
+	compacting  bool
+	compactAdds []creditEvent
 }
 
 func newCreditOutbox(site creditSite) *creditOutbox {
@@ -219,6 +222,9 @@ func (o *creditOutbox) add(ev creditEvent) {
 		if err := o.journal.write(creditLine{Add: &ev}, false); err != nil {
 			log.Printf("credits journal: %v (credit %s kept in memory only)", err, ev.ID)
 		}
+		if o.compacting {
+			o.compactAdds = append(o.compactAdds, ev)
+		}
 	}
 	o.mu.Unlock()
 	select {
@@ -237,6 +243,8 @@ func (o *creditOutbox) pending() int {
 // the outbox. It returns how many are still waiting, and the error when the
 // site gave no answer (the batch stays, to be sent again).
 func (o *creditOutbox) flushOnce() (int, error) {
+	o.flushMu.Lock()
+	defer o.flushMu.Unlock()
 	o.mu.Lock()
 	n := min(len(o.queue), creditBatch)
 	batch := append([]creditEvent(nil), o.queue[:n]...)
@@ -252,8 +260,12 @@ func (o *creditOutbox) flushOnce() (int, error) {
 	for _, id := range done {
 		gone[id] = true
 	}
+	var doneBytes []byte
+	if len(done) > 0 {
+		doneBytes, _ = json.Marshal(creditLine{Done: done})
+		doneBytes = append(doneBytes, '\n')
+	}
 	o.mu.Lock()
-	defer o.mu.Unlock()
 	kept := o.queue[:0]
 	for _, ev := range o.queue {
 		if !gone[ev.ID] {
@@ -261,22 +273,108 @@ func (o *creditOutbox) flushOnce() (int, error) {
 		}
 	}
 	o.queue = kept
+	left := len(o.queue)
+	var syncFile *os.File
+	var compactPath string
+	var compactSnap []creditEvent
 	if o.journal != nil && len(done) > 0 {
-		if err := o.journal.write(creditLine{Done: done}, true); err != nil {
+		if err := o.journal.writeRaw(doneBytes); err != nil {
 			log.Printf("credits journal: %v", err)
+		} else {
+			syncFile = o.journal.f
 		}
 		if o.journal.lines >= creditCompactAt {
-			if err := o.journal.rewrite(o.queue); err != nil {
-				log.Printf("credits journal: %v", err)
-			}
+			compactPath = o.journal.path
+			compactSnap = append([]creditEvent(nil), o.queue...)
+			o.compacting = true
+			o.compactAdds = nil
+		}
+	}
+	o.mu.Unlock()
+	if compactPath != "" {
+		if err := o.compactJournal(compactPath, compactSnap); err != nil {
+			log.Printf("credits journal: %v", err)
+		}
+	} else if syncFile != nil {
+		if err := syncFile.Sync(); err != nil {
+			log.Printf("credits journal: %v", err)
 		}
 	}
 	if len(gone) == 0 {
 		// An answer that took none of them: keep them, but say so (a site that
 		// refuses the shape would otherwise be retried in silence).
-		return len(o.queue), fmt.Errorf("the site took none of %d", n)
+		return left, fmt.Errorf("the site took none of %d", n)
 	}
-	return len(o.queue), nil
+	return left, nil
+}
+
+// compactJournal rewrites the journal to snap off o.mu (including fsync), then briefly acquires
+// o.mu to append any events queued during compaction and atomically swap the file handle.
+func (o *creditOutbox) compactJournal(path string, snap []creditEvent) error {
+	clearCompacting := func() {
+		o.mu.Lock()
+		o.compacting = false
+		o.compactAdds = nil
+		o.mu.Unlock()
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		clearCompacting()
+		return err
+	}
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		clearCompacting()
+		return err
+	}
+	w := bufio.NewWriter(f)
+	for i := range snap {
+		b, _ := json.Marshal(creditLine{Add: &snap[i]})
+		if _, werr := w.Write(append(b, '\n')); werr != nil && err == nil {
+			err = werr
+		}
+	}
+	if err == nil {
+		err = w.Flush()
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if err != nil {
+		f.Close()
+		os.Remove(tmp)
+		clearCompacting()
+		return err
+	}
+	o.mu.Lock()
+	delta := o.compactAdds
+	for i := range delta {
+		b, _ := json.Marshal(creditLine{Add: &delta[i]})
+		if _, werr := f.Write(append(b, '\n')); werr != nil && err == nil {
+			err = werr
+		}
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	var oldF *os.File
+	if err == nil && o.journal != nil {
+		oldF = o.journal.f
+		o.journal.f = f
+		o.journal.lines = len(snap) + len(delta)
+	}
+	o.compacting = false
+	o.compactAdds = nil
+	o.mu.Unlock()
+	if err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if oldF != nil {
+		oldF.Close()
+	}
+	return nil
 }
 
 // run sends batches for as long as the process lives: after a wake it waits
@@ -412,6 +510,17 @@ func (j *creditJournal) rewrite(queue []creditEvent) error {
 	return err
 }
 
+func (j *creditJournal) writeRaw(b []byte) error {
+	if j.f == nil {
+		return errors.New("journal closed")
+	}
+	if _, err := j.f.Write(b); err != nil {
+		return err
+	}
+	j.lines++
+	return nil
+}
+
 func (j *creditJournal) write(l creditLine, sync bool) error {
 	if j.f == nil {
 		return errors.New("journal closed")
@@ -420,10 +529,9 @@ func (j *creditJournal) write(l creditLine, sync bool) error {
 	if err != nil {
 		return err
 	}
-	if _, err := j.f.Write(append(b, '\n')); err != nil {
+	if err := j.writeRaw(append(b, '\n')); err != nil {
 		return err
 	}
-	j.lines++
 	if sync {
 		return j.f.Sync()
 	}

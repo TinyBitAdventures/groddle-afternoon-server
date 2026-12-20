@@ -92,15 +92,27 @@ type rareStockFile struct {
 	Sales []rareSale     `json:"sales"`
 }
 
+type rareCommit struct {
+	cl    *Client
+	id    int64
+	class string
+	req   string
+	total int
+	n     int
+	at    int64
+}
+
 type rareStock struct {
-	h      *Hub
-	sold   map[string]int // every class ever counted, kept even when no row names it any more
-	sales  []rareSale
-	held   map[string]int // units held for takes waiting on the ledger
-	asking map[int64]bool // a player's take waiting on the ledger
-	ledger rareStockLedger
-	spawn  func(func()) // runs a ledger call off the hub lock (tests run it in place)
-	path   string
+	h          *Hub
+	sold       map[string]int // every class ever counted, kept even when no row names it any more
+	sales      []rareSale
+	held       map[string]int // units held for takes waiting on the ledger or disk save
+	asking     map[int64]bool // a player's take waiting on the ledger or disk save
+	commits    []rareCommit   // serialized off-lock synced saves
+	committing bool
+	ledger     rareStockLedger
+	spawn      func(func()) // runs a ledger/disk call off the hub lock (tests run it in place)
+	path       string
 }
 
 func init() { modules = append(modules, newRareStock) }
@@ -192,27 +204,22 @@ func (m *rareStock) take(cl *Client, frame json.RawMessage) {
 	m.held[msg.C] += n
 	m.asking[id] = true
 	settle := func(ok, answered bool) {
-		m.held[msg.C] -= n
-		delete(m.asking, id)
 		switch {
 		case !answered:
+			m.held[msg.C] -= n
+			delete(m.asking, id)
 			answer(false, 0, rareStockTextBank)
 			return
 		case !ok:
+			m.held[msg.C] -= n
+			delete(m.asking, id)
 			answer(false, 0, rareStockTextBroke)
 			return
 		}
-		m.sold[msg.C] += n
-		m.sales = append(m.sales, rareSale{C: msg.C, ID: id, N: n, At: m.h.Now().Unix()})
-		if !m.save() {
-			m.sold[msg.C] -= n
-			m.sales = m.sales[:len(m.sales)-1]
-			answer(false, 0, rareStockTextBank)
-			return
+		m.commits = append(m.commits, rareCommit{cl: cl, id: id, class: msg.C, req: msg.Req, total: row.total, n: n, at: m.h.Now().Unix()})
+		if !m.committing {
+			m.commitNext()
 		}
-		log.Printf("rare stock: %d bought %d %s, %d left", id, n, msg.C, m.left(msg.C))
-		answer(true, n, "")
-		m.h.BroadcastStreetLocked(rareVendorStreet, m.frame(), 0)
 	}
 	if m.ledger == nil {
 		settle(true, true)
@@ -225,6 +232,60 @@ func (m *rareStock) take(cl *Client, frame json.RawMessage) {
 		ok, answered := m.ledger.affords(id, cost)
 		m.h.After(0, func() { settle(ok, answered) })
 	})
+}
+
+func (m *rareStock) commitNext() {
+	for len(m.commits) > 0 {
+		c := m.commits[0]
+		m.commits = m.commits[1:]
+		sale := rareSale{C: c.class, ID: c.id, N: c.n, At: c.at}
+		finish := func(err error) {
+			m.held[c.class] -= c.n
+			delete(m.asking, c.id)
+			if err != nil {
+				log.Printf("rare stock %s: %v", m.path, err)
+				m.h.SendLocked(c.cl, map[string]any{"t": "rare_stock_took", "req": c.req, "c": c.class, "ok": false, "text": rareStockTextBank, "left": m.left(c.class), "total": c.total})
+				return
+			}
+			m.sold[c.class] += c.n
+			m.sales = append(m.sales, sale)
+			log.Printf("rare stock: %d bought %d %s, %d left", c.id, c.n, c.class, m.left(c.class))
+			m.h.SendLocked(c.cl, map[string]any{"t": "rare_stock_took", "req": c.req, "c": c.class, "ok": true, "n": c.n, "left": m.left(c.class), "total": c.total})
+			m.h.BroadcastStreetLocked(rareVendorStreet, m.frame(), 0)
+		}
+		if m.path == "" {
+			finish(nil)
+			continue
+		}
+		sold := make(map[string]int, len(m.sold)+1)
+		for k, v := range m.sold {
+			sold[k] = v
+		}
+		sold[c.class] += c.n
+		sales := make([]rareSale, len(m.sales)+1)
+		copy(sales, m.sales)
+		sales[len(m.sales)] = sale
+		sort.SliceStable(sales, func(i, j int) bool { return sales[i].At < sales[j].At })
+		b, err := json.Marshal(rareStockFile{V: 1, Sold: sold, Sales: sales})
+		if err != nil {
+			finish(err)
+			continue
+		}
+		path := m.path
+		m.committing = true
+		m.spawn(func() {
+			flushStateWrites(path)
+			werr := writeFileSynced(path, b)
+			m.h.After(0, func() {
+				m.committing = false
+				finish(werr)
+				if !m.committing && len(m.commits) > 0 {
+					m.commitNext()
+				}
+			})
+		})
+		return
+	}
 }
 
 func (m *rareStock) load() error {

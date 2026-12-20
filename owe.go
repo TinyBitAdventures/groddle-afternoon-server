@@ -55,10 +55,12 @@ type oweEntry struct {
 
 // oweBook is every character's owed messages, oldest first. Hub lock held for everything.
 type oweBook struct {
-	h    *Hub
-	path string
-	owed map[int64][]oweEntry
-	pace *owedPacer
+	h        *Hub
+	path     string
+	owed     map[int64][]oweEntry
+	pace     *owedPacer
+	saveAt   bool
+	saveStop func() bool
 }
 
 // newOweBook is part of every hub (NewHub), whatever modules a build or a test registers.
@@ -77,6 +79,7 @@ func (b *oweBook) Register(r *Registry) {
 	r.OnConnect(func(cl *Client) { b.pace.resume(cl) })
 	r.OnJoin(func(cl *Client) { b.pace.resend(cl, oweResendAfter) })
 	r.OnDisconnect(func(cl *Client) { b.pace.drop(cl) })
+	r.OnShutdown(b.flushSave)
 }
 
 // OweLocked keeps msg for player until their page acks it (owe.go) and sends it now when they are
@@ -123,7 +126,7 @@ func (b *oweBook) add(player int64, oid string, msg map[string]any) {
 		list = list[len(list)-oweMax:]
 	}
 	b.owed[player] = list
-	b.save()
+	b.saveSoon()
 	if cl := b.h.ClientLocked(player); cl != nil {
 		b.pace.now(cl, owedItem{ID: oid, Msg: raw})
 	}
@@ -151,7 +154,7 @@ func (b *oweBook) items(player int64) []owedItem {
 		} else {
 			b.owed[player] = list
 		}
-		b.save()
+		b.saveSoon()
 	}
 	out := make([]owedItem, len(list))
 	for i, e := range list {
@@ -176,7 +179,7 @@ func (b *oweBook) ack(cl *Client, frame json.RawMessage) {
 			} else {
 				b.owed[cl.ID()] = list
 			}
-			b.save()
+			b.saveSoon()
 			break
 		}
 	}
@@ -219,7 +222,42 @@ func (b *oweBook) useFile(path string) {
 	}
 }
 
+func (b *oweBook) saveSoon() {
+	if b.path == "" {
+		return
+	}
+	if stateSaveDebounce <= 0 {
+		b.save()
+		return
+	}
+	if b.saveAt {
+		return
+	}
+	b.saveAt = true
+	b.saveStop = b.h.After(stateSaveDebounce, func() {
+		b.saveAt = false
+		b.saveStop = nil
+		b.save()
+	})
+}
+
+func (b *oweBook) flushSave() {
+	if b.saveStop != nil {
+		b.saveStop()
+		b.saveStop = nil
+	}
+	if b.saveAt {
+		b.saveAt = false
+		b.save()
+	}
+}
+
 func (b *oweBook) save() {
+	if b.saveStop != nil {
+		b.saveStop()
+		b.saveStop = nil
+	}
+	b.saveAt = false
 	if b.path == "" {
 		return
 	}

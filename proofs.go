@@ -20,13 +20,17 @@ import (
 	"flag"
 	"log"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 )
 
-const proofsCompactAt = 4000
+const (
+	proofsCompactAt  = 4000
+	proofsPruneEvery = 60 // seconds between expired-entry sweeps
+)
 
 var proofsFileFlag = flag.String("proofs-file", "", "file that keeps the one-use proofs already spent (tickets, buddy adds, house keys, tend claims), so a restart refuses them again (default: realtime-proofs.jsonl beside -secret-file; off: memory only)")
 
@@ -41,12 +45,58 @@ type proofLine struct {
 
 // proofJournal is the spent proofs, by kind and id, until each expires.
 type proofJournal struct {
-	mu    sync.Mutex
-	path  string // "": memory only
-	f     *os.File
-	lines int
-	spent map[string]int64 // kind + "\x00" + id -> exp
-	now   func() time.Time
+	mu          sync.Mutex
+	path        string // "": memory only
+	f           *os.File
+	lines       int
+	spent       map[string]int64 // kind + "\x00" + id -> exp
+	prunedAt    int64
+	compacting  bool
+	compactAdds []proofLine
+	now         func() time.Time
+}
+
+var proofCompacts struct {
+	mu   sync.Mutex
+	cond *sync.Cond
+	busy map[string]int
+}
+
+func init() {
+	proofCompacts.busy = map[string]int{}
+	proofCompacts.cond = sync.NewCond(&proofCompacts.mu)
+}
+
+func beginProofCompact(path string) {
+	proofCompacts.mu.Lock()
+	proofCompacts.busy[path]++
+	proofCompacts.mu.Unlock()
+}
+
+func endProofCompact(path string) {
+	proofCompacts.mu.Lock()
+	proofCompacts.busy[path]--
+	if proofCompacts.busy[path] <= 0 {
+		delete(proofCompacts.busy, path)
+	}
+	proofCompacts.cond.Broadcast()
+	proofCompacts.mu.Unlock()
+}
+
+// waitProofCompacts waits until any background proof compaction for path ("" for all) finishes.
+func waitProofCompacts(path string) {
+	proofCompacts.mu.Lock()
+	defer proofCompacts.mu.Unlock()
+	for {
+		if path == "" {
+			if len(proofCompacts.busy) == 0 {
+				return
+			}
+		} else if proofCompacts.busy[path] == 0 {
+			return
+		}
+		proofCompacts.cond.Wait()
+	}
 }
 
 var (
@@ -70,6 +120,7 @@ func newProofJournal(path string, now func() time.Time) *proofJournal {
 	if path == "" {
 		return p
 	}
+	waitProofCompacts(path)
 	if f, err := os.Open(path); err == nil {
 		sc := bufio.NewScanner(f)
 		at := now().Unix()
@@ -110,34 +161,132 @@ func (p *proofJournal) liveIDs(kind string, now int64) []string {
 	return out
 }
 
-// spend takes proof id of kind once: true the first time, false when it was spent before and
-// has not expired by now (the caller's clock, unix seconds). exp is the proof's own expiry.
-func (p *proofJournal) spend(kind, id string, exp, now int64) bool {
-	p.mu.Lock()
-	defer p.mu.Unlock()
+func (p *proofJournal) pruneLocked(now int64) {
 	for k, e := range p.spent {
 		if e < now {
 			delete(p.spent, k)
 		}
 	}
+	p.prunedAt = now
+}
+
+// spend takes proof id of kind once: true the first time, false when it was spent before and
+// has not expired by now (the caller's clock, unix seconds). exp is the proof's own expiry.
+func (p *proofJournal) spend(kind, id string, exp, now int64) bool {
+	p.mu.Lock()
 	key := kind + "\x00" + id
-	if _, seen := p.spent[key]; seen {
+	if e, seen := p.spent[key]; seen && e >= now {
+		p.mu.Unlock()
 		return false
 	}
+	if p.prunedAt == 0 {
+		p.prunedAt = now
+	} else if now-p.prunedAt >= proofsPruneEvery || now < p.prunedAt {
+		p.pruneLocked(now)
+	}
 	p.spent[key] = exp
+	var snap []proofLine
+	var compactPath string
 	if p.f != nil {
-		b, _ := json.Marshal(proofLine{K: kind, N: id, Exp: exp})
+		line := proofLine{K: kind, N: id, Exp: exp}
+		b, _ := json.Marshal(line)
 		if _, err := p.f.Write(append(b, '\n')); err != nil {
 			log.Printf("proofs %s: %v", p.path, err)
 		}
 		p.lines++
-		if p.lines >= proofsCompactAt {
-			if err := p.rewriteLocked(); err != nil {
-				log.Printf("proofs %s: %v", p.path, err)
+		if p.compacting {
+			p.compactAdds = append(p.compactAdds, line)
+		} else if p.lines >= proofsCompactAt {
+			p.pruneLocked(now)
+			snap = make([]proofLine, 0, len(p.spent))
+			for sk, se := range p.spent {
+				k, n, _ := cutNul(sk)
+				snap = append(snap, proofLine{K: k, N: n, Exp: se})
 			}
+			p.compacting = true
+			p.compactAdds = nil
+			compactPath = p.path
+			beginProofCompact(compactPath)
 		}
 	}
+	p.mu.Unlock()
+	if compactPath != "" {
+		go p.compactAsync(compactPath, snap)
+	}
 	return true
+}
+
+// compactAsync writes snap to a temp file and fsyncs it off p.mu (and off h.mu), then briefly
+// takes p.mu to append spends recorded during compaction and atomically swap the journal file.
+func (p *proofJournal) compactAsync(path string, snap []proofLine) {
+	defer endProofCompact(path)
+	clearCompacting := func() {
+		p.mu.Lock()
+		p.compacting = false
+		p.compactAdds = nil
+		p.mu.Unlock()
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		log.Printf("proofs %s: %v", path, err)
+		clearCompacting()
+		return
+	}
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		log.Printf("proofs %s: %v", path, err)
+		clearCompacting()
+		return
+	}
+	w := bufio.NewWriter(f)
+	for i := range snap {
+		b, _ := json.Marshal(snap[i])
+		if _, werr := w.Write(append(b, '\n')); werr != nil && err == nil {
+			err = werr
+		}
+	}
+	if err == nil {
+		err = w.Flush()
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if err != nil {
+		f.Close()
+		os.Remove(tmp)
+		log.Printf("proofs %s: %v", path, err)
+		clearCompacting()
+		return
+	}
+	p.mu.Lock()
+	delta := p.compactAdds
+	for i := range delta {
+		b, _ := json.Marshal(delta[i])
+		if _, werr := f.Write(append(b, '\n')); werr != nil && err == nil {
+			err = werr
+		}
+	}
+	if err == nil {
+		err = os.Rename(tmp, path)
+	}
+	var oldF *os.File
+	if err == nil {
+		oldF = p.f
+		p.f = f
+		p.lines = len(snap) + len(delta)
+	}
+	p.compacting = false
+	p.compactAdds = nil
+	p.mu.Unlock()
+	if err != nil {
+		f.Close()
+		os.Remove(tmp)
+		log.Printf("proofs %s: %v", path, err)
+		return
+	}
+	if oldF != nil {
+		oldF.Close()
+	}
 }
 
 // rewriteLocked writes the live proofs to a fresh file and appends from there.

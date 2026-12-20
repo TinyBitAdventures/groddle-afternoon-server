@@ -136,11 +136,13 @@ func (h *Hub) BroadcastStreetLocked(street string, msg any, except int64) {
 		return
 	}
 	b, _ := json.Marshal(msg)
+	h.beginBroadcastLocked()
 	for id, o := range room {
 		if id != except {
 			h.pushLocked(o, b)
 		}
 	}
+	h.endBroadcastLocked()
 }
 
 // ClientLocked finds an online character by id.

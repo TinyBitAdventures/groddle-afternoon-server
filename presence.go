@@ -317,6 +317,8 @@ func (m *presence) flush() {
 		return
 	}
 	on := m.online()
+	m.h.beginBroadcastLocked()
+	defer m.h.endBroadcastLocked()
 	for cl := range m.counts {
 		if cl.closed || m.h.ClientLocked(cl.ID()) != cl {
 			delete(m.counts, cl)
@@ -346,6 +348,9 @@ func (m *presence) flush() {
 		was := m.lists[cl]
 		now := m.listFor(cl.ID(), on)
 		for _, e := range sortedEntries(now) {
+			if cl.closed {
+				break
+			}
 			if old, ok := was[e.ID]; !ok || old != e {
 				m.h.SendLocked(cl, map[string]any{"t": "presence_up", "player": e})
 			}
@@ -358,9 +363,14 @@ func (m *presence) flush() {
 		}
 		sort.Slice(gone, func(i, j int) bool { return gone[i] < gone[j] })
 		for _, id := range gone {
+			if cl.closed {
+				break
+			}
 			m.h.SendLocked(cl, map[string]any{"t": "presence_gone", "id": id})
 		}
-		m.lists[cl] = now
+		if !cl.closed {
+			m.lists[cl] = now
+		}
 	}
 }
 

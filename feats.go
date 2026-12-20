@@ -400,9 +400,10 @@ type feats struct {
 	buckets    map[int64]map[string]*featBucket
 	endStop    func() bool
 	carryAt    bool             // a drain of the carry is due (G786)
-	progressAt bool             // a feat_progress is due
-	saveAt     bool             // a save is due
-	dayAt      string           // the UTC day players were last counted for (noteDay)
+	progressAt  bool             // a feat_progress is due
+	saveAt      bool             // a save is due
+	saveStop    func() bool
+	dayAt       string           // the UTC day players were last counted for (noteDay)
 	boardAt    map[string]int64 // #1526: "<player>:<which>" -> ms of the last feat_board answered
 }
 
@@ -470,6 +471,7 @@ func (m *feats) Register(r *Registry) {
 		m.forgetFullBuckets(cl.ID()) // a reload never refills the pace (R3): only a bucket already full goes
 		m.pace.drop(cl)
 	})
+	r.OnShutdown(m.flushSave)
 	// G1375: yesterday's players (UTC day), for a seasonal project's size at its spawn (glitchmas_tree.go); false when unknown.
 	r.Provide("feats.yesterday", func() (int64, bool) { return m.yesterday(m.h.Now().UnixMilli()) })
 	// A module that sees a contribution itself (a hi sign landing, a package left with a Butler) counts it here, at no pace.
@@ -541,6 +543,11 @@ func (m *feats) load() error {
 
 // save writes the whole state now; false when it could not (it stays in memory).
 func (m *feats) save() bool {
+	if m.saveStop != nil {
+		m.saveStop()
+		m.saveStop = nil
+	}
+	m.saveAt = false
 	if m.path == "" {
 		return true
 	}
@@ -555,14 +562,46 @@ func (m *feats) save() bool {
 	return true
 }
 
+func (m *feats) flushSave() {
+	if m.saveStop != nil {
+		m.saveStop()
+		m.saveStop = nil
+	}
+	if m.saveAt {
+		m.saveAt = false
+		m.save()
+	}
+}
+
 // saveSoon writes within a second (contributions come often; one a second is plenty).
 func (m *feats) saveSoon() {
 	if m.path == "" || m.saveAt {
 		return
 	}
 	m.saveAt = true
-	m.h.After(time.Second, func() {
+	m.saveStop = m.h.After(time.Second, func() {
 		m.saveAt = false
+		m.saveStop = nil
+		m.save()
+	})
+}
+
+// saveDebounced coalesces high-churn ack/reward saves in production while keeping test writes immediate.
+func (m *feats) saveDebounced() {
+	if m.path == "" {
+		return
+	}
+	if stateSaveDebounce <= 0 {
+		m.save()
+		return
+	}
+	if m.saveAt {
+		return
+	}
+	m.saveAt = true
+	m.saveStop = m.h.After(stateSaveDebounce, func() {
+		m.saveAt = false
+		m.saveStop = nil
 		m.save()
 	})
 }
@@ -1403,7 +1442,7 @@ func (m *feats) credited(c *featCredit, a ledgerAnswer) {
 		}
 		delete(m.st.Credits, c.ID)
 		m.owe(c.Player, c.ID, msg)
-		m.save()
+		m.saveDebounced()
 	default:
 		c.tries++
 		wait := min(time.Minute, time.Second<<min(c.tries, 6))
@@ -1458,7 +1497,7 @@ func (m *feats) ack(cl *Client, frame json.RawMessage) {
 			} else {
 				m.st.Owed[cl.ID()] = list
 			}
-			m.save()
+			m.saveDebounced()
 			break
 		}
 	}

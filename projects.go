@@ -482,7 +482,9 @@ type projects struct {
 	// after the phase opens. Setting capFrac <= 0 disables both.
 	capFrac      float64
 	towerCapFrac float64
-	capWindow time.Duration
+	capWindow    time.Duration
+	saveAt       bool
+	saveStop     func() bool
 }
 
 func newProjects(h *Hub) Module {
@@ -642,6 +644,7 @@ func (m *projects) Register(r *Registry) {
 		delete(m.giveAt, cl.ID())
 		m.pace.drop(cl)
 	})
+	r.OnShutdown(m.flushSave)
 }
 
 // —— Persistence ——
@@ -732,8 +735,44 @@ func (m *projects) load() error {
 	return nil
 }
 
+// saveSoon coalesces high-churn whole-state marshals/writes in production (work units, acks).
+func (m *projects) saveSoon() {
+	if m.path == "" {
+		return
+	}
+	if stateSaveDebounce <= 0 {
+		m.save()
+		return
+	}
+	if m.saveAt {
+		return
+	}
+	m.saveAt = true
+	m.saveStop = m.h.After(stateSaveDebounce, func() {
+		m.saveAt = false
+		m.saveStop = nil
+		m.save()
+	})
+}
+
+func (m *projects) flushSave() {
+	if m.saveStop != nil {
+		m.saveStop()
+		m.saveStop = nil
+	}
+	if m.saveAt {
+		m.saveAt = false
+		m.save()
+	}
+}
+
 // save writes the whole state; false when it could not (it stays in memory).
 func (m *projects) save() bool {
+	if m.saveStop != nil {
+		m.saveStop()
+		m.saveStop = nil
+	}
+	m.saveAt = false
 	if m.path == "" {
 		return true
 	}
@@ -1266,7 +1305,7 @@ func (m *projects) gaveAnswer(g *projGive, a ledgerAnswer) {
 		m.counted(g)
 	case "refused", "void":
 		m.release(g)
-		m.save()
+		m.saveSoon()
 		log.Printf("project %s: give %s refused by the ledger (%d %s%s)", g.Job, g.ID, g.N, g.Item, map[bool]string{true: "currants"}[g.Currants])
 		if cl := m.h.ClientLocked(g.Player); cl != nil {
 			if g.Currants {
@@ -1340,7 +1379,7 @@ func (m *projects) counted(g *projGive) {
 	m.owe(g.Player, g.ID, msg)
 	log.Printf("project %s: %s gave %d %s (base cost %d)", g.Job, g.Name, g.N, map[bool]string{true: "currants", false: g.Item}[g.Currants], g.Cost)
 	m.settleIfComplete(g.Job, g.Player)
-	m.save()
+	m.saveSoon()
 	m.broadcast(g.Job)
 }
 
@@ -1435,7 +1474,7 @@ func (m *projects) work(cl *Client, frame json.RawMessage) {
 	m.h.SendLocked(cl, map[string]any{"t": "project_worked", "job": msg.Job, "req": req.ID, "cost": req.Cost, "left": req.Need - req.got - 1})
 	m.crewUnit(cl) // projects_crew.go: the bubble stays while units count
 	m.settleIfComplete(msg.Job, cl.ID())
-	m.save()
+	m.saveSoon()
 	m.broadcast(msg.Job)
 }
 
@@ -1455,7 +1494,7 @@ func (m *projects) ack(cl *Client, frame json.RawMessage) {
 			} else {
 				m.st.Owed[cl.ID()] = list
 			}
-			m.save()
+			m.saveSoon()
 			break
 		}
 	}

@@ -109,6 +109,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -378,6 +379,11 @@ func (m *trades) Register(r *Registry) {
 	r.OnDisconnect(func(cl *Client) {
 		if t := m.of[cl.ID()]; t != nil && !t.settling {
 			m.cancel(t, cl.ID())
+		}
+	})
+	r.OnShutdown(func() {
+		if m.journal != nil {
+			m.journal.flush()
 		}
 	})
 }
@@ -888,7 +894,7 @@ func (m *trades) ack(cl *Client, frame json.RawMessage) {
 	}
 	r.Acked[i] = true
 	if m.journal != nil {
-		if err := m.journal.write(tradeEntry{Ack: msg.Trade, Who: cl.ID()}); err != nil {
+		if err := m.journal.writeAsync(tradeEntry{Ack: msg.Trade, Who: cl.ID()}); err != nil {
 			log.Printf("trade journal: %v", err)
 		}
 	}
@@ -942,7 +948,7 @@ func (m *trades) complete(t *openTrade) {
 	}
 	notesSettled(r, nil)
 	if m.journal != nil {
-		if err := m.journal.write(tradeEntry{Done: r}); err != nil {
+		if err := m.journal.writeSynced(tradeEntry{Done: r}); err != nil {
 			log.Printf("trade journal: %v (trade %s cancelled)", err, t.id)
 			for _, s := range t.sides {
 				m.to(s.id, map[string]any{"t": "trade_activity", "text": tradeTextNotFinished})
@@ -959,19 +965,9 @@ func (m *trades) complete(t *openTrade) {
 
 // —— Settling in the site's ledger (ledger.go) ——
 
-// startSettle: both accepted. The record is journalled as settling, both
-// sides see the trade locked, and the site is asked.
+// startSettle: both accepted. Both sides see the trade locked, and the worker
+// journals it as settling (off h.mu) before asking the site's ledger.
 func (m *trades) startSettle(t *openTrade, r *tradeRecord) {
-	if m.journal != nil {
-		if err := m.journal.write(tradeEntry{Settle: r}); err != nil {
-			log.Printf("trade journal: %v (trade %s cancelled)", err, t.id)
-			for _, s := range t.sides {
-				m.to(s.id, map[string]any{"t": "trade_activity", "text": tradeTextNotFinished})
-			}
-			m.cancel(t, 0)
-			return
-		}
-	}
 	if t.settle != nil {
 		t.settle()
 		t.settle = nil
@@ -980,15 +976,22 @@ func (m *trades) startSettle(t *openTrade, r *tradeRecord) {
 	st := &settleWait{rec: r, t: t}
 	m.settling[r.Trade] = st
 	m.pushState(t)
-	m.ask(st, false)
+	m.ask(st, false, true)
 }
 
-// ask makes one ledger call off the hub lock; the answer comes back under it.
-func (m *trades) ask(st *settleWait, void bool) {
+// ask makes one ledger call (and its synced journal writes) off the hub lock; the answer comes back under it.
+func (m *trades) ask(st *settleWait, void, writeSettle bool) {
 	st.busy = true
 	rec := *st.rec
 	site := m.ledger
+	journal := m.journal
 	m.spawn(func() {
+		if writeSettle && journal != nil {
+			if err := journal.writeSynced(tradeEntry{Settle: &rec}); err != nil {
+				m.h.After(0, func() { m.settleJournalFailed(st, err) })
+				return
+			}
+		}
 		var a ledgerAnswer
 		if site != nil {
 			if void {
@@ -997,21 +1000,53 @@ func (m *trades) ask(st *settleWait, void bool) {
 				a = site.settle(&rec)
 			}
 		}
-		m.h.After(0, func() { m.answered(st, a, void) })
+		var settledRec *tradeRecord
+		switch a.Status {
+		case "settled":
+			notesSettled(&rec, &a)
+			settledRec = &rec
+			if journal != nil {
+				if err := journal.writeSynced(tradeEntry{Done: settledRec}); err != nil {
+					log.Printf("trade journal: %v (settled trade %s kept in memory)", err, rec.Trade)
+				}
+			}
+		case "refused", "void":
+			if journal != nil {
+				if err := journal.writeSynced(tradeEntry{Unsettle: rec.Trade}); err != nil {
+					log.Printf("trade journal: %v", err)
+				}
+			}
+		}
+		m.h.After(0, func() { m.answered(st, a, void, settledRec) })
 	})
 }
 
-func (m *trades) askVoid(st *settleWait) { m.ask(st, true) }
+func (m *trades) askVoid(st *settleWait) { m.ask(st, true, false) }
+
+func (m *trades) settleJournalFailed(st *settleWait, err error) {
+	st.busy = false
+	if m.settling[st.rec.Trade] != st {
+		return
+	}
+	delete(m.settling, st.rec.Trade)
+	log.Printf("trade journal: %v (trade %s cancelled)", err, st.rec.Trade)
+	if st.t != nil {
+		for _, s := range st.t.sides {
+			m.to(s.id, map[string]any{"t": "trade_activity", "text": tradeTextNotFinished})
+		}
+		m.cancel(st.t, 0)
+	}
+}
 
 // answered: the site's word (or its silence) on a settling trade.
-func (m *trades) answered(st *settleWait, a ledgerAnswer, void bool) {
+func (m *trades) answered(st *settleWait, a ledgerAnswer, void bool, settledRec *tradeRecord) {
 	st.busy = false
 	if m.settling[st.rec.Trade] != st {
 		return
 	}
 	switch a.Status {
 	case "settled":
-		m.settled(st, &a)
+		m.settled(st, &a, settledRec)
 	case "refused":
 		m.unsettle(st, &a)
 	case "void":
@@ -1033,17 +1068,15 @@ func (m *trades) answered(st *settleWait, a ledgerAnswer, void bool) {
 	}
 }
 
-// settled: the site moved both ledgers. From here it is today's done: journalled, sent until acked.
+// settled: the site moved both ledgers. From here it is today's done: journalled off-lock, sent until acked.
 // Each note takes the writer the site found (notesSettled).
-func (m *trades) settled(st *settleWait, a *ledgerAnswer) {
-	r := st.rec
-	notesSettled(r, a)
-	delete(m.settling, r.Trade)
-	if m.journal != nil {
-		if err := m.journal.write(tradeEntry{Done: r}); err != nil {
-			log.Printf("trade journal: %v (settled trade %s kept in memory)", err, r.Trade)
-		}
+func (m *trades) settled(st *settleWait, a *ledgerAnswer, settledRec *tradeRecord) {
+	r := settledRec
+	if r == nil {
+		r = st.rec
+		notesSettled(r, a)
 	}
+	delete(m.settling, r.Trade)
 	if st.t != nil {
 		m.drop(st.t)
 	}
@@ -1061,11 +1094,6 @@ func (m *trades) unsettle(st *settleWait, a *ledgerAnswer) {
 		short = a.Short
 	}
 	delete(m.settling, r.Trade)
-	if m.journal != nil {
-		if err := m.journal.write(tradeEntry{Unsettle: r.Trade}); err != nil {
-			log.Printf("trade journal: %v", err)
-		}
-	}
 	log.Printf("trade %s not settled (short %+v)", r.Trade, short)
 	if st.t != nil {
 		m.cancel(st.t, 0)
@@ -1154,13 +1182,17 @@ type tradeEntry struct {
 	Unsettle string       `json:"unsettle,omitempty"` // the ledger refused or voided it
 }
 
-// tradeJournal is an append-only file of finished trades and acks, synced on
-// every write; on open it is replayed and rewritten with only what is still
-// waiting for an ack.
+// tradeJournal is an append-only file of finished trades and acks; settle/done/unsettle writes
+// are synced off the hub lock, acks append without blocking h.mu on fsync, and compaction runs
+// off both h.mu and j.mu.
 type tradeJournal struct {
-	path  string
-	f     *os.File
-	lines int
+	path        string
+	syncMu      sync.Mutex // serializes off-lock fsync and compaction; never taken under h.mu
+	mu          sync.Mutex // protects f, lines, compacting, compactAdds; never held across fsync
+	f           *os.File
+	lines       int
+	compacting  bool
+	compactAdds []tradeEntry
 }
 
 func openTradeJournal(path string) (*tradeJournal, []*tradeRecord, []*tradeRecord, error) {
@@ -1261,36 +1293,163 @@ func (j *tradeJournal) rewrite(list, waiting []*tradeRecord) error {
 	return err
 }
 
-func (j *tradeJournal) write(e tradeEntry) error {
-	if j.f == nil {
-		return errors.New("journal closed")
-	}
+func (j *tradeJournal) flush() {
+	j.syncMu.Lock()
+	j.syncMu.Unlock()
+}
+
+// writeSynced appends e and fsyncs without holding j.mu during fsync (called off h.mu).
+func (j *tradeJournal) writeSynced(e tradeEntry) error {
 	b, err := json.Marshal(e)
 	if err != nil {
 		return err
+	}
+	j.syncMu.Lock()
+	defer j.syncMu.Unlock()
+	j.mu.Lock()
+	if j.f == nil {
+		j.mu.Unlock()
+		return errors.New("journal closed")
+	}
+	if _, err := j.f.Write(append(b, '\n')); err != nil {
+		j.mu.Unlock()
+		return err
+	}
+	j.lines++
+	f := j.f
+	j.mu.Unlock()
+	return f.Sync()
+}
+
+// writeAsync appends e without fsync (safe under h.mu; records delta if compaction is running).
+func (j *tradeJournal) writeAsync(e tradeEntry) error {
+	b, err := json.Marshal(e)
+	if err != nil {
+		return err
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.f == nil {
+		return errors.New("journal closed")
 	}
 	if _, err := j.f.Write(append(b, '\n')); err != nil {
 		return err
 	}
 	j.lines++
-	return j.f.Sync()
+	if j.compacting {
+		j.compactAdds = append(j.compactAdds, e)
+	}
+	return nil
 }
 
-// compact rewrites a long journal down to what is still pending.
+func (j *tradeJournal) needsCompact() bool {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.compacting || j.lines < tradeCompactAt {
+		return false
+	}
+	j.compacting = true
+	j.compactAdds = nil
+	return true
+}
+
+// compactAsync writes list and waiting to a temp file and fsyncs off j.mu and h.mu, then briefly
+// takes j.mu to append entries written during compaction and atomically swap the journal file.
+func (j *tradeJournal) compactAsync(list, waiting []*tradeRecord) error {
+	j.syncMu.Lock()
+	defer j.syncMu.Unlock()
+	clearCompacting := func() {
+		j.mu.Lock()
+		j.compacting = false
+		j.compactAdds = nil
+		j.mu.Unlock()
+	}
+	if err := os.MkdirAll(filepath.Dir(j.path), 0o700); err != nil {
+		clearCompacting()
+		return err
+	}
+	tmp := j.path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		clearCompacting()
+		return err
+	}
+	w := bufio.NewWriter(f)
+	for _, r := range list {
+		b, _ := json.Marshal(tradeEntry{Done: r})
+		if _, werr := w.Write(append(b, '\n')); werr != nil && err == nil {
+			err = werr
+		}
+	}
+	for _, r := range waiting {
+		b, _ := json.Marshal(tradeEntry{Settle: r})
+		if _, werr := w.Write(append(b, '\n')); werr != nil && err == nil {
+			err = werr
+		}
+	}
+	if err == nil {
+		err = w.Flush()
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if err != nil {
+		f.Close()
+		os.Remove(tmp)
+		clearCompacting()
+		return err
+	}
+	j.mu.Lock()
+	delta := j.compactAdds
+	for _, e := range delta {
+		b, _ := json.Marshal(e)
+		if _, werr := f.Write(append(b, '\n')); werr != nil && err == nil {
+			err = werr
+		}
+	}
+	if err == nil {
+		err = os.Rename(tmp, j.path)
+	}
+	var oldF *os.File
+	if err == nil {
+		oldF = j.f
+		j.f = f
+		j.lines = len(list) + len(waiting) + len(delta)
+	}
+	j.compacting = false
+	j.compactAdds = nil
+	j.mu.Unlock()
+	if err != nil {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if oldF != nil {
+		oldF.Close()
+	}
+	return nil
+}
+
+// compact rewrites a long journal down to what is still pending, off h.mu.
 func (m *trades) compact() {
-	if m.journal == nil || m.journal.lines < tradeCompactAt {
+	if m.journal == nil || !m.journal.needsCompact() {
 		return
 	}
 	var list, waiting []*tradeRecord
 	for _, r := range m.done {
-		list = append(list, r)
+		cp := *r
+		list = append(list, &cp)
 	}
 	for _, st := range m.settling {
-		waiting = append(waiting, st.rec)
+		cp := *st.rec
+		waiting = append(waiting, &cp)
 	}
 	sort.Slice(list, func(a, b int) bool { return list[a].At < list[b].At })
 	sort.Slice(waiting, func(a, b int) bool { return waiting[a].At < waiting[b].At })
-	if err := m.journal.rewrite(list, waiting); err != nil {
-		log.Printf("trade journal: %v", err)
-	}
+	j := m.journal
+	m.spawn(func() {
+		if err := j.compactAsync(list, waiting); err != nil {
+			log.Printf("trade journal: %v", err)
+		}
+	})
 }

@@ -273,6 +273,7 @@ func (w *webWatch) readsRoom(room string) bool {
 // webRoomLocked sends msg to every web socket that may read room, but the ones whose reader blocks author.
 func (h *Hub) webRoomLocked(room string, msg any, author int64) {
 	var b []byte
+	h.beginBroadcastLocked()
 	for _, cl := range h.webViewersLocked() {
 		if !cl.ww.readsRoom(room) || (author > 0 && cl.id != author && h.ignoringLocked(cl.id, author)) {
 			continue
@@ -282,6 +283,7 @@ func (h *Hub) webRoomLocked(room string, msg any, author int64) {
 		}
 		h.pushLocked(cl, b)
 	}
+	h.endBroadcastLocked()
 }
 
 // ignoringLocked is buddies.ignoring (the game's list and the web's), false without the module.
@@ -425,6 +427,7 @@ func communityNoteService(h *Hub, body []byte) (int, any) {
 	defer h.mu.Unlock()
 	msg, _ := json.Marshal(map[string]any{"t": "board_post", "board": c.Board, "thread": c.Thread, "post": c.Post, "kind": c.Kind})
 	told := 0
+	h.beginBroadcastLocked()
 	for _, cl := range h.webViewersLocked() {
 		if cl.id != c.Author && (h.ignoringLocked(cl.id, c.Author) || h.ignoringLocked(c.Author, cl.id)) {
 			continue
@@ -432,5 +435,6 @@ func communityNoteService(h *Hub, body []byte) (int, any) {
 		h.pushLocked(cl, msg)
 		told++
 	}
+	h.endBroadcastLocked()
 	return http.StatusOK, map[string]any{"status": "ok", "told": told}
 }
