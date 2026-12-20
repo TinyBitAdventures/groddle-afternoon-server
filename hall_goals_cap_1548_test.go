@@ -2,18 +2,32 @@ package main
 
 import (
 	"encoding/json"
+	"strconv"
 	"testing"
 	"time"
 )
 
-// #1548: a member's share of the week's Giant's Request is capped at 25% for the first 12 hours of
-// the week, as a street project's phase is (projects.go reqCap), then the cap lifts.
+// #1548 / I555: a member's share of the week's Giant's Request is adaptively capped for the first
+// 12 hours of the week (25% at 8+ active members, as street projects cap a phase), then lifts.
 
 // hgCapStart puts the rig an hour into week 3992 (it starts at 1699938000000) before anyone asks.
 func hgCapStart(r *hallGoalsRig) int64 {
 	start := int64(1699938000000)
 	r.now = time.UnixMilli(start + time.Hour.Milliseconds())
 	return start
+}
+
+// hgSeedActive marks `count` active members in the group's Seen map at r.now so tests can target
+// a specific adaptive cap tier (e.g. 8 active members -> 25% cap).
+func hgSeedActive(r *hallGoalsRig, count int) {
+	r.hub.mu.Lock()
+	defer r.hub.mu.Unlock()
+	g := r.g.group(hgGroup)
+	g.Seen = map[string]int64{}
+	now := r.now.UnixMilli()
+	for i := 1; i <= count; i++ {
+		g.Seen[strconv.Itoa(i)] = now
+	}
 }
 
 func hgReq(st map[string]any) map[string]any { return st["req"].(map[string]any) }
@@ -26,6 +40,7 @@ func TestHallGoalsCapActsLiftsAfter12Hours1548(t *testing.T) {
 	bo := r.at(hgBo, "Bo", hgLot)
 	r.goals(ada)
 	r.goals(bo)
+	hgSeedActive(r, 8)         // 8+ active members -> 25% cap
 	r.setReq("zille_mine", 40) // a share is 10
 	r.do(ada, map[string]any{"t": "hall_req_add", "group": hgGroup, "act": "mine", "n": 6})
 	if s := said(drain(ada)); len(s) != 1 || s[0]["ok"] != true || s[0]["n"].(float64) != 6 || s[0]["capped"] != nil {
@@ -86,6 +101,7 @@ func TestHallGoalsCapGivesTakeOnlyTheShare1548(t *testing.T) {
 	hgCapStart(r)
 	ada := r.at(hgAda, "Ada", hgHall)
 	r.goals(ada)
+	hgSeedActive(r, 8)
 	r.setReq("alph_planks", 40)
 	r.do(ada, map[string]any{"t": "hall_req_give", "group": hgGroup, "op": "hreq-00000000000000b1", "class": "plank", "n": 25})
 	r.settle()
@@ -109,6 +125,7 @@ func TestHallGoalsCapTwoGivesAtOnce1548(t *testing.T) {
 	hgCapStart(r)
 	ada := r.at(hgAda, "Ada", hgHall)
 	r.goals(ada)
+	hgSeedActive(r, 8)
 	r.setReq("alph_planks", 40)
 	// The ledger answers later: both gives are in flight together.
 	var waiting []func()

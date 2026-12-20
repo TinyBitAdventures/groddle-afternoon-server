@@ -63,6 +63,7 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -98,11 +99,11 @@ type furnAnswer struct {
 
 // furnSite is the site's furniture sales (httpLedger). Calls block; the module makes them off the hub lock.
 type furnSite interface {
-	furniture(op string, buyer, owner, price int64) furnAnswer
+	furniture(op string, buyer, owner, price int64, street string) furnAnswer
 }
 
-func (l *httpLedger) furniture(op string, buyer, owner, price int64) furnAnswer {
-	body, _ := json.Marshal(map[string]any{"op": op, "buyer": buyer, "owner": owner, "price": price})
+func (l *httpLedger) furniture(op string, buyer, owner, price int64, street string) furnAnswer {
+	body, _ := json.Marshal(map[string]any{"op": op, "buyer": buyer, "owner": owner, "price": price, "street": street})
 	for try := 0; try < ledgerTries; try++ {
 		if try > 0 {
 			l.pause(time.Duration(try) * ledgerPauseStep)
@@ -189,7 +190,26 @@ func (m *homeStreet) refuse(cl *Client, owner int64, op, why, text string) {
 	m.h.SendLocked(cl, map[string]any{"t": "furn_bought", "owner": owner, "op": op, "status": "refused", "why": why, "text": text})
 }
 
-// buy is the buy verb and sellItem for a visitor in the owner's house.
+// furnSaleStreet reports whether street is a place of owner's where placed furniture can be bought:
+// the house's ground floor (HOUSE_<owner>) or a built Tower floor (TOWER_<owner>_<0..towerFloorsMax-1>).
+func furnSaleStreet(owner int64, street string) bool {
+	id := strconv.FormatInt(owner, 10)
+	if street == houseStreetPrefix+id {
+		return true
+	}
+	prefix := towerStreetPrefix + id + "_"
+	if !strings.HasPrefix(street, prefix) {
+		return false
+	}
+	raw := street[len(prefix):]
+	if len(raw) != 1 || raw[0] < '0' || raw[0] > '9' {
+		return false
+	}
+	f := int(raw[0] - '0')
+	return f >= 0 && f < towerFloorsMax
+}
+
+// buy is the buy verb and sellItem for a visitor in the owner's house or on one of their Tower floors.
 func (m *homeStreet) buy(cl *Client, frame json.RawMessage) {
 	if !m.allow("furn", cl, furnBuyBurst, furnBuyEvery) {
 		return
@@ -209,8 +229,8 @@ func (m *homeStreet) buy(cl *Client, frame json.RawMessage) {
 		m.refuse(cl, owner, op, "own", furnTextOwn)
 		return
 	}
-	house := houseStreetPrefix + strconv.FormatInt(owner, 10)
-	if cl.Street() != house {
+	street := cl.Street()
+	if !furnSaleStreet(owner, street) {
 		m.refuse(cl, owner, op, "away", furnTextAway)
 		return
 	}
@@ -229,12 +249,12 @@ func (m *homeStreet) buy(cl *Client, frame json.RawMessage) {
 	m.busy[op] = buyer
 	site, price, name := m.site, msg.Price, cl.Name()
 	m.spawn(func() {
-		a := site.furniture(op, buyer, owner, price)
-		m.h.After(0, func() { m.answered(op, buyer, name, owner, a) })
+		a := site.furniture(op, buyer, owner, price, street)
+		m.h.After(0, func() { m.answered(op, buyer, name, owner, street, a) })
 	})
 }
 
-func (m *homeStreet) answered(op string, buyer int64, name string, owner int64, a furnAnswer) {
+func (m *homeStreet) answered(op string, buyer int64, name string, owner int64, street string, a furnAnswer) {
 	if m.busy[op] == buyer {
 		delete(m.busy, op)
 	}
@@ -255,12 +275,12 @@ func (m *homeStreet) answered(op string, buyer int64, name string, owner int64, 
 	if a.Status != "settled" {
 		return
 	}
-	log.Printf("furniture: %d bought %s (%s, uid %d) from %d for %d", buyer, op, a.Class, a.UID, owner, a.Price)
+	log.Printf("furniture: %d bought %s (%s, uid %d) from %d on %s for %d", buyer, op, a.Class, a.UID, owner, street, a.Price)
 	if o := m.h.ClientLocked(owner); o != nil {
 		m.h.SendLocked(o, map[string]any{"t": "furn_sold", "op": op, "buyer": map[string]any{"id": buyer, "name": name}, "class": a.Class, "uid": a.UID, "price": a.Price, "x": a.X})
 	}
 	gone := map[string]any{"t": "furn_gone", "owner": owner, "op": op, "uid": a.UID}
-	for _, c := range m.h.StreetLocked(houseStreetPrefix + strconv.FormatInt(owner, 10)) {
+	for _, c := range m.h.StreetLocked(street) {
 		if c.ID() != buyer && c.ID() != owner {
 			m.h.SendLocked(c, gone)
 		}
@@ -289,9 +309,10 @@ func (m *homeStreet) refresh(cl *Client, frame json.RawMessage) {
 		// #1258, #1314: the owner's treehouse and apartment share yard animals, home decor, and cabinets.
 		streets = append(streets, treehouseStreet(cl.ID()), apartmentStreet(cl.ID()))
 	}
-	if msg.What == "home" || msg.What == "boxes" {
-		// The Tower's furniture is part of the home's look (Neighbours.php homesSlice towerDecor), and its
-		// Storage Display Boxes sell to every visitor (home_boxes.go boxStreet).
+	if msg.What == "home" || msg.What == "boxes" || msg.What == "tags" {
+		// The Tower's furniture is part of the home's look (Neighbours.php homesSlice towerDecor), its
+		// Storage Display Boxes sell to every visitor (home_boxes.go boxStreet), and its placed furniture
+		// can carry price tags (I422, locations/tower.js is_home).
 		for f := 0; f <= towerFloorsMax; f++ {
 			streets = append(streets, towerStreetPrefix+id+"_"+strconv.Itoa(f))
 		}

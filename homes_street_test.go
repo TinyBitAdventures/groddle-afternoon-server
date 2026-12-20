@@ -9,6 +9,7 @@ import (
 type furnCall struct {
 	op                  string
 	buyer, owner, price int64
+	street              string
 }
 
 type fakeFurnSite struct {
@@ -16,8 +17,8 @@ type fakeFurnSite struct {
 	answer furnAnswer
 }
 
-func (f *fakeFurnSite) furniture(op string, buyer, owner, price int64) furnAnswer {
-	f.calls = append(f.calls, furnCall{op, buyer, owner, price})
+func (f *fakeFurnSite) furniture(op string, buyer, owner, price int64, street string) furnAnswer {
+	f.calls = append(f.calls, furnCall{op, buyer, owner, price, street})
 	return f.answer
 }
 
@@ -131,7 +132,7 @@ func TestFurnitureSaleSettlesThroughTheSite(t *testing.T) {
 		t.Fatalf("second buyer: %v", got)
 	}
 	r.run()
-	if len(r.site.calls) != 1 || r.site.calls[0] != (furnCall{furnOp, 9, 7, 1200}) {
+	if len(r.site.calls) != 1 || r.site.calls[0] != (furnCall{furnOp, 9, 7, 1200, "HOUSE_7"}) {
 		t.Fatalf("site calls: %v", r.site.calls)
 	}
 	got := kinds(drain(bo), "furn_bought")
@@ -312,5 +313,87 @@ func TestHomeRefreshReachesApartmentTreehouseAndUpperFloors(t *testing.T) {
 		if got := kinds(drain(cl), "home_refresh"); len(got) != 0 {
 			t.Fatalf("yard leaked to %s (%d): %v", cl.Street(), cl.ID(), got)
 		}
+	}
+}
+
+// I422 (locations/tower.js is_home): furniture on a Tower floor can be bought by a visitor standing on
+// that exact Tower floor; the server forwards the exact street key (TOWER_<owner>_<floor>) to the site,
+// broadcasts furn_gone only to that Tower floor, refuses invalid/other-owner Tower streets, and relays
+// home_refresh "tags" to Tower floors.
+func TestFurnitureSaleOnTowerFloor(t *testing.T) {
+	r := newHomeStreetRig(t)
+	owner := r.at(7, "Ada", "HOME_7")
+	bo := r.at(9, "Bo", "TOWER_7_2")
+	cy := r.at(10, "Cy", "TOWER_7_2")
+	floor0 := r.at(11, "Di", "TOWER_7_0")
+	house := r.at(12, "Ed", "HOUSE_7")
+	otherTower := r.at(13, "Fi", "TOWER_9_2")
+	badFloor := r.at(14, "Gi", "TOWER_7_9")
+	upperHouse := r.at(15, "Hi", "HOUSE_7_1")
+
+	// Settle on TOWER_7_2: forwards exact street key, sends furn_sold to owner, furn_gone only to TOWER_7_2.
+	r.site.answer = furnAnswer{Status: "settled", Class: "furniture_chair", UID: 3000004, Price: 750, X: 420}
+	r.do(bo, map[string]any{"t": "furn_buy", "owner": 7, "op": furnOp, "price": 750})
+	r.run()
+	if len(r.site.calls) != 1 || r.site.calls[0] != (furnCall{furnOp, 9, 7, 750, "TOWER_7_2"}) {
+		t.Fatalf("site calls: %v", r.site.calls)
+	}
+	if got := kinds(drain(bo), "furn_bought"); len(got) != 1 || got[0]["status"] != "settled" || got[0]["uid"].(float64) != 3000004 {
+		t.Fatalf("buyer: %v", got)
+	}
+	if sold := kinds(drain(owner), "furn_sold"); len(sold) != 1 || sold[0]["uid"].(float64) != 3000004 || sold[0]["x"].(float64) != 420 {
+		t.Fatalf("owner: %v", sold)
+	}
+	if gone := kinds(drain(cy), "furn_gone"); len(gone) != 1 || gone[0]["uid"].(float64) != 3000004 {
+		t.Fatalf("same tower floor bystander: %v", gone)
+	}
+	for _, bystander := range []*Client{floor0, house, otherTower} {
+		if gone := kinds(drain(bystander), "furn_gone"); len(gone) != 0 {
+			t.Fatalf("furn_gone leaked to %s: %v", bystander.Street(), gone)
+		}
+	}
+
+	// Wrong-floor refusal from site (e.g., buyer on TOWER_7_0 tries to buy piece on TOWER_7_2).
+	r.now = r.now.Add(5 * time.Second)
+	r.site.answer = furnAnswer{Status: "refused", Why: "away", Text: "You need to be on that floor of their Tower to buy that."}
+	r.do(floor0, map[string]any{"t": "furn_buy", "owner": 7, "op": furnOp, "price": 750})
+	r.run()
+	if got := kinds(drain(floor0), "furn_bought"); len(got) != 1 || got[0]["status"] != "refused" || got[0]["why"] != "away" {
+		t.Fatalf("wrong floor refusal: %v", got)
+	}
+	if len(r.site.calls) != 2 || r.site.calls[1].street != "TOWER_7_0" {
+		t.Fatalf("expected TOWER_7_0 forwarded to site: %v", r.site.calls)
+	}
+
+	// Invalid streets (other owner's tower, out-of-range floor 9, upper house floor) refused locally without calling site.
+	for _, cl := range []*Client{otherTower, badFloor, upperHouse} {
+		r.now = r.now.Add(5 * time.Second)
+		r.do(cl, map[string]any{"t": "furn_buy", "owner": 7, "op": furnOp, "price": 750})
+		if got := kinds(drain(cl), "furn_bought"); len(got) != 1 || got[0]["status"] != "refused" || got[0]["why"] != "away" {
+			t.Fatalf("%s expected away refusal: %v", cl.Street(), got)
+		}
+	}
+	if len(r.site.calls) != 2 {
+		t.Fatalf("invalid streets should not call site: %v", r.site.calls)
+	}
+
+	// Self-buy on own Tower floor refused locally.
+	ownTower := r.at(7, "Ada", "TOWER_7_2")
+	r.now = r.now.Add(5 * time.Second)
+	r.do(ownTower, map[string]any{"t": "furn_buy", "owner": 7, "op": furnOp, "price": 750})
+	if got := kinds(drain(ownTower), "furn_bought"); len(got) != 1 || got[0]["why"] != "own" {
+		t.Fatalf("self-buy on tower: %v", got)
+	}
+
+	// home_refresh "tags" reaches visitors on Tower floors too (and not other owners' Towers).
+	r.now = r.now.Add(5 * time.Second)
+	r.do(ownTower, map[string]any{"t": "home_refresh", "what": "tags"})
+	for _, cl := range []*Client{bo, cy, floor0, house} {
+		if got := kinds(drain(cl), "home_refresh"); len(got) != 1 || got[0]["what"] != "tags" || got[0]["owner"].(float64) != 7 {
+			t.Fatalf("tags refresh did not reach %s: %v", cl.Street(), got)
+		}
+	}
+	if got := kinds(drain(otherTower), "home_refresh"); len(got) != 0 {
+		t.Fatalf("tags refresh leaked to other tower: %v", got)
 	}
 }

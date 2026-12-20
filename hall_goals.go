@@ -23,12 +23,13 @@ package main
 //     share of its fruit by mail, more for more tending. What it grows into is the server's and stays
 //     out of every answer until it is ready.
 //
-//   - #1548 (Austin 2026-12-18): a member's share of the week's request is capped at 25% of it for the
-//     first 12 hours of the week (it opens at the week's turn), as a street project's phase is
-//     (projects.go reqCap: projectCapFraction, projectCapWindow, projectCapMinNeed, the same words);
-//     then the cap lifts so a small group can still finish. Counted per character, as street
-//     projects count. A give or an act report past it is cut to what is left of the share; a give's
-//     part in flight with the ledger counts toward it, so two gives at once cannot pass it.
+//   - #1548 (Austin 2026-12-18) / I555 (Austin Option A, 2026-12-20): a member's share of the week's
+//     request is adaptively capped by active group size for the first 12 hours of the week (1 active:
+//     uncapped; 2: 65%; 3: 50%; 4: 40%; 5-7: 30%; 8+: 25%, matching projects.go projectCapWindow and
+//     projectCapMinNeed); then the cap lifts so even a partially inactive group can finish. Counted
+//     per character, as street projects count. A give or an act report past it is cut to what is left
+//     of the share; a give's part in flight with the ledger counts toward it, so two gives at once
+//     cannot pass it.
 //
 // On by default since v0.100.0 (Austin 2026-12-08: the Group Halls land in this release) while the
 // hall work is on (hall_features.go); GRODDLE_HALL_GOALS=0 is its kill switch.
@@ -66,7 +67,6 @@ import (
 	"flag"
 	"fmt"
 	"log"
-	"math"
 	"net/http"
 	"regexp"
 	"sort"
@@ -555,8 +555,9 @@ func (m *hallGoals) helpersNeeded(g *hallGoalGroup) int {
 func (m *hallGoals) state(id int64, g *hallGoalGroup, you int64) map[string]any {
 	now := m.ms()
 	wk, start, end := m.week(now)
+	active := g.active(now, m.t.ActiveMs)
 	out := map[string]any{"t": "hall_goals", "on": true, "group": id, "job": g.Job, "week": map[string]any{"n": wk, "start": start, "end": end},
-		"active": g.active(now, m.t.ActiveMs), "fulfilled": g.Fulfilled, "req": nil, "seed": nil}
+		"active": active, "fulfilled": g.Fulfilled, "req": nil, "seed": nil}
 	if g.Req != nil {
 		r := map[string]any{"id": g.Req.ID, "giant": g.Req.Giant, "target": g.Req.Target, "total": g.Req.Total, "done": g.Req.Done, "by": m.helpers(g.Req.By)}
 		if you > 0 {
@@ -565,7 +566,7 @@ func (m *hallGoals) state(id int64, g *hallGoalGroup, you int64) map[string]any 
 				mine = h.N
 			}
 			r["mine"] = mine
-			if capMax, capLeft, liftsAt, capped := m.reqCap(g.Req, you, now); capped {
+			if capMax, capLeft, liftsAt, capped := m.reqCap(g.Req, active, you, now); capped {
 				r["cap"], r["capLeft"], r["capLiftsAt"] = capMax, capLeft, liftsAt
 			}
 		}
@@ -731,10 +732,12 @@ func (m *hallGoals) add(cl *Client, raw json.RawMessage) {
 		m.refuse(cl, c.Group, "add", "bad", hallGoalsTextBad, nil)
 		return
 	}
+	now := m.ms()
+	active := g.active(now, m.t.ActiveMs)
 	want, cut := c.N, false
-	if _, capLeft, liftsAt, capped := m.reqCap(g.Req, cl.ID(), m.ms()); capped {
+	if _, capLeft, liftsAt, capped := m.reqCap(g.Req, active, cl.ID(), now); capped {
 		if capLeft <= 0 {
-			m.refuse(cl, c.Group, "add", "cap", hallGoalsCapText(liftsAt, m.ms()), map[string]any{"n": 0})
+			m.refuse(cl, c.Group, "add", "cap", hallGoalsCapText(liftsAt, now), map[string]any{"n": 0})
 			return
 		}
 		if capLeft < want {
@@ -748,7 +751,7 @@ func (m *hallGoals) add(cl *Client, raw json.RawMessage) {
 	}
 	m.count(c.Group, g, cl.ID(), cl.Name(), n)
 	extra := map[string]any{"n": n, "act": c.Act}
-	m.capNote(g.Req, cl.ID(), cut, extra)
+	m.capNote(g, cl.ID(), cut, extra)
 	m.said(cl, c.Group, "add", true, extra)
 }
 
@@ -774,11 +777,13 @@ func (m *hallGoals) give(cl *Client, raw json.RawMessage) {
 		m.refuse(cl, c.Group, "give", "already", hallGoalsTextBad, extra)
 		return
 	}
-	// #1548: past the member's share it is cut to what is left (only that much is taken); none left, refused.
+	// #1548 / I555: past the member's adaptive share it is cut to what is left (only that much is taken); none left, refused.
+	now := m.ms()
+	active := g.active(now, m.t.ActiveMs)
 	n, cut := c.N, false
-	if _, capLeft, liftsAt, capped := m.reqCap(g.Req, cl.ID(), m.ms()); capped {
+	if _, capLeft, liftsAt, capped := m.reqCap(g.Req, active, cl.ID(), now); capped {
 		if capLeft <= 0 {
-			m.refuse(cl, c.Group, "give", "cap", hallGoalsCapText(liftsAt, m.ms()), extra)
+			m.refuse(cl, c.Group, "give", "cap", hallGoalsCapText(liftsAt, now), extra)
 			return
 		}
 		if capLeft < n {
@@ -789,13 +794,13 @@ func (m *hallGoals) give(cl *Client, raw json.RawMessage) {
 	if g.Ops == nil {
 		g.Ops = map[string]int64{}
 	}
-	g.Ops[c.Op] = m.ms()
+	g.Ops[c.Op] = now
 	m.trimOps(g)
 	id, name, group, week, op, req := cl.ID(), cl.Name(), c.Group, g.Req.Week, c.Op, g.Req
 	if m.spender == nil {
 		if m.trusted {
 			m.count(group, g, id, name, n) // -trade-ledger off: the client's word (development only)
-			m.capNote(req, id, cut, extra)
+			m.capNote(g, id, cut, extra)
 			m.said(cl, group, "give", true, extra)
 		} else {
 			m.refuse(cl, group, "give", "off", hallGoalsTextSpend, extra)
@@ -851,18 +856,48 @@ func (m *hallGoals) given(group, week, id int64, name string, n int64, a ledgerA
 	}
 	m.count(group, g, id, name, n)
 	if cl != nil {
-		m.capNote(g.Req, id, cut, extra)
+		m.capNote(g, id, cut, extra)
 		m.said(cl, group, "give", true, extra)
 	}
 }
 
-// —— #1548: a member's share (projects.go reqCap, the street projects' cap) ——
+// —— #1548 / I555: a member's adaptive share (projects.go reqCap, adapted to group size) ——
 
-// reqCap is player's share of req now: the most they may put in (capMax), what is left of it
-// (capLeft: their part so far and a give with the ledger now taken off) and when it lifts. active
-// false: no cap (off, done, a request under projectCapMinNeed, or capWindow past the week's turn).
-func (m *hallGoals) reqCap(req *hallReq, player, now int64) (capMax, capLeft, liftsAt int64, active bool) {
+// hallGoalsCapPercent returns the per-member share cap as a percentage of the target for a group
+// with `active` active members (I555, Austin Option A):
+//   - <= 1 active: 0 (uncapped, so a solo hall never waits 12 hours)
+//   - 2 active:    65%
+//   - 3 active:    50%
+//   - 4 active:    40%
+//   - 5-7 active:  30%
+//   - 8+ active:   25%
+func hallGoalsCapPercent(active int64) int64 {
+	switch {
+	case active <= 1:
+		return 0
+	case active == 2:
+		return 65
+	case active == 3:
+		return 50
+	case active == 4:
+		return 40
+	case active <= 7:
+		return 30
+	default:
+		return 25
+	}
+}
+
+// reqCap is player's adaptive share of req now: the most they may put in (capMax), what is left of
+// it (capLeft: their part so far and a give with the ledger now taken off) and when it lifts.
+// capped false: no cap (off, done, solo hall, a request under projectCapMinNeed, or capWindow past
+// the week's turn).
+func (m *hallGoals) reqCap(req *hallReq, active, player, now int64) (capMax, capLeft, liftsAt int64, capped bool) {
 	if req == nil || req.Done > 0 || m.capFrac <= 0 || m.capFrac >= 1 || m.capWindow <= 0 || req.Target < projectCapMinNeed {
+		return 0, 0, 0, false
+	}
+	pct := hallGoalsCapPercent(active)
+	if pct <= 0 || pct >= 100 {
 		return 0, 0, 0, false
 	}
 	wk, start, _ := m.week(now)
@@ -873,7 +908,7 @@ func (m *hallGoals) reqCap(req *hallReq, player, now int64) (capMax, capLeft, li
 	if now >= liftsAt {
 		return 0, 0, 0, false
 	}
-	capMax = max(int64(1), int64(math.Ceil(float64(req.Target)*m.capFrac)))
+	capMax = min(req.Target, max(int64(1), (req.Target*pct+99)/100))
 	used := req.held[player]
 	if h := req.By[strconv.FormatInt(player, 10)]; h != nil {
 		used += h.N
@@ -887,16 +922,17 @@ func hallGoalsCapText(liftsAt, now int64) string {
 }
 
 // capNote marks an answer cut to the share left: capped, and the words.
-func (m *hallGoals) capNote(req *hallReq, player int64, cut bool, extra map[string]any) {
-	if !cut {
+func (m *hallGoals) capNote(g *hallGoalGroup, player int64, cut bool, extra map[string]any) {
+	if !cut || g == nil {
 		return
 	}
-	_, _, liftsAt, active := m.reqCap(req, player, m.ms())
+	now := m.ms()
+	_, _, liftsAt, active := m.reqCap(g.Req, g.active(now, m.t.ActiveMs), player, now)
 	if !active { // that met the request (or the cap lifted meanwhile): nothing to say
 		return
 	}
 	extra["capped"] = true
-	extra["text"] = hallGoalsCapText(liftsAt, m.ms())
+	extra["text"] = hallGoalsCapText(liftsAt, now)
 }
 
 func (m *hallGoals) trimOps(g *hallGoalGroup) {

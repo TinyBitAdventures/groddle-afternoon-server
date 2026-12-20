@@ -65,7 +65,7 @@
    "id": "alph_make",
    "giant": "alph",
    "act": "make",
-   "per": 12,
+   "per": 15,
    "favor": 25,
    "mood": 30,
    "items": [
@@ -79,7 +79,7 @@
    "id": "alph_planks",
    "giant": "alph",
    "give": "plank",
-   "per": 20,
+   "per": 25,
    "favor": 25,
    "mood": 30,
    "items": [
@@ -93,7 +93,7 @@
    "id": "cosma_bubbles",
    "giant": "cosma",
    "give": "plain_bubble",
-   "per": 30,
+   "per": 38,
    "favor": 25,
    "mood": 30,
    "items": [
@@ -111,7 +111,7 @@
    "id": "cosma_butterflies",
    "giant": "cosma",
    "act": "milk_butterflies",
-   "per": 10,
+   "per": 13,
    "favor": 25,
    "mood": 30,
    "items": [
@@ -125,7 +125,7 @@
    "id": "friendly_beer",
    "giant": "friendly",
    "give": "beer",
-   "per": 8,
+   "per": 10,
    "favor": 25,
    "mood": 30,
    "items": [
@@ -139,7 +139,7 @@
    "id": "grendaline_water",
    "giant": "grendaline",
    "act": "water_trees",
-   "per": 20,
+   "per": 25,
    "favor": 25,
    "mood": 30,
    "items": [
@@ -153,7 +153,7 @@
    "id": "humbaba_piggies",
    "giant": "humbaba",
    "act": "pet_piggies",
-   "per": 12,
+   "per": 15,
    "favor": 25,
    "mood": 30,
    "items": [
@@ -167,7 +167,7 @@
    "id": "humbaba_meat",
    "giant": "humbaba",
    "give": "meat",
-   "per": 12,
+   "per": 15,
    "favor": 25,
    "mood": 30,
    "items": [
@@ -181,7 +181,7 @@
    "id": "lem_paper",
    "giant": "lem",
    "give": "paper",
-   "per": 20,
+   "per": 25,
    "favor": 25,
    "mood": 30,
    "items": [
@@ -199,7 +199,7 @@
    "id": "mab_harvest",
    "giant": "mab",
    "act": "harvest",
-   "per": 24,
+   "per": 30,
    "favor": 25,
    "mood": 30,
    "items": [
@@ -213,7 +213,7 @@
    "id": "mab_grain",
    "giant": "mab",
    "give": "grain",
-   "per": 30,
+   "per": 38,
    "favor": 25,
    "mood": 30,
    "items": [
@@ -227,7 +227,7 @@
    "id": "pot_eggs",
    "giant": "pot",
    "give": "egg_plain",
-   "per": 12,
+   "per": 15,
    "favor": 25,
    "mood": 30,
    "items": [
@@ -241,7 +241,7 @@
    "id": "pot_cheese",
    "giant": "pot",
    "give": "cheese",
-   "per": 6,
+   "per": 8,
    "favor": 25,
    "mood": 30,
    "items": [
@@ -259,7 +259,7 @@
    "id": "spriggan_pet",
    "giant": "spriggan",
    "act": "pet_trees",
-   "per": 20,
+   "per": 25,
    "favor": 25,
    "mood": 30,
    "items": [
@@ -273,7 +273,7 @@
    "id": "spriggan_cherries",
    "giant": "spriggan",
    "give": "cherry",
-   "per": 40,
+   "per": 50,
    "favor": 25,
    "mood": 30,
    "items": [
@@ -287,7 +287,7 @@
    "id": "tii_shrines",
    "giant": "tii",
    "act": "donate",
-   "per": 6,
+   "per": 8,
    "favor": 25,
    "mood": 30,
    "items": [
@@ -301,7 +301,7 @@
    "id": "tii_salt",
    "giant": "tii",
    "give": "pinch_of_salt",
-   "per": 16,
+   "per": 20,
    "favor": 25,
    "mood": 30,
    "items": [
@@ -315,7 +315,7 @@
    "id": "zille_mine",
    "giant": "zille",
    "act": "mine",
-   "per": 80,
+   "per": 100,
    "favor": 25,
    "mood": 30,
    "items": [
@@ -329,7 +329,7 @@
    "id": "zille_dig",
    "giant": "zille",
    "act": "dig",
-   "per": 30,
+   "per": 38,
    "favor": 25,
    "mood": 30,
    "items": [
