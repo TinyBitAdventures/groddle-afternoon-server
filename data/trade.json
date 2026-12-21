@@ -128,7 +128,7 @@
 "blockmaker_plates":{"max":1,"name":"Blockmaker Plates","plural":"Blockmaker Plates"},
 "blue_bubble":{"max":100,"name":"Blue Bubble","plural":"Blue Bubbles","food":true,"sates":true,"cost":5},
 "board":{"max":100,"name":"Board","plural":"Boards"},
-"bog_sac_powder":{"max":50,"name":"Bog Sac Powder","plural":"Bog Sac Powders"},
+"bog_sac_powder":{"max":1,"name":"Bog Sac Powder","plural":"Bog Sac Powders"},
 "book":{"max":1,"name":"Book","plural":"Books","tag":"book"},
 "boot":{"max":100,"name":"Boot","plural":"Boots"},
 "broccoli":{"max":80,"name":"Broccoli","plural":"Broccoli","seed":"seed_broccoli","food":true,"sates":true,"cost":5},
