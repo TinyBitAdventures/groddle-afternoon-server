@@ -609,6 +609,7 @@ func (m *drops) Register(r *Registry) {
 	r.Handle("ground_write", m.writeFrame)   // #891 (drops_notes.go)
 	r.Handle("ground_wear", m.wearFrame)     // #964 (drops_wear.go)
 	r.Handle("ground_bemoan", m.bemoanFrame) // #1023 (drops_cones.go)
+	r.Handle("ground_eat", m.eatFrame)       // Austin 2026-12-21: owner's home-street Piggy eats a shared food stack
 	r.OnJoin(m.sendState)
 	r.OnDisconnect(func(cl *Client) { delete(m.rates, cl.ID()) })
 	// How many shared stacks lie on a street (for other modules and tests).
@@ -717,6 +718,35 @@ func (m *drops) eat(id, pig string, done func(bool)) {
 			done(true)
 		})
 	})
+}
+
+// eatFrame handles ground_eat from a home owner's client when one of their home-street piggies
+// eats a shared food stack on HOME_<owner> (or their owned home yard). Public-street piggies are
+// server-driven via drops.eat directly, so ground_eat is strictly restricted to the home owner.
+func (m *drops) eatFrame(cl *Client, raw json.RawMessage) {
+	var f struct {
+		ID  string `json:"id"`
+		Pig string `json:"pig"`
+	}
+	if json.Unmarshal(raw, &f) != nil {
+		return
+	}
+	street := cl.Street()
+	if m.site == nil || !m.loaded || dropHomeOwner(street) != cl.ID() || !dropOpRe.MatchString(f.ID) {
+		return
+	}
+	if !m.allow(cl) {
+		return
+	}
+	s := m.stacks[f.ID]
+	if s == nil || s.Street != street || s.picking != 0 || s.eating || s.melting || !m.table.Items[s.C].Food {
+		return
+	}
+	pig := f.Pig
+	if len(pig) > 64 {
+		pig = pig[:64]
+	}
+	m.eat(s.ID, pig, func(bool) {})
 }
 
 // dropShared: a public street (follow.go's rule for a private place) or a player's home street,
