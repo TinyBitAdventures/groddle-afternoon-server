@@ -328,6 +328,8 @@ var deliveries = map[string]delivery{
 	"new_ur_popped":          {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"new_ur_toast":           {deliverAnswer, "the answer to this socket's own request, decided in the same moment in the hub: a page that lost its socket asks again (or the act did nothing)", ""},
 	"new_ur_toasted":         {deliverMoment, "a moment's effect on whoever is there (mood, a buff, a counter), as Glitch gave it to the players present; a dropped socket misses that one", ""},
+	"obj_bog_sac":            {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
+	"obj_bog_sac_used":       {deliverSite, "the ledger used the jar; the page reads the Bog Sac Powder use from the ledger answer it waits for", ""},
 	"obj_dig":                {deliverAnswer, "the answer to this socket's own request, decided in the same moment in the hub: a page that lost its socket asks again (or the act did nothing)", ""},
 	"obj_dust_used":          {deliverSite, "the ledger used the charge; the page reads the jar's charges from the ledger answer it waits for", ""},
 	"obj_dusted":             {deliverSite, "the ledger used the charge; the page reads the jar's charges from the ledger answer it waits for", ""},
