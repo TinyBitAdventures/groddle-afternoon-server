@@ -634,8 +634,8 @@ func TestStreetPiggiesWalkAPath(t *testing.T) {
 	r.drain(a)
 	r.drain(b)
 	r.mod.roll = func() float64 { return 0.9999 }
-	r.act(a, 4, "pig:2", "pet", nil)
-	if p := objOf(r.only(a, "obj_ok"), "pig:2"); num(p["hold"]) != 0 {
+	r.act(b, 4, "pig:2", "pet", nil) // Bo: Ada has had her one pet of it today
+	if p := objOf(r.only(b, "obj_ok"), "pig:2"); num(p["hold"]) != 0 {
 		t.Fatalf("a missed pet: %v", p)
 	}
 	// Someone far away can't hold it.

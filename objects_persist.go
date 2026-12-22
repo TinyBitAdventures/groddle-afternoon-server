@@ -146,6 +146,9 @@ func (o *objects) record(ob *liveObj) *objRec {
 		IncEgg: ob.incEgg, IncBy: ob.incBy, IncEnd: msOf(ob.incEnd), Costume: ob.costume, Food: ob.food, Guano: ob.guano, Piles: pilesRecord(ob),
 		Name: ob.userName, Namer: ob.namer, NamedAt: msOf(ob.namedAt), GoneDay: ob.goneDay, GoneWhy: ob.goneWhy,
 		Crops: ob.crops, Plops: ob.plops}
+	if ob.spot.kind == "tree" {
+		r.ResetAt = ob.tendEnd // when its pet and water open again (trees.go)
+	}
 	if ob.trip != nil {
 		t := *ob.trip
 		r.Trip = &t
@@ -206,7 +209,7 @@ func (o *objects) revive(spot *objSpot, r *objRec) *liveObj {
 		ob.health = clamp(r.Health, 1, 10)
 		ob.cap = o.w.capAt(spot.class, ob.maturity, ob.health)
 		ob.fruit = clamp(r.Fruit, 0, ob.cap)
-		ob.petted, ob.watered, ob.day = r.Petted, r.Watered, r.Day
+		ob.petted, ob.watered, ob.tendEnd, ob.day = r.Petted, r.Watered, r.ResetAt, r.Day
 	case "wood":
 		ob.maturity = clamp(r.Maturity, 0, 6)
 		ob.woodCount = clamp(r.WoodCount, 0, 1)
@@ -298,7 +301,7 @@ func (o *objects) revive(spot *objSpot, r *objRec) *liveObj {
 	if spot.kind == "tree" || spot.kind == "wood" {
 		ob.dead, ob.deadBy = r.Dead, r.DeadBy
 		if ob.dead {
-			ob.fruit, ob.petted, ob.watered = 0, false, false
+			ob.fruit, ob.petted, ob.watered, ob.tendEnd = 0, false, false, 0
 		} else {
 			ob.poisonEnd, ob.poisonBy = timeOf(r.PoisonEnd), r.PoisonBy
 		}
@@ -430,6 +433,9 @@ func (o *objects) resume() {
 				}
 			case "tree", "wood":
 				trees = trees || ob.spot.kind == "tree"
+				if ob.spot.kind == "tree" && !ob.dead && !treeTendExpire(&ob.treeCore, now.UnixMilli()) && ob.tendEnd > 0 {
+					o.armTend(street, ob)
+				}
 				if !ob.dead && !ob.poisonEnd.IsZero() {
 					if d := ob.poisonEnd.Sub(now); d > 0 {
 						o.armPoison(street, ob, d)

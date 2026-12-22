@@ -875,6 +875,9 @@ func (g *patches) advance(street string, p *pPlot, now int64) bool {
 		if t.wood() && woodCareExpire(&t.treeCore, &t.woodCare, now) {
 			changed = true // onNeedsReset 904-909: the marks clear for everyone
 		}
+		if !t.wood() && treeTendExpire(&t.treeCore, now) {
+			changed = true // onTendable 692-696: it takes a pet and a water again, from anyone
+		}
 	}
 	return changed
 }
@@ -911,7 +914,10 @@ func (g *patches) due(p *pPlot) int64 {
 		} else if t.maturity < 10 && g.w.chance(t.maturity, t.health) > 0 {
 			pick(t.cycleAt + g.cycleMs(t.maturity))
 		}
-		if (!t.wood() && (t.petted || t.watered)) || len(t.harvests) > 0 || len(t.woodBy) > 0 {
+		if !t.wood() {
+			pick(t.tendEnd)
+		}
+		if len(t.harvests) > 0 || len(t.woodBy) > 0 {
 			pick(gameEpochMs + (g.dayOf(g.nowMs())+1)*gameDayMs + 50)
 		}
 	}
@@ -1027,7 +1033,7 @@ func (g *patches) view(p *pPlot, now int64, viewer int64) map[string]any {
 				tv["clearedAt"] = t.clearedAt
 			}
 		} else {
-			tv["health"], tv["fruit"], tv["cap"], tv["cycleAt"] = t.health, t.fruit, t.cap, t.cycleAt
+			tv["health"], tv["fruit"], tv["cap"], tv["cycleAt"], tv["reset"] = t.health, t.fruit, t.cap, t.cycleAt, msLeft(t.tendEnd, now)
 		}
 		if t.poisonEnd > 0 {
 			tv["poison"], tv["by"] = max(1, t.poisonEnd-now), t.poisonBy
@@ -1565,13 +1571,9 @@ func (g *patches) careRefusal(t *pTree, verb string, who int64) (verdict, bool) 
 		}
 		return verdict{}, false
 	}
-	if verb == "pet" && t.petted {
-		return refuse("not_wanted", "This tree was already petted today."), true
-	}
-	if verb == "water" && t.watered {
-		return refuse("not_wanted", "This tree was already watered today."), true
-	}
-	return verdict{}, false
+	now := g.nowMs()
+	treeTendExpire(&t.treeCore, now)
+	return treeTended(&t.treeCore, verb, now)
 }
 
 // care is a pet or a water on a grown tree: a trant by the shared rules (trees.go treeCare); a Wood
@@ -1580,7 +1582,7 @@ func (g *patches) careRefusal(t *pTree, verb string, who int64) (verdict, bool) 
 func (g *patches) care(rp *patchReply, p *pPlot, verb string) {
 	t := p.tree
 	if !t.wood() {
-		v := g.ow.treeCare(&t.treeCore, t.class, verb, rp.m.Skill, g.rnd)
+		v := g.ow.treeCare(&t.treeCore, t.class, verb, rp.m.Skill, g.nowMs(), g.rnd)
 		if !v.ok {
 			rp.no(v.code, v.message)
 			return

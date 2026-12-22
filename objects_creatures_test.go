@@ -766,6 +766,7 @@ func TestSlowConnectionAnimalVerbsRewindAndHold(t *testing.T) {
 	r.mod.roll = func() float64 { return 0.9999 }
 	obPig = r.mod.get(defaultStreet, pig)
 	stopPigMiss := r.now.UnixMilli() - obPig.lag - 1600
+	delete(obPig.uses, pCl.ID()) // her one pet of it today was the hit above
 	r.act(pCl, 5, "pig:2", "pet", map[string]any{"at": stopPigMiss})
 	ok = r.only(pCl, "obj_ok")
 	st = objOf(ok, "pig:2")

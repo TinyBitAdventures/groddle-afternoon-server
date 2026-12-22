@@ -1,5 +1,7 @@
 package main
 
+import "fmt"
+
 // The shared tree rules (G564, the plan's section 5): what a pet, a water, a harvest, a new game day,
 // Fertilidust, the Rook and a Wood Tree's chop do to a tree, in one place, so a street tree
 // (objects.go) and a tree grown in a shared Patch (patches.go) can never drift apart. Each works on a
@@ -8,7 +10,7 @@ package main
 // trants.js tables), the same for both.
 
 // treeCore is a living tree's shared state: a trant's fruit, capacity, health and maturity, and its
-// tending window (the game day its flags belong to). A Wood Tree uses maturity, petted and watered
+// tending window (its pet and water marks, and when they clear: tendEnd, Unix ms; 0 with none). A Wood Tree uses maturity, petted and watered
 // (been_petted / been_watered, cleared by its woodCare clock) and day (its harvesters' game day).
 type treeCore struct {
 	fruit, cap int
@@ -16,6 +18,7 @@ type treeCore struct {
 	maturity   int
 	petted     bool
 	watered    bool
+	tendEnd    int64
 	day        int64
 }
 
@@ -51,16 +54,57 @@ func (w *objWorld) treeHarvest(t *treeCore, class, skill string) verdict {
 // canHarvestTrant says the same).
 const treeNoFruit = "There's nothing to pick, cowboy!"
 
+// treeTendMinutes is how long until a trant may be petted and watered again, by its health
+// (include/trants.js health_change_rate 9-20, "hours till tendable" x 60 one-minute ticks, onInterval
+// 619-625; the column of a tree on the way up, getChangeRates 1059-1099's own default: no tree here
+// falls in health from neglect, G45). A 0 cell opens on the next tick. js/trant-care.js
+// TRANT_TEND_MINUTES is the same.
+var treeTendMinutes = [11]int64{1, 1, 1, 9, 6, 6, 6, 6, 6, 6, 6}
+
+func treeTendMs(health int) int64 {
+	return treeTendMinutes[max(0, min(health, 10))] * 60 * 1000
+}
+
+// treeTendExpire is onTendable (include/trants.js 692-696): the window over, both marks clear and the
+// tree takes a pet and a water again, from anyone. Marks with no end are from before the window had
+// one (a game day's): over. True when they cleared.
+func treeTendExpire(t *treeCore, now int64) bool {
+	if now < t.tendEnd || (!t.petted && !t.watered && t.tendEnd == 0) {
+		return false
+	}
+	t.petted, t.watered, t.tendEnd = false, false, 0
+	return true
+}
+
+// treeTended refuses a pet or a water the tree has had this window, saying when it takes one again
+// (the source only greyed the verb: "I don't want to be petted!", trant_fruit.js 552, 611).
+func treeTended(t *treeCore, verb string, now int64) (verdict, bool) {
+	word, had := "petted", t.petted
+	if verb == "water" {
+		word, had = "watered", t.watered
+	}
+	if !had {
+		return verdict{}, false
+	}
+	return refuse("not_wanted", "I don't want to be "+word+" right now! "+treeTendAgain(t.tendEnd-now)), true
+}
+
+// treeTendAgain is js/trant-care.js tendAgainLine.
+func treeTendAgain(ms int64) string {
+	if n := (ms + 59_999) / 60_000; n > 1 {
+		return fmt.Sprintf("Try again in %d minutes.", n)
+	}
+	return "Try again in a minute."
+}
+
 // treeCare is a trant's pet or water (trant-care.js performTrantCare): once a window each; the
 // success roll comes first (light_green_thumb_pet / _water success_rate by rank). On success, both
 // together lift health once, and that plusHealth (697-704) regrows the fruit (include/trants.js
 // performTending 670-684, onFruitCycle 1043-1054).
-func (w *objWorld) treeCare(t *treeCore, class, verb, skill string, rollFn func() float64) verdict {
-	if verb == "pet" && t.petted {
-		return refuse("not_wanted", "This tree was already petted today.")
-	}
-	if verb == "water" && t.watered {
-		return refuse("not_wanted", "This tree was already watered today.")
+func (w *objWorld) treeCare(t *treeCore, class, verb, skill string, now int64, rollFn func() float64) verdict {
+	treeTendExpire(t, now)
+	if v, had := treeTended(t, verb, now); had {
+		return v
 	}
 	rates := w.rules.Care[verb]
 	rate, ok := rates[skill]
@@ -80,23 +124,25 @@ func (w *objWorld) treeCare(t *treeCore, class, verb, skill string, rollFn func(
 	grew := 0
 	if t.petted && t.watered {
 		t.health = min(10, max(1, t.health+1))
+		t.tendEnd = now + treeTendMs(t.health) // performTending 682: the clock starts again
 		grew = w.treeFruitCycle(t, class)
 	} else {
+		t.tendEnd = now + treeTendMs(t.health)
 		t.cap = w.capAt(class, t.maturity, t.health)
 		t.fruit = min(t.fruit, t.cap)
 	}
 	return verdict{ok: true, extra: map[string]any{"roll": roll, "success": success, "grew": grew}}
 }
 
-// treeNewDay is game.js resetAllTrantsForNewDay for one trant: the tending flags clear, a new window
-// to pet and water it. The fruit stays as it is: GSJS never refills trees at the day turn (fruit
+// treeNewDay is game.js resetAllTrantsForNewDay for one trant: the tending flags clear, whatever is
+// left of their window. The fruit stays as it is: GSJS never refills trees at the day turn (fruit
 // comes back from tending and Fertilidust: treeFruitCycle). False when the day had not turned.
 func (w *objWorld) treeNewDay(t *treeCore, class string, today int64) bool {
 	if t.day >= today {
 		return false
 	}
 	t.day = today
-	t.petted, t.watered = false, false
+	t.petted, t.watered, t.tendEnd = false, false, 0
 	t.cap = w.capAt(class, t.maturity, t.health)
 	t.fruit = min(t.fruit, t.cap)
 	return true

@@ -46,6 +46,7 @@ type patchTreeRec struct {
 	Cap         int    `json:"cap,omitempty"`
 	Petted      bool   `json:"petted,omitempty"`
 	Watered     bool   `json:"watered,omitempty"`
+	TendEnd     int64  `json:"tendEnd,omitempty"`
 	Day         int64  `json:"day"`
 	GrownAt     int64  `json:"grownAt"`
 	CycleAt     int64  `json:"cycleAt,omitempty"`
@@ -107,7 +108,7 @@ func (g *patches) record(p *pPlot) *patchRec {
 			Petters: append([]int64(nil), s.petters...), Planter: s.planter, Grow: s.grow, ThirdAt: s.thirdAt}
 	}
 	if t := p.tree; t != nil {
-		tr := &patchTreeRec{Class: t.class, Maturity: t.maturity, Health: t.health, Fruit: t.fruit, Cap: t.cap, Petted: t.petted, Watered: t.watered,
+		tr := &patchTreeRec{Class: t.class, Maturity: t.maturity, Health: t.health, Fruit: t.fruit, Cap: t.cap, Petted: t.petted, Watered: t.watered, TendEnd: t.tendEnd,
 			Day: t.day, GrownAt: t.grownAt, CycleAt: t.cycleAt, Count: t.count, WoodPetted: t.woodCare.pets, WoodWatered: t.woodCare.waters,
 			WoodReset: t.woodCare.resetAt, WoodPetAt: copyClocks(t.woodCare.petAt), WoodWaterAt: copyClocks(t.woodCare.waterAt),
 			ClearedAt: t.clearedAt, HDay: t.hday, PoisonEnd: t.poisonEnd, PoisonBy: t.poisonBy, RookNext: t.rookNext}
@@ -150,7 +151,7 @@ func (g *patches) fromRecord(spot *patchSpot, r *patchRec) *pPlot {
 		t := &pTree{class: tr.Class, grownAt: tr.GrownAt, cycleAt: tr.CycleAt, count: tr.Count,
 			woodCare:  woodCare{pets: max(0, tr.WoodPetted), waters: max(0, tr.WoodWatered), resetAt: max(0, tr.WoodReset), petAt: copyClocks(tr.WoodPetAt), waterAt: copyClocks(tr.WoodWaterAt)},
 			clearedAt: tr.ClearedAt, hday: tr.HDay, poisonEnd: tr.PoisonEnd, poisonBy: tr.PoisonBy, rookNext: tr.RookNext}
-		t.maturity, t.health, t.fruit, t.cap, t.petted, t.watered, t.day = tr.Maturity, tr.Health, tr.Fruit, tr.Cap, tr.Petted, tr.Watered, tr.Day
+		t.maturity, t.health, t.fruit, t.cap, t.petted, t.watered, t.tendEnd, t.day = tr.Maturity, tr.Health, tr.Fruit, tr.Cap, tr.Petted, tr.Watered, tr.TendEnd, tr.Day
 		if t.wood() && t.petted && t.watered && t.woodCare.resetAt == 0 {
 			// A file from the daily model: those marks were the day's, long since reset.
 			t.petted, t.watered = false, false

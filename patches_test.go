@@ -592,7 +592,7 @@ func TestPatchTreeCareOnceADayHarvestPerPlayer(t *testing.T) {
 	r.pact(b, 4, "patch:0", "pet", map[string]any{"skill": "light_green_thumb_1"})
 	r.ok(b)
 	r.pact(a, 5, "patch:0", "pet", nil)
-	if no := r.no(a, "not_wanted"); no["message"] != "This tree was already petted today." {
+	if no := r.no(a, "not_wanted"); no["message"] != "I don't want to be petted right now! Try again in 6 minutes." {
 		t.Fatal(no)
 	}
 	r.drain(b)

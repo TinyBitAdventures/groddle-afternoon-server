@@ -360,7 +360,8 @@ func TestATreeIsSharedButHarvestLimitsAreNot(t *testing.T) {
 	r.drain(a)
 	r.drain(b)
 	r.advance(time.Duration(gameDayMs) * time.Millisecond)
-	got := objOf(r.only(a, "objs"), "tree:0")
+	f := r.frames(a, "objs") // the window's end (TestATreeOpensAgain...), then the day's
+	got := objOf(f[len(f)-1], "tree:0")
 	if got["petted"] != false || got["watered"] != false || num(got["fruit"]) != left || num(got["health"]) != 8 {
 		t.Fatalf("the new day reads %v, want fruit %v", got, left)
 	}

@@ -740,10 +740,17 @@ func (o *objects) tendPig(street string, ob *liveObj, m objAct, perks map[string
 	switch m.Verb {
 	case "pet":
 		// ak_piggy_pet: the success roll comes first (inc_skill_packages.js), then onPetComplete.
+		// Each player's pets of this Piggy a game day (interval_limit; checkPetLimit 1287-1299).
+		o.creatureDay(ob)
+		limit, _, _ := o.akRow("npc_piggy:pet", akRank(m.Skill))
+		if ob.usesOf(user, "pet") >= limit {
+			return ob.overLimit(user, "pet", "Piggy", limit)
+		}
 		roll := o.roll()
 		success := roll*100 < rate
 		o.rewindCreature(ob, m.At)
 		if success {
+			ob.use(user, "pet")
 			ob.mood = min(pigMoodMax, ob.mood+1)
 			ob.petted = true
 			if ob.petters == nil {

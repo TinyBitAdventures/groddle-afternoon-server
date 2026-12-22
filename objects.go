@@ -1059,8 +1059,17 @@ func (o *objects) state(ob *liveObj) map[string]any {
 	case "chicken", "butterfly", "batterfly", "kitty", "crab", "dragon":
 		return o.creatureState(ob)
 	default:
-		return o.deathState(ob, map[string]any{"id": s.id, "fruit": ob.fruit, "cap": ob.cap, "health": ob.health, "maturity": ob.maturity, "petted": ob.petted, "watered": ob.watered})
+		return o.deathState(ob, map[string]any{"id": s.id, "fruit": ob.fruit, "cap": ob.cap, "health": ob.health, "maturity": ob.maturity,
+			"petted": ob.petted, "watered": ob.watered, "reset": msLeft(ob.tendEnd, now.UnixMilli())})
 	}
+}
+
+// msLeft is the ms from now to at (Unix ms), at least 1; 0 with no end.
+func msLeft(at, now int64) int64 {
+	if at <= 0 {
+		return 0
+	}
+	return max(1, at-now)
 }
 
 // deathState adds a tree's poison ("poison": ms left, "by": who poured it) and death ("dead", "by").
@@ -1431,7 +1440,7 @@ func (o *objects) actOn(cl *Client, m objAct, street string, spot *objSpot, perk
 	case m.Verb == "harvest":
 		v = o.harvestTree(street, ob, m.Skill, cl.ID()) // each player's limit a game day (objects_harvests.go)
 	default:
-		v = o.tendTree(ob, m.Verb, m.Skill)
+		v = o.tendTree(street, ob, m.Verb, m.Skill)
 	}
 	if !credit {
 		v.got = tradeGoods{}
@@ -2052,14 +2061,39 @@ func (o *objects) armReset(street string, ob *liveObj, d time.Duration) {
 // Trees (js/trants.js, js/trant-care.js; items/include/trants.js)
 // ---------------------------------------------------------------------------
 
-func (o *objects) tendTree(ob *liveObj, verb, skill string) verdict {
+func (o *objects) tendTree(street string, ob *liveObj, verb, skill string) verdict {
 	switch verb {
 	case "harvest":
 		return o.w.treeHarvest(&ob.treeCore, ob.spot.class, skill)
 	case "pet", "water":
-		return o.w.treeCare(&ob.treeCore, ob.spot.class, verb, skill, o.roll)
+		v := o.w.treeCare(&ob.treeCore, ob.spot.class, verb, skill, o.h.Now().UnixMilli(), o.roll)
+		if v.extra["success"] == true {
+			o.armTend(street, ob)
+		}
+		return v
 	}
 	return refuse("bad_verb", "You can't do that to a tree.")
+}
+
+// armTend opens a tree to a pet and a water again when its window ends (trees.go treeTendExpire),
+// for everyone on the street.
+func (o *objects) armTend(street string, ob *liveObj) {
+	if ob.resetStop != nil {
+		ob.resetStop()
+	}
+	d := time.Duration(msLeft(ob.tendEnd, o.h.Now().UnixMilli())) * time.Millisecond
+	ob.resetStop = o.h.After(d, func() {
+		if o.streets[street][ob.spot.id] != ob || ob.resetStop == nil {
+			return
+		}
+		ob.resetStop = nil
+		if ob.dead || !treeTendExpire(&ob.treeCore, o.h.Now().UnixMilli()) {
+			return
+		}
+		o.broadcast(street, 0, ob)
+		o.forget(street, ob)
+		o.saveSoon()
+	})
 }
 
 // pour is a Tree Poison or Antidote pour landing on a shared tree (the potions' onPourComplete:
@@ -2114,7 +2148,7 @@ func (o *objects) killTree(street string, ob *liveObj, by int64) {
 	}
 	ob.poisonEnd, ob.poisonBy, ob.poisonStop = time.Time{}, 0, nil
 	ob.dead, ob.deadBy = true, by
-	ob.fruit, ob.petted, ob.watered = 0, false, false
+	ob.fruit, ob.petted, ob.watered, ob.tendEnd = 0, false, false, 0
 	// On disk before the planks are credited: a restart must not find the clock still running and
 	// kill (and credit) it again.
 	o.saveNow()
