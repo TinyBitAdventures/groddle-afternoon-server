@@ -735,18 +735,31 @@ func (m *drops) eatFrame(cl *Client, raw json.RawMessage) {
 	if m.site == nil || !m.loaded || dropHomeOwner(street) != cl.ID() || !dropOpRe.MatchString(f.ID) {
 		return
 	}
+	deny := func() {
+		n := 0
+		if cur := m.stacks[f.ID]; cur != nil && cur.Street == street {
+			n = cur.N
+		}
+		m.h.SendLocked(cl, map[string]any{"t": "ground_eat_denied", "street": street, "id": f.ID, "n": n})
+	}
 	if !m.allow(cl) {
+		deny()
 		return
 	}
 	s := m.stacks[f.ID]
 	if s == nil || s.Street != street || s.picking != 0 || s.eating || s.melting || !m.table.Items[s.C].Food {
+		deny()
 		return
 	}
 	pig := f.Pig
 	if len(pig) > 64 {
 		pig = pig[:64]
 	}
-	m.eat(s.ID, pig, func(bool) {})
+	m.eat(s.ID, pig, func(ok bool) {
+		if !ok {
+			deny()
+		}
+	})
 }
 
 // dropShared: a public street (follow.go's rule for a private place) or a player's home street,
