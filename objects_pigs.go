@@ -766,7 +766,7 @@ func (o *objects) tendPig(street string, ob *liveObj, m objAct, perks map[string
 		o.creatureDay(ob)
 		limit, _, amount := o.akRow("npc_piggy:nibble", akRank(m.Skill))
 		if ob.usesOf(user, "nibble") >= limit {
-			return refuse("daily_limit", dailyLimitLine("nibble", "Piggy", limit))
+			return ob.overLimit(user, "nibble", "Piggy", limit)
 		}
 		roll := o.roll()
 		o.rewindCreature(ob, m.At)

@@ -465,7 +465,7 @@ func (o *objects) tendCreature(street string, ob *liveObj, m objAct, perks map[s
 	rank := akRank(m.Skill)
 	limit, rate, amount := o.akRow(pkg, rank)
 	if ob.usesOf(user, m.Verb) >= limit {
-		return refuse("daily_limit", dailyLimitLine(m.Verb, creatureLabel[kind], limit))
+		return ob.overLimit(user, m.Verb, creatureLabel[kind], limit)
 	}
 	if m.Verb == "milk" && rank < 6 && !perks["ak6"] && ob.usesOf(user, "massage") < 1 {
 		return refuse("needs_massage", butterflyNoWarmup)
@@ -483,6 +483,35 @@ func (o *objects) tendCreature(street string, ob *liveObj, m objAct, perks map[s
 	}
 	v.ev = m.Verb
 	return v
+}
+
+// overLimit refuses a verb this player has had the day's limit of, and says the count ("uses",
+// "limit"), so a page whose own count fell behind greys the verb (#1721).
+func (ob *liveObj) overLimit(user int64, verb, label string, limit int) verdict {
+	v := refuse("daily_limit", dailyLimitLine(verb, label, limit))
+	v.extra = map[string]any{"uses": ob.usesOf(user, verb), "limit": limit}
+	return v
+}
+
+// usesSnapshot puts this player's own uses today of the street's animals on their snapshot,
+// "used": {"chicken:0": {"squeeze": 4}} with "usedDay": the menu's count after a reload or on
+// another device (#1721; the trees' harvests do the same, harvestSnapshot).
+func (o *objects) usesSnapshot(msg map[string]any, who int64, street string) {
+	today := o.today()
+	mine := map[string]map[string]int{}
+	for id, ob := range o.streets[street] {
+		if ob.usesDay != today || len(ob.uses[who]) == 0 {
+			continue
+		}
+		verbs := make(map[string]int, len(ob.uses[who]))
+		for verb, n := range ob.uses[who] {
+			verbs[verb] = n
+		}
+		mine[id] = verbs
+	}
+	if len(mine) > 0 {
+		msg["used"], msg["usedDay"] = mine, today
+	}
 }
 
 // dailyLimitLine is js/animal-kinship.js quoteAnimalKinship's (npc_chicken.js 763, npc_butterfly.js 709-718).

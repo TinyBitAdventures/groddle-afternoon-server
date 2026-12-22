@@ -1174,6 +1174,8 @@ func (o *objects) handleSync(cl *Client, frame json.RawMessage) {
 	// This player's harvests of this street's trees today (objects_harvests.go), so the menu's
 	// padlock is right after a reload or on another device.
 	o.harvestSnapshot(msg, cl.ID(), street)
+	// And their squeezes, massages, milkings and nibbles of its animals (objects_creatures.go).
+	o.usesSnapshot(msg, cl.ID(), street)
 	// #930: the Fireflies let out of a jar here, [[n,x,y],…] (objects_fireflies.go).
 	msg["flies"] = o.fliesSnapshot(street)
 	// I554: Bog Sac Powder street buff state (objects_bogsac.go).
@@ -1450,9 +1452,10 @@ func (o *objects) finishAct(cl *Client, m objAct, street string, ob *liveObj, be
 	if !v.ok {
 		if cl.Online() {
 			msg := map[string]any{"t": "obj_no", "req": m.Req, "id": m.ID, "verb": m.Verb, "code": v.code, "message": v.message, "now": o.h.Now().UnixMilli(), "obj": after}
-			if spot.kind == "tree" && m.Verb == "harvest" {
+			if (spot.kind == "tree" && m.Verb == "harvest") || v.code == "daily_limit" {
 				// A refused tree harvest says this player's harvests today ("harvests", "limit"): the page
-				// that paid at once takes it back to that count (objects_harvests.go).
+				// that paid at once takes it back to that count (objects_harvests.go). An animal's day
+				// limit says this player's count too ("uses", "limit": overLimit).
 				for k, val := range v.extra {
 					msg[k] = val
 				}
