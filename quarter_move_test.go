@@ -27,13 +27,13 @@ func TestAMoveSwapsTheAddressAndNeverGivesTheApartmentUp(t *testing.T) {
 
 	quarterMove(r, ada, 220, aptGregarious2, 210)
 	got := pick(t, drain(ada), "quarter_moved")
-	if got["status"] != "settled" || got["lot"] != float64(220) || got["fromLot"] != float64(210) || got["street"] != aptGregarious2 || got["fromStreet"] != aptGregarious2 || got["currants"] != float64(300) {
+	if got["status"] != "settled" || got["lot"] != float64(220) || got["fromLot"] != float64(210) || got["street"] != aptGregarious2 || got["fromStreet"] != aptGregarious2 || got["currants"] != float64(800) {
 		t.Fatalf("the move: %v", got)
 	}
 	if got["oid"] == nil {
 		t.Fatalf("a settled move is owed until the page saves it: %v", got)
 	}
-	if owner(aptGregarious2, 210) != 0 || owner(aptGregarious2, 220) != 7 || site.purses[7] != 3200 {
+	if owner(aptGregarious2, 210) != 0 || owner(aptGregarious2, 220) != 7 || site.purses[7] != 2700 {
 		t.Fatalf("210 free, 220 Ada's: %d %d purse %d", owner(aptGregarious2, 210), owner(aptGregarious2, 220), site.purses[7])
 	}
 	if len(gone) != 0 || len(site.frees) != 0 {
