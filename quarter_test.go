@@ -138,7 +138,7 @@ func (f *fakeQuarterSite) quarterRelease(c quarterCall) quarterAnswer {
 	return quarterAnswer{Status: "refused", Why: "none", Lots: f.table()}
 }
 
-// quarterMove swaps the address of the caller's row: the price and 500 for the move, less 80% of what the old one cost.
+// quarterMove swaps the address of the caller's row: the price and 1,000 for the move, less 80% of what the old one cost.
 func (f *fakeQuarterSite) quarterMove(c quarterCall) quarterAnswer {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -157,7 +157,7 @@ func (f *fakeQuarterSite) quarterMove(c quarterCall) quarterAnswer {
 	if fakeKind(c.Street) != fakeKind(c.FromStreet) {
 		return quarterAnswer{Status: "refused", Why: "shape", Text: "Different rooms.", Lots: f.table()}
 	}
-	cost := f.price + 500 - f.paidByKey[from]*4/5
+	cost := f.price + 1000 - f.paidByKey[from]*4/5
 	delete(f.rows, from)
 	delete(f.paidByKey, from)
 	f.rows[to] = quarterRow{Street: c.Street, Lot: c.Lot, Owner: c.ID, Name: r.Name, At: r.At}
