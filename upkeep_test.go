@@ -9,9 +9,9 @@ import (
 	"time"
 )
 
-// Lane upkeep (Austin 2026-12-17): a cleanup each scheduled morning (upkeep.go; the game's js/upkeep.js). Saturday a
-// restored tower in turn, Mon/Wed/Fri/Sun a street, Tue & Thu rest days; the featured project for everyone; nothing
-// new while the featured project is unfinished; sized and capped as a tower restoration's stage.
+// Lane upkeep (Austin 2026-12-17): a cleanup each morning (upkeep.go; the game's js/upkeep.js). Saturday a restored
+// tower in turn (3 stages, 15% cap), Sunday to Friday a street (2 stages 6 hours apart, 8% cap); the featured
+// project for everyone; nothing new while the featured project is unfinished.
 
 // upkeepWorld is the live world of 2026-12-17: every street project built, Gregarious Towers restored, nothing featured.
 func upkeepWorld(t *testing.T, path string, at time.Time) *projRig {
@@ -97,12 +97,41 @@ func TestUpkeepJobsAreInTheTableAndIdle(t *testing.T) {
 				t.Fatalf("%s stage %d base cost %d, want a tower stage's (about 2,700-3,100)", id, ph+1, cost)
 			}
 		}
-		if f := r.m.capFractionFor(j); f != projectTowerCapFraction {
-			t.Fatalf("%s capped at %v, want the towers' %v", id, f, projectTowerCapFraction)
+		wantCap := projectTowerCapFraction
+		if j.Upkeep == "street" {
+			wantCap = projectStreetUpkeepCapFraction
+		}
+		if f := r.m.capFractionFor(j); f != wantCap {
+			t.Fatalf("%s capped at %v, want %v", id, f, wantCap)
 		}
 	}
 	if j := r.m.t.Jobs["clean-gregarious"]; j.Upkeep != "tower" || j.Of != "gregarious" || len(j.Phases) != 3 || j.Phases[1].Delay != 28800 {
 		t.Fatalf("the tower cleanup: %+v", j)
+	}
+	if j := r.m.t.Jobs["clean-s01"]; j.Upkeep != "street" || len(j.Phases) != 2 || j.Phases[0].Delay != 0 || j.Phases[1].Delay != 21600 {
+		t.Fatalf("the street cleanup: %+v", j)
+	}
+	// Street cleanup cap check (8%): phase 1 us5 earth (need=150) -> capMax=12; phase 2 us10 loam (need=50) -> capMax=4.
+	streetJob := r.m.t.Jobs["clean-s01"]
+	clsS1, _ := r.m.t.class(streetJob, 0)
+	var us5 projReq
+	for _, q := range clsS1.Reqs {
+		if q.ID == "us5" {
+			us5 = q
+		}
+	}
+	if capMax, _, _, active := r.m.reqCap("clean-s01", streetJob, &projRow{Phase: 0}, us5, 10, r.now.UnixMilli()); !active || capMax != 12 {
+		t.Fatalf("street phase 1 us5 cap: active=%v capMax=%d, want active=true capMax=12", active, capMax)
+	}
+	clsS2, _ := r.m.t.class(streetJob, 1)
+	var us10 projReq
+	for _, q := range clsS2.Reqs {
+		if q.ID == "us10" {
+			us10 = q
+		}
+	}
+	if capMax, _, _, active := r.m.reqCap("clean-s01", streetJob, &projRow{Phase: 1}, us10, 10, r.now.UnixMilli()); !active || capMax != 4 {
+		t.Fatalf("street phase 2 us10 cap: active=%v capMax=%d, want active=true capMax=4", active, capMax)
 	}
 	// Tower phase 3 Fortifying Gruel (up15): need=4 online (>= projectCapMinNeed), capped at 1 per player under 15% tower cap.
 	towerJob := r.m.t.Jobs["clean-gregarious"]
@@ -206,11 +235,11 @@ func TestUpkeepWaitsWhileTheFeaturedProjectIsUnfinished(t *testing.T) {
 	if built := kinds(drain(ada), "project_built"); len(built) == 0 || built[0]["job"] != first {
 		t.Fatalf("everyone hears it built: %v", built)
 	}
-	// Wednesday (skipping Tuesday rest day): a fresh street (not the one just cleaned: two weeks between).
-	r.wakeAt(eastern(2026, 12, 23, 9, 0))
+	// Next morning (Tuesday): a fresh street (not the one just cleaned: two weeks between).
+	r.wakeAt(eastern(2026, 12, 22, 9, 0))
 	next := r.m.upkeepRunning()
 	if next == "" || next == first || r.m.t.Jobs[next].Upkeep != "street" {
-		t.Fatalf("Wednesday's cleanup: %q after %q", next, first)
+		t.Fatalf("Tuesday's cleanup: %q after %q", next, first)
 	}
 	// Some other project featured and unfinished (an administrator's street, a restoration): the morning waits too.
 	r.finishFeatured(ada)
@@ -261,8 +290,8 @@ func TestUpkeepStreetsDoNotRepeatWithinTwoWeeks(t *testing.T) {
 	ada := r.player(50, "Ada", "GOTHER")
 	seen := map[string]bool{}
 	day := eastern(2026, 12, 20, 9, 0)
-	for i := 0; i < 8; i++ { // two weeks of Mon/Wed/Fri/Sun street cleanups
-		for day.Weekday() == time.Saturday || upkeepRestDay(day.Weekday()) {
+	for i := 0; i < 12; i++ { // two weeks of Sun-Fri street cleanups (6 per week)
+		if day.Weekday() == time.Saturday {
 			day = day.AddDate(0, 0, 1)
 		}
 		r.wakeAt(day)
@@ -395,15 +424,15 @@ func TestUpkeepMorningTimerFiresWithZeroConnections(t *testing.T) {
 		t.Fatalf("cleanup not featured after timer fire: %+v", r.m.st.Featured)
 	}
 
-	// Reboot between 9 AM and 3 PM on the next scheduled day (Friday, skipping Thursday rest day) with 0 connections: cleanup starts on boot, so the very first hello carries it.
+	// Reboot between 9 AM and 3 PM the next morning (Thursday) with 0 connections: cleanup starts on boot, so the very first hello carries it.
 	ada := r.player(70, "Ada", "GOTHER")
 	r.finishFeatured(ada)
 	r.m.save()
 	flushStateWrites(path)
-	r2 := newProjRig(t, path, newFakeProjectLedger(), eastern(2026, 12, 18, 10, 0)) // Friday 10 AM Eastern
+	r2 := newProjRig(t, path, newFakeProjectLedger(), eastern(2026, 12, 17, 10, 0)) // Thursday 10 AM Eastern
 	next := r2.m.upkeepRunning()
 	if next == "" || next == id {
-		t.Fatalf("reboot at 10 AM did not start Friday's cleanup on boot: %q (prev %q, note=%q)", next, id, r2.m.upkeep().Note)
+		t.Fatalf("reboot at 10 AM did not start Thursday's cleanup on boot: %q (prev %q, note=%q)", next, id, r2.m.upkeep().Note)
 	}
 	bo := r2.hub.Connect(Claims{Sub: 71, Name: "Bo"})
 	hellos := kinds(drain(bo), "hello")
@@ -489,85 +518,57 @@ func TestUpkeepForceSwitchMidGiveReturnsLedgerItemsAndProtectsShutRow(t *testing
 	}
 }
 
-func TestUpkeepRestDaysSkipTueThuAndClearFinishedPrior(t *testing.T) {
+func TestUpkeepRunsEveryDayIncludingTueAndThu(t *testing.T) {
 	r := upkeepWorld(t, "", eastern(2026, 12, 21, 8, 0)) // Monday
 	ada := r.player(90, "Ada", "GOTHER")
 	drain(ada)
 
-	// Monday 9 AM ET: starts a street cleanup, players finish it.
+	// Monday 9 AM ET: starts a street cleanup; next scheduled morning is Tuesday 9 AM ET.
 	r.wakeAt(eastern(2026, 12, 21, 9, 0))
 	mon := r.m.upkeepRunning()
 	if mon == "" || r.m.t.Jobs[mon].Upkeep != "street" {
 		t.Fatalf("Monday should start a street cleanup: %q", mon)
 	}
-	// Next scheduled morning after Monday 9 AM is Wednesday 9 AM (skipping Tuesday).
-	wantWed := eastern(2026, 12, 23, 9, 0).UnixMilli()
-	if got := r.m.upkeepNextMorning(); got != wantWed {
-		t.Fatalf("Monday next scheduled morning = %d, want Wednesday %d", got, wantWed)
+	wantTue := eastern(2026, 12, 22, 9, 0).UnixMilli()
+	if got := r.m.upkeepNextMorning(); got != wantTue {
+		t.Fatalf("Monday next scheduled morning = %d, want Tuesday %d", got, wantTue)
 	}
 	r.finishFeatured(ada)
 	drain(ada)
 
-	// Tuesday 9 AM ET (rest day): does NOT start a new cleanup, clears finished Monday job, broadcasts upkeep="".
+	// Tuesday 9 AM ET: starts a fresh street cleanup (no rest day).
 	r.wakeAt(eastern(2026, 12, 22, 9, 0))
-	if r.m.upkeepRunning() != "" {
-		t.Fatalf("Tuesday should clear finished Monday cleanup, still got %q", r.m.upkeepRunning())
-	}
-	if r.m.upkeep().Note != "rest day" {
-		t.Fatalf("Tuesday note = %q, want \"rest day\"", r.m.upkeep().Note)
-	}
-	if r.m.st.Featured != nil {
-		t.Fatalf("Tuesday should have nothing featured: %+v", r.m.st.Featured)
-	}
-	if up := kinds(drain(ada), "upkeep"); len(up) != 1 || up[0]["job"] != "" {
-		t.Fatalf("Tuesday should broadcast upkeep job=\"\": %v", up)
-	}
-
-	// Admin manual start still works on a rest day if wanted.
-	code, out := callService(t, adminUpkeep, r.hub, map[string]any{"op": "start", "job": "clean-s05"})
-	if code != 200 || out["job"] != "clean-s05" {
-		t.Fatalf("admin manual start on Tuesday: %d %v", code, out)
+	tue := r.m.upkeepRunning()
+	if tue == "" || tue == mon || r.m.t.Jobs[tue].Upkeep != "street" {
+		t.Fatalf("Tuesday should start a fresh street cleanup: %q (after %q)", tue, mon)
 	}
 	r.finishFeatured(ada)
 	drain(ada)
 
-	// Wednesday 9 AM ET: resumes cleanly with a fresh street cleanup.
+	// Wednesday 9 AM ET: starts a fresh street cleanup; next scheduled morning is Thursday 9 AM ET.
 	r.wakeAt(eastern(2026, 12, 23, 9, 0))
 	wed := r.m.upkeepRunning()
-	if wed == "" || wed == mon || wed == "clean-s05" || r.m.t.Jobs[wed].Upkeep != "street" {
-		t.Fatalf("Wednesday should resume cleanly with a fresh street: %q", wed)
+	if wed == "" || wed == mon || wed == tue || r.m.t.Jobs[wed].Upkeep != "street" {
+		t.Fatalf("Wednesday should start a fresh street cleanup: %q", wed)
 	}
-	// Next scheduled morning after Wednesday 9 AM is Friday 9 AM (skipping Thursday).
-	wantFri := eastern(2026, 12, 25, 9, 0).UnixMilli()
-	if got := r.m.upkeepNextMorning(); got != wantFri {
-		t.Fatalf("Wednesday next scheduled morning = %d, want Friday %d", got, wantFri)
+	wantThu := eastern(2026, 12, 24, 9, 0).UnixMilli()
+	if got := r.m.upkeepNextMorning(); got != wantThu {
+		t.Fatalf("Wednesday next scheduled morning = %d, want Thursday %d", got, wantThu)
 	}
-
-	// Thursday 9 AM ET (rest day) while Wednesday is FINISHED: clears Wednesday's job and broadcasts upkeep="".
 	r.finishFeatured(ada)
 	drain(ada)
+
+	// Thursday 9 AM ET: starts a fresh street cleanup (no rest day).
 	r.wakeAt(eastern(2026, 12, 24, 9, 0))
-	if r.m.upkeepRunning() != "" || r.m.upkeep().Note != "rest day" {
-		t.Fatalf("Thursday should clear finished Wednesday cleanup: job=%q note=%q", r.m.upkeepRunning(), r.m.upkeep().Note)
-	}
-	if up := kinds(drain(ada), "upkeep"); len(up) != 1 || up[0]["job"] != "" {
-		t.Fatalf("Thursday should broadcast upkeep job=\"\": %v", up)
+	thu := r.m.upkeepRunning()
+	if thu == "" || thu == mon || thu == tue || thu == wed || r.m.t.Jobs[thu].Upkeep != "street" {
+		t.Fatalf("Thursday should start a fresh street cleanup: %q", thu)
 	}
 
-	// Friday 9 AM ET: resumes cleanly.
+	// Unfinished cleanup still blocks the next morning (Friday waits until Thursday finishes).
 	r.wakeAt(eastern(2026, 12, 25, 9, 0))
-	fri := r.m.upkeepRunning()
-	if fri == "" || fri == wed || r.m.t.Jobs[fri].Upkeep != "street" {
-		t.Fatalf("Friday should resume cleanly with a fresh street: %q", fri)
-	}
-
-	// Rest day with an UNFINISHED previous cleanup: does NOT clear u.Job so players can still finish it.
-	r2 := upkeepWorld(t, "", eastern(2026, 12, 23, 8, 0)) // Wednesday
-	r2.wakeAt(eastern(2026, 12, 23, 9, 0))
-	unfinished := r2.m.upkeepRunning()
-	r2.wakeAt(eastern(2026, 12, 24, 9, 0)) // Thursday while Wednesday is still unfinished
-	if r2.m.upkeepRunning() != unfinished {
-		t.Fatalf("Thursday cleared an UNFINISHED cleanup: got %q, want %q", r2.m.upkeepRunning(), unfinished)
+	if r.m.upkeepRunning() != thu || !strings.HasPrefix(r.m.upkeep().Note, "waits") {
+		t.Fatalf("Friday should wait while Thursday is unfinished: job=%q note=%q", r.m.upkeepRunning(), r.m.upkeep().Note)
 	}
 }
 
@@ -576,6 +577,7 @@ func TestUpkeepMinimumContributionFloor(t *testing.T) {
 	r.m.st.Upkeep = &upkeepState{Day: "2026-12-16"}
 	r.m.capFrac = 0
 	r.m.towerCapFrac = 0
+	r.m.streetUpkeepCapFrac = 0
 	if code, _ := callService(t, adminUpkeep, r.hub, map[string]any{"op": "start", "job": "clean-s05"}); code != 200 {
 		t.Fatalf("start clean-s05: %d", code)
 	}
@@ -592,7 +594,10 @@ func TestUpkeepMinimumContributionFloor(t *testing.T) {
 	r.do(driveBy, map[string]any{"t": "project_give", "job": "clean-s05", "req": "us5", "n": 1})
 	r.do(under, map[string]any{"t": "project_give", "job": "clean-s05", "req": "us5", "n": 24})
 	r.do(helper, map[string]any{"t": "project_give", "job": "clean-s05", "req": "us5", "n": 25})
-	r.finishFeatured(finisher)
+	// Finish phase 1 only (finisher completes phase 1; all four players receive phase 1 rewards).
+	r.hub.mu.Lock()
+	r.m.featuredDev(finisher, []byte(`{"finish":true}`))
+	r.hub.mu.Unlock()
 
 	rewardOf := func(cl *Client) map[string]any {
 		t.Helper()

@@ -130,10 +130,11 @@ const (
 	projectLeadSize    = 3  // locations/location.js getLoadingInfo 3209: the loading card's top 3 of an upgrade
 	projectMaxN        = 1_000_000
 	projectMaxID       = 40
-	projectCapFraction      = 0.25           // Call #4: max 25% per player per requirement in each phase
-	projectTowerCapFraction = 0.15           // Tower restorations: max 15% per player per requirement (7+ players per phase)
-	projectCapMinNeed       = 4              // requirements smaller than 4 stay uncapped
-	projectCapWindow        = 12 * time.Hour // cap lifts automatically 12 hours after a phase opens
+	projectCapFraction             = 0.25           // Call #4: max 25% per player per requirement in each phase
+	projectTowerCapFraction        = 0.15           // Tower restorations & tower cleanups: max 15% per player per requirement (7+ players per phase)
+	projectStreetUpkeepCapFraction = 0.08           // Street cleanups: max 8% per player per requirement (13+ players per phase)
+	projectCapMinNeed              = 4              // requirements smaller than 4 stay uncapped
+	projectCapWindow               = 12 * time.Hour // cap lifts automatically 12 hours after a phase opens
 )
 
 // Words players read: js/street-jobs.js (the solo board's), main.js where marked, or ours.
@@ -478,11 +479,12 @@ type projects struct {
 	// The cleanups' next morning (upkeep.go).
 	upkeepTimer func() bool
 	// Call #4: per-player contribution cap per requirement in each phase on community street projects.
-	// Production default: 0.25 (25%) for community projects, 0.15 (15%) for tower restorations, for 12 hours
-	// after the phase opens. Setting capFrac <= 0 disables both.
-	capFrac      float64
-	towerCapFrac float64
-	capWindow    time.Duration
+	// Production default: 0.25 (25%) for community projects, 0.15 (15%) for tower restorations/cleanups,
+	// and 0.08 (8%) for daily street cleanups, for 12 hours after the phase opens. Setting capFrac <= 0 disables all.
+	capFrac             float64
+	towerCapFrac        float64
+	streetUpkeepCapFrac float64
+	capWindow           time.Duration
 	saveAt       bool
 	saveStop     func() bool
 }
@@ -532,7 +534,7 @@ func newProjectsWith(h *Hub, t projTable, path string) *projects {
 	m := &projects{h: h, t: t, offer: map[string][]string{}, upJobs: map[string][]string{}, st: newProjState(), path: path,
 		boot: strconv.FormatInt(h.Now().UnixMilli(), 36), spawn: func(fn func()) { go fn() }, rng: rand.Float64,
 		workAt: map[int64]time.Time{}, giveAt: map[int64]time.Time{}, secret: homesSecretForTest,
-		capFrac: projectCapFraction, towerCapFrac: projectTowerCapFraction, capWindow: projectCapWindow}
+		capFrac: projectCapFraction, towerCapFrac: projectTowerCapFraction, streetUpkeepCapFrac: projectStreetUpkeepCapFraction, capWindow: projectCapWindow}
 	m.pace = newOwedPacer(h, m.owedItems)
 	ids := make([]string, 0, len(t.Jobs))
 	for id := range t.Jobs {
@@ -1068,13 +1070,15 @@ func (m *projects) playerHeldForReq(jobID string, phase int, reqID string, playe
 }
 
 // capFractionFor returns the active per-player share fraction for job (0 disables the cap).
-// Tower restorations use towerCapFrac (15%) so more players can participate across each phase;
-// regular community street projects use capFrac (25%).
+// Daily street cleanups use streetUpkeepCapFrac (8%) so 13+ players share each phase;
+// tower restorations and tower cleanups use towerCapFrac (15%); regular community projects use capFrac (25%).
 func (m *projects) capFractionFor(job projJob) float64 {
 	if m.capFrac <= 0 || m.capFrac >= 1 {
 		return 0
 	}
-	// Lane upkeep: a cleanup is sized as a tower restoration's stage, and capped as one (Austin 2026-12-17).
+	if job.Kind == "upkeep" && job.Upkeep == "street" && m.streetUpkeepCapFrac > 0 && m.streetUpkeepCapFrac < 1 {
+		return m.streetUpkeepCapFrac
+	}
 	if (job.Tower != "" || job.Kind == "upkeep") && m.towerCapFrac > 0 && m.towerCapFrac < 1 {
 		return m.towerCapFrac
 	}

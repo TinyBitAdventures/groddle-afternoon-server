@@ -14,18 +14,18 @@ package main
 //     restoration (projects.shut). Only one runs at a time (state Upkeep.Job); once finished it stays the one shown
 //     (its board says Finished, the game draws no dirt) until the next is started.
 //   - Each morning at 9 AM Eastern (upkeepHour; a restart later that morning, up to upkeepLate, still starts the
-//     day's) the day's cleanup starts on Mon, Wed, Fri, Sat (a tower) and Sun, unless the featured project is
-//     unfinished (any project: the last cleanup, a tower restoration, a street) or an administrator paused the
-//     schedule. Tuesday and Thursday are rest days (no automatic cleanup; any finished previous day's cleanup is
-//     cleared at 9 AM Eastern so there is no leftover banner or dirt, while an admin can still start one manually).
-//     Saturday is a tower's: the restored towers in turn (Upkeep.Tower, the one cleaned last). Mon, Wed, Fri and
-//     Sun pick a street at random among those not cleaned in the last two weeks (upkeepStreetGap), on an open road.
+//     day's) the day's cleanup starts every day (Saturday a tower, Sunday to Friday a street), unless the featured
+//     project is unfinished (any project: the last cleanup, a tower restoration, a street) or an administrator
+//     paused the schedule. Saturday is a tower's: the restored towers in turn (Upkeep.Tower, the one cleaned last).
+//     Sunday to Friday pick a street at random among those not cleaned in the last two weeks (upkeepStreetGap), on
+//     an open road.
 //   - Starting one clears its row (each run is a fresh project: its contributions, shares and rewards), makes it
 //     the featured project (By "upkeep", kept as an administrator's choice is until it is built) with Global's
 //     line, and tells everyone online ({"t":"upkeep","job":id}; the hello carries "upkeep").
 //   - Size (Austin: "in scale to the current tower project"): the table's amounts are a tower restoration's stage
-//     size at divisor 10, and the share cap is the towers' 15% (capFractionFor), so about seven players fill a
-//     stage before the cap lifts after 12 hours. A tower's three stages are 8 hours apart, as its restoration's.
+//     size at divisor 10. Tower cleanups use the towers' 15% share cap (~7 players a stage, 3 stages 8 hours apart);
+//     street cleanups use a tighter 8% share cap (~13 players a stage, 2 stages 6 hours apart) before the cap lifts
+//     after 12 hours.
 //   - Finished: no road opens and no street rests; Global thanks everyone (builtText) and the featured slot goes
 //     back to the rule (nothing, while every street is built) until the next morning.
 //
@@ -133,11 +133,6 @@ func (m *projects) registerUpkeep(r *Registry) {
 	m.h.mu.Unlock()
 }
 
-// upkeepRestDay: Tuesday and Thursday are rest days (no automatic cleanup).
-func upkeepRestDay(wd time.Weekday) bool {
-	return wd == time.Tuesday || wd == time.Thursday
-}
-
 // upkeepMorning is the morning of `now` (9 AM Eastern) and its day key.
 func upkeepMorning(now time.Time) (time.Time, string) {
 	e := now.In(upkeepZone)
@@ -151,13 +146,10 @@ func (m *projects) upkeepWake() {
 	u := m.upkeep()
 	if !now.Before(morning) && u.Day != day {
 		u.Day = day
-		wd := now.In(upkeepZone).Weekday()
-		if upkeepRestDay(wd) {
-			m.upkeepMorningRun(wd)
-		} else if now.In(upkeepZone).Hour() >= upkeepLate {
+		if now.In(upkeepZone).Hour() >= upkeepLate {
 			u.Note = "missed: the server was not running this morning"
 		} else {
-			m.upkeepMorningRun(wd)
+			m.upkeepMorningRun(now.In(upkeepZone).Weekday())
 		}
 		m.save()
 	}
@@ -182,22 +174,9 @@ func (m *projects) upkeepBlocked() string {
 	return ""
 }
 
-// upkeepMorningRun starts the day's cleanup (Saturday a tower, Mon/Wed/Fri/Sun a street, Tue/Thu rest day), or notes why not.
+// upkeepMorningRun starts the day's cleanup (Saturday a tower, Sunday to Friday a street), or notes why not.
 func (m *projects) upkeepMorningRun(wd time.Weekday) {
 	u := m.upkeep()
-	if upkeepRestDay(wd) {
-		if u.Job != "" {
-			if r := m.st.Jobs[u.Job]; r != nil && r.Done > 0 {
-				was := u.Job
-				u.Job, u.Since = "", 0
-				m.toAll(map[string]any{"t": "upkeep", "job": ""})
-				m.broadcast(was) // its board's street hears it is gone
-			}
-		}
-		u.Note = "rest day"
-		log.Printf("upkeep: %s is a rest day, no cleanup this morning", wd)
-		return
-	}
 	if u.Paused {
 		u.Note = "paused"
 		log.Printf("upkeep: paused, no cleanup this morning")
@@ -321,14 +300,11 @@ func (m *projects) upkeepStart(id, by string) string {
 	return "ok"
 }
 
-// upkeepNextMorning is the next scheduled cleanup morning (9 AM Eastern, skipping Tue/Thu rest days) after now (ms).
+// upkeepNextMorning is the next scheduled cleanup morning (9 AM Eastern every day) after now (ms).
 func (m *projects) upkeepNextMorning() int64 {
 	now := m.h.Now()
 	morning, _ := upkeepMorning(now)
 	if !now.Before(morning) {
-		morning = time.Date(morning.Year(), morning.Month(), morning.Day()+1, upkeepHour, 0, 0, 0, upkeepZone)
-	}
-	for upkeepRestDay(morning.Weekday()) {
 		morning = time.Date(morning.Year(), morning.Month(), morning.Day()+1, upkeepHour, 0, 0, 0, upkeepZone)
 	}
 	return morning.UnixMilli()
