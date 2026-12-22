@@ -101,6 +101,8 @@ var deliveries = map[string]delivery{
 	"chat_deleted":           {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"chat_edited":            {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"chat_purged":            {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
+	"colors":                 {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
+	"colors_state":           {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"cone":                   {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"crown_challenged":       {deliverGame, "a step of a game under way, to those in it; a racer who drops has the module's grace to come back, and the end is owed (race_end) or acked (crown_reward, mayhem_reward)", ""},
 	"crown_countdown":        {deliverGame, "a step of a game under way, to those in it; a racer who drops has the module's grace to come back, and the end is owed (race_end) or acked (crown_reward, mayhem_reward)", ""},
