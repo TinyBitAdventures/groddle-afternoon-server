@@ -397,6 +397,7 @@ var deliveries = map[string]delivery{
 	"project_world":          {deliverAnswer, "the answer to this socket's own request, decided in the same moment in the hub: a page that lost its socket asks again (or the act did nothing)", ""},
 	"quarter_claimed":        {deliverOwed, "a settled Quarter claim: the currants the ledger took, applied once by op (a refusal is a plain answer)", "a refusal changed nothing: a plain answer"},
 	"quarter_lots":           {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
+	"quarter_moved":          {deliverOwed, "a settled move of house: the currants the ledger took or put back, applied once by op (a refusal is a plain answer)", "a refusal changed nothing: a plain answer"},
 	"quarter_released":       {deliverOwed, "a settled give-up: the currants the ledger put back, applied once by op (a refusal is a plain answer)", "a refusal changed nothing: a plain answer"},
 	"quoin_back":             {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"quoin_got":              {deliverAnswer, "the answer to this socket's own request, decided in the same moment in the hub: a page that lost its socket asks again (or the act did nothing)", ""},

@@ -37,6 +37,8 @@ package main
 //	{"t":"quarter_claim","lot":1105}   on the block, a lot it has
 //	{"t":"quarter_release","kind"?:"lot"|"apartment"|"treehouse"}   the sender's home of that kind, wherever it is
 //	                                   (no kind: the kind of the block the sender stands on, else the only home held)
+//	{"t":"quarter_move","lot":1115,"fromStreet":"GQR…","fromLot":1105}   on the block, a free lot it has, and the sender's
+//	                                   home to move there from (moving house, Austin 2026-12-21: moveFrame)
 //	{"t":"treehouse_listing"}          the treehouse listing (treehouse_listing.go)
 //
 // Server to client:
@@ -44,6 +46,8 @@ package main
 //	{"t":"quarter_lots","street":"GQR…","lots":[{"lot":1105,"owner":{"id":7,"name":"Ada"}}]}   after each join of a block, and to the block after each change
 //	{"t":"quarter_claimed","op":"quarter-…","lot":1105,"status":"settled"|"refused","why":"lot|taken|have|currants|no_home|newxp|busy|off","text":"…","currants":4000}
 //	{"t":"quarter_released","op":"quarter-…","lot":1105,"status":"settled"|"refused","why":"none|which|busy|off","text":"…","currants":3200}
+//	{"t":"quarter_moved","op":"quarter-…","street":"GQR…","lot":1115,"fromStreet":"GQR…","fromLot":1105,"status":"settled"|"refused","why":"lot|closed|taken|none|shape|currants|no_home|newxp|busy|off","text":"…","currants":800}
+//	                                   (currants: what the move cost; below 0, what it brought back)
 //	{"t":"treehouse_listing","day":D,"listed":[{"street":"GTRDW…","lot":1105}],"sold":[…],"endsIn":ms}   asked, on joining a
 //	                                   treehouse block, and to every treehouse block after a treehouse lot's owner changes
 //
@@ -79,6 +83,7 @@ const (
 	ledgerRouteQuarterLots    = "/groddle/v1/ledger/quarter/lots"
 	ledgerRouteQuarterClaim   = "/groddle/v1/ledger/quarter/claim"
 	ledgerRouteQuarterRelease = "/groddle/v1/ledger/quarter/release"
+	ledgerRouteQuarterMove    = "/groddle/v1/ledger/quarter/move"
 
 	quarterLoadRetry = 15 * time.Second
 	quarterBurst     = 4
@@ -145,6 +150,9 @@ type quarterCall struct {
 	Street string `json:"street,omitempty"`
 	Lot    int    `json:"lot,omitempty"`
 	Kind   string `json:"kind,omitempty"` // a give-up: the kind given up
+	// A move: the home moved out of.
+	FromStreet string `json:"fromStreet,omitempty"`
+	FromLot    int    `json:"fromLot,omitempty"`
 }
 
 // quarterAnswer is the site's word. Status "" means no answer came.
@@ -162,6 +170,7 @@ type quarterAnswer struct {
 type quarterSite interface {
 	quarterClaim(c quarterCall) quarterAnswer
 	quarterRelease(c quarterCall) quarterAnswer
+	quarterMove(c quarterCall) quarterAnswer
 	quarterLoad() ([]quarterRow, error)
 }
 
@@ -190,6 +199,10 @@ func (l *httpLedger) quarterClaim(c quarterCall) quarterAnswer {
 
 func (l *httpLedger) quarterRelease(c quarterCall) quarterAnswer {
 	return l.quarterAsk(ledgerRouteQuarterRelease, c)
+}
+
+func (l *httpLedger) quarterMove(c quarterCall) quarterAnswer {
+	return l.quarterAsk(ledgerRouteQuarterMove, c)
 }
 
 func (l *httpLedger) quarterLoad() ([]quarterRow, error) {
@@ -253,6 +266,7 @@ func newQuarter(h *Hub) Module {
 func (m *quarter) Register(r *Registry) {
 	r.Handle("quarter_claim", m.claimFrame)
 	r.Handle("quarter_release", m.releaseFrame)
+	r.Handle("quarter_move", m.moveFrame)
 	r.Handle("treehouse_listing", m.listingFrame)
 	r.OnJoin(m.sendLots)
 	r.OnDisconnect(func(cl *Client) { delete(m.rates, cl.ID()) })
@@ -662,6 +676,68 @@ func (m *quarter) releaseFrame(cl *Client, frame json.RawMessage) {
 	})
 }
 
+// moveFrame moves the sender's home at (fromStreet, fromLot) to a free lot on the block they stand on
+// (Austin 2026-12-21: moving house with everything in it left as it is). The site swaps the address in one
+// step, so the home is never given up here: no apartmentGone, no keys taken back. Which homes fit each
+// other (a tower's apartment, a Bottletree's) is the site's to say ("shape").
+func (m *quarter) moveFrame(cl *Client, frame json.RawMessage) {
+	if !m.allow(cl) {
+		return
+	}
+	var msg struct {
+		Lot        int    `json:"lot"`
+		FromStreet string `json:"fromStreet"`
+		FromLot    int    `json:"fromLot"`
+	}
+	_ = json.Unmarshal(frame, &msg)
+	street, id := cl.Street(), cl.ID()
+	refuse := func(why, text string) { m.answer(cl, "quarter_moved", "", msg.Lot, "refused", why, text) }
+	if m.site == nil || !m.loaded {
+		refuse("off", "")
+		if m.site != nil {
+			m.load()
+		}
+		return
+	}
+	if _, busy := m.asking[id]; busy {
+		refuse("busy", "")
+		return
+	}
+	if why := m.judgeClaim(id, street, msg.Lot); why != "" {
+		text := ""
+		if why == "closed" {
+			text = m.closedText(street)
+		}
+		refuse(why, text)
+		return
+	}
+	if m.lots[street][msg.Lot] != nil {
+		refuse("taken", "") // their own other home
+		return
+	}
+	if h := m.lots[msg.FromStreet][msg.FromLot]; h == nil || h.owner != id {
+		refuse("none", "")
+		return
+	}
+	call := quarterCall{Op: "quarter-" + m.newID(), ID: id, Street: street, Lot: msg.Lot, FromStreet: msg.FromStreet, FromLot: msg.FromLot}
+	key := fmt.Sprintf("%s#%d", street, msg.Lot)
+	m.asking[id] = call.Op
+	m.claiming[key] = id
+	site := m.site
+	m.spawn(func() {
+		a := site.quarterMove(call)
+		m.h.After(0, func() {
+			if m.asking[id] == call.Op {
+				delete(m.asking, id)
+			}
+			if m.claiming[key] == id {
+				delete(m.claiming, key)
+			}
+			m.settle(id, "quarter_moved", call, a)
+		})
+	})
+}
+
 // releaseTarget resolves which holding a give-up gives up: an explicit (street, lot) when named,
 // else the single holding of the named kind, else the single holding of the block's kind the sender
 // stands on, else the only home held; multiple matches without (street, lot) are refused "which".
@@ -729,6 +805,10 @@ func (m *quarter) settle(id int64, kind string, call quarterCall, a quarterAnswe
 		// Settled at the site: owed until the page saves it (owe.go, R3), so a socket that dropped or
 		// was replaced while the site answered still moves the currants (the page applies them once by op).
 		msg := map[string]any{"op": call.Op, "lot": lot, "status": a.Status, "why": a.Why, "text": a.Text, "currants": a.Currants}
+		if kind == "quarter_moved" {
+			// Which home went where: a page that missed the answer tells it from the message alone.
+			msg["street"], msg["fromStreet"], msg["fromLot"] = call.Street, call.FromStreet, call.FromLot
+		}
 		m.h.OweLocked(id, kind, call.Op, msg)
 	} else if c := m.h.ClientLocked(id); c != nil {
 		m.answer(c, kind, call.Op, lot, a.Status, a.Why, a.Text, a.Currants)

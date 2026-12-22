@@ -19,6 +19,7 @@ type fakeQuarterSite struct {
 	noHome  map[int64]bool
 	claims  []quarterCall
 	frees   []quarterCall
+	moves   []quarterCall
 	loads   int
 	silent  bool
 	loadErr error
@@ -135,6 +136,34 @@ func (f *fakeQuarterSite) quarterRelease(c quarterCall) quarterAnswer {
 		}
 	}
 	return quarterAnswer{Status: "refused", Why: "none", Lots: f.table()}
+}
+
+// quarterMove swaps the address of the caller's row: the price less 80% of what the old one cost.
+func (f *fakeQuarterSite) quarterMove(c quarterCall) quarterAnswer {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.moves = append(f.moves, c)
+	if f.silent {
+		return quarterAnswer{}
+	}
+	from, to := fmt.Sprintf("%s#%d", c.FromStreet, c.FromLot), fmt.Sprintf("%s#%d", c.Street, c.Lot)
+	r, ok := f.rows[from]
+	if !ok || r.Owner != c.ID {
+		return quarterAnswer{Status: "refused", Why: "none", Lots: f.table()}
+	}
+	if _, held := f.rows[to]; held {
+		return quarterAnswer{Status: "refused", Why: "taken", Lots: f.table()}
+	}
+	if fakeKind(c.Street) != fakeKind(c.FromStreet) {
+		return quarterAnswer{Status: "refused", Why: "shape", Text: "Different rooms.", Lots: f.table()}
+	}
+	cost := f.price - f.paidByKey[from]*4/5
+	delete(f.rows, from)
+	delete(f.paidByKey, from)
+	f.rows[to] = quarterRow{Street: c.Street, Lot: c.Lot, Owner: c.ID, Name: r.Name, At: r.At}
+	f.paidByKey[to] = f.price
+	f.purses[c.ID] -= cost
+	return quarterAnswer{Status: "settled", Street: c.Street, Lot: c.Lot, Currants: cost, Lots: f.table()}
 }
 
 // fakeKind is a street's kind as the site reads it from the game's street JSON (quarter.style).

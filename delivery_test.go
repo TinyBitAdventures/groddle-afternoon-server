@@ -25,12 +25,12 @@ var deliveryDynamic = map[string][]string{
 	"buddies.go presence": {"buddy_online", "buddy_offline", "buddy_moved"},
 	"crowns.go stateJSON": {"crown_go", "crown_state", "crown_tag", "crown_lock"},
 	"mayhem.go stateJSON": {"mayhem_go", "mayhem_bump", "mayhem_state"},
-	"quarter.go answer":   {"quarter_claimed", "quarter_released"},
+	"quarter.go answer":   {"quarter_claimed", "quarter_moved", "quarter_released"},
 }
 
 // deliveryOwedDynamic: functions that owe a kind held in a variable, and the kinds they owe.
 var deliveryOwedDynamic = map[string][]string{
-	"quarter.go settle": {"quarter_claimed", "quarter_released"},
+	"quarter.go settle": {"quarter_claimed", "quarter_moved", "quarter_released"},
 }
 
 type sentKind struct {
