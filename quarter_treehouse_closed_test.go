@@ -18,7 +18,7 @@ func TestAClosedParentStreetClosesItsTreehouseBlock(t *testing.T) {
 	r.hub.provided["projects.locked"] = func(street string) bool { return closed && street == fairgower }
 
 	_, listed, _ := r.m.listing()
-	if len(listed) != 35 || hasSpot(listed, fl, 1125) || !hasSpot(listed, "GTRPP1100BLOCK1", 1125) {
+	if len(listed) != 42 || hasSpot(listed, fl, 1125) || !hasSpot(listed, "GTRPP1100BLOCK1", 1125) {
 		t.Fatalf("no Fairgower lot while the road is closed: %d %v", len(listed), listed)
 	}
 	ada := r.connect(7, "Ada")
@@ -36,7 +36,7 @@ func TestAClosedParentStreetClosesItsTreehouseBlock(t *testing.T) {
 
 	// Job 43 built: every lot is listed again and the claim goes to the site.
 	closed = false
-	if _, listed, _ = r.m.listing(); len(listed) != 42 || !hasSpot(listed, fl, 1125) {
+	if _, listed, _ = r.m.listing(); len(listed) != 49 || !hasSpot(listed, fl, 1125) {
 		t.Fatalf("every lot once built: %d", len(listed))
 	}
 	r.claim(ada, 1125)

@@ -14,6 +14,7 @@ var newTreehouseBlocks = map[string]string{
 	"GTRPP1100BLOCK1": "Pasha's Place Treehouses, 1100 block",
 	"GTRFL1100BLOCK1": "Fairgower Lane Treehouses, 1100 block",
 	"GTRTS1100BLOCK1": "Tii Street Treehouses, 1100 block",
+	"GTRVB1100BLOCK1": "Vuos Bosca Treehouses, 1100 block",
 }
 
 func TestTheOtherThreeTreehouseQuartersAreData(t *testing.T) {
@@ -36,8 +37,8 @@ func TestTheOtherThreeTreehouseQuartersAreData(t *testing.T) {
 	}
 	m := &quarter{data: d}
 	spots := m.treehouseSpots()
-	if len(spots) != 42 {
-		t.Fatalf("six blocks of seven: %d", len(spots))
+	if len(spots) != 49 {
+		t.Fatalf("seven blocks of seven: %d", len(spots))
 	}
 	for street := range newTreehouseBlocks {
 		if !hasSpot(spots, street, 1105) || !hasSpot(spots, street, 1165) {
@@ -57,7 +58,7 @@ func TestALotInANewQuarterSellsOnlineAndDoonWaysOwnersKeepTheirs(t *testing.T) {
 	owner := r.hub.provided["quarter.owner"].(func(string, int) int64)
 	heldOn := r.hub.provided["quarter.heldOn"].(func(string, int64) (int, string))
 	_, listed, _ := r.m.listing()
-	if len(listed) != 41 || hasSpot(listed, doon.Street, doon.Lot) || !hasSpot(listed, "GTRPP1100BLOCK1", 1125) {
+	if len(listed) != 48 || hasSpot(listed, doon.Street, doon.Lot) || !hasSpot(listed, "GTRPP1100BLOCK1", 1125) {
 		t.Fatalf("every free lot of every quarter: %v", listed)
 	}
 

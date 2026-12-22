@@ -43,9 +43,16 @@ func TestApartmentFloorsAreDataWithEightDoorsEach(t *testing.T) {
 	if d.Streets[aptGregarious2].Label != "Gregarious Towers, floor 2" || d.Streets[aptSabudana4].Label != "Sabudana Drama Towers, floor 4" {
 		t.Fatalf("labels: %q %q", d.Streets[aptGregarious2].Label, d.Streets[aptSabudana4].Label)
 	}
-	bog, ok := d.Streets["GQF0100000001"]
-	if !ok || bog.Kind != "apartment" || bog.Label != "Froughtful Villa Apartments" || bog.Parent != "GTJ103U2KJK1BLG" || len(bog.Lots) != 10 {
-		t.Fatalf("Froughtful Villa Apartments in data/quarters.json: ok=%v %+v", ok, bog)
+	for _, wantBog := range []struct{ tsid, label, parent string }{
+		{"GQF0100000001", "Froughtful Villa Apartments", "GTJ103U2KJK1BLG"},
+		{"GQF0200000001", "Amerran Villa Apartments", "GTJ11HQLJUV1R15"},
+		{"GQF0300000001", "Oulanka Villa Apartments", "GIF10O20NQU1B2P"},
+		{"GQF0400000001", "Coci Villa Apartments", "GA9QOQAL96A2L2K"},
+	} {
+		bog, ok := d.Streets[wantBog.tsid]
+		if !ok || bog.Kind != "apartment" || bog.Label != wantBog.label || bog.Parent != wantBog.parent || len(bog.Lots) != 10 {
+			t.Fatalf("%s in data/quarters.json: ok=%v %+v", wantBog.label, ok, bog)
+		}
 	}
 }
 

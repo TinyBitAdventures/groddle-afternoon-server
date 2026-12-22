@@ -109,8 +109,8 @@ func TestStreetGateCountsFromTheGamesData(t *testing.T) {
 	for _, why := range streetRefused {
 		n[why]++
 	}
-	// tools/build-realtime-streets.mjs: 1520 streets (with treeq's three treehouse quarters, Isalan Interval Quarter's 1300 block, the four Apt Tree streets of report #1203, The Testers' Lab, Froughtful Villa Apartments, and the two Host an Event templates), 34 one-player instances and 10 held events, 5 quest rooms, 3 Tier-4 Weird Door lab rooms, no zone.
-	if len(streetIndex) != 1520 || n["template"] != 44 || n["quest"] != 5 || n["held"] != 0 || n["lab"] != 3 || len(partyTemplates) != 8 {
+	// tools/build-realtime-streets.mjs: 1524 streets (adding Amerran, Oulanka & Coci Villa Bog Apartments plus Vuos Bosca Treehouses), 34 one-player instances and 10 held events, 5 quest rooms, 3 Tier-4 Weird Door lab rooms, no zone.
+	if len(streetIndex) != 1524 || n["template"] != 44 || n["quest"] != 5 || n["held"] != 0 || n["lab"] != 3 || len(partyTemplates) != 8 {
 		t.Fatalf("index %d, refused %v, party templates %d", len(streetIndex), n, len(partyTemplates))
 	}
 	for _, tpl := range partyTemplates {
