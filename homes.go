@@ -1080,7 +1080,7 @@ func (m *homes) knock(cl *Client, frame json.RawMessage) {
 		m.refuse(cl, o, "knocks", homeTextKnockedTwice)
 		return
 	}
-	if owner == nil {
+	if owner == nil || m.h.OffLocked(o) {
 		m.h.signalKnockLocked(cl.ID(), cl.Name(), o, place, "offline")
 		m.refuse(cl, o, "offline", "The owner of this location ("+name+") is currently offline") // inc_houses.js:434
 		return

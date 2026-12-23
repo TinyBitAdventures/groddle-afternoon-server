@@ -335,7 +335,7 @@ func (m *summons) target(cl *Client, id int64) (to *Client, why, text string) {
 		return nil, "self", summonTextSelf
 	}
 	to = m.h.ClientLocked(id)
-	if to == nil {
+	if to == nil || m.h.OffLocked(id) {
 		return nil, "offline", summonTextOffline
 	}
 	if blockedBetween(m.h, cl.ID(), id) {

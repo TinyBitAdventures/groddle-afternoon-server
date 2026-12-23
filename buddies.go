@@ -614,13 +614,14 @@ func (m *buddies) disconnected(cl *Client) {
 	}
 	name := cl.Name()
 	went := m.h.Now()
+	wasOff := m.h.OffLocked(id)
 	m.away[id] = m.h.After(buddyGrace, func() {
 		delete(m.away, id)
 		if m.h.ClientLocked(id) != nil {
 			return
 		}
-		// player.js:248-252: the buddies hear you went offline.
-		loud := !m.h.OffLocked(id) && m.sayOffline(id, went)
+		// player.js:248-252: the buddies hear you went offline (#1761: stay silent if already hidden at disconnect).
+		loud := !wasOff && !m.h.OffLocked(id) && m.sayOffline(id, went)
 		msg := m.aloud(map[string]any{"t": "buddy_offline", "id": id, "name": name}, loud)
 		m.tellWatchers(id, msg, nil)
 		delete(m.live, id)

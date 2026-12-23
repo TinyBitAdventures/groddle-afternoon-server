@@ -157,10 +157,10 @@ func (h *Hub) ConnectWeb(c Claims) *Client {
 	}
 	cl.chatAt = h.now() // when it connected (the oldest tab goes first)
 	tabs[cl] = true
-	h.off[c.Sub] = c.Off
+	off := h.setOffLocked(c.Sub, c.Off, c.Iat)
 	h.inputAt[c.Sub] = h.now()
 	h.applyModClaimLocked(c.Sub, c.Mod, c.Iat) // moderation.go
-	h.queueLocked(cl, map[string]any{"t": "hello", "you": map[string]any{"id": cl.id, "name": cl.name}, "web": true, "off": c.Off, "halls": hallFeatures, "hallExtras": hallExtras && hallFeatures, "aptTowers": aptTowersOfHub(h), "upkeep": upkeepOfHub(h)})
+	h.queueLocked(cl, map[string]any{"t": "hello", "you": map[string]any{"id": cl.id, "name": cl.name}, "web": true, "off": off, "halls": hallFeatures, "hallExtras": hallExtras && hallFeatures, "aptTowers": aptTowersOfHub(h), "upkeep": upkeepOfHub(h)})
 	for _, fn := range h.onWeb {
 		fn(cl, "connect")
 	}
@@ -191,10 +191,25 @@ func (h *Hub) dropWebLocked(cl *Client) {
 	h.forgetIdleLocked(cl.id)
 }
 
+// setOffLocked applies a ticket's Appear offline claim unless a newer presence_hide call already won (#1761).
+func (h *Hub) setOffLocked(id int64, off bool, iat int64) bool {
+	if iat > 0 && h.offAt[id] > iat {
+		return h.off[id]
+	}
+	h.off[id] = off
+	if iat > 0 {
+		h.offAt[id] = iat
+	}
+	return off
+}
+
 // forgetIdleLocked drops a character's presence inputs once no socket of theirs is left.
 func (h *Hub) forgetIdleLocked(id int64) {
 	if h.clients[id] == nil && len(h.webs[id]) == 0 {
-		delete(h.off, id)
+		if h.offAt[id] == 0 || h.now().Unix()-h.offAt[id] > 120 {
+			delete(h.off, id)
+			delete(h.offAt, id)
+		}
 		delete(h.inputAt, id)
 	}
 }

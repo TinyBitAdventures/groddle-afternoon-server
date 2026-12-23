@@ -388,7 +388,12 @@ func presenceHideService(h *Hub, body []byte) (int, any) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	now := h.now().Unix()
+	if now > h.offAt[c.Player] {
+		h.offAt[c.Player] = now
+	}
 	if h.clients[c.Player] == nil && len(h.webs[c.Player]) == 0 {
+		h.off[c.Player] = *c.Off
 		return http.StatusOK, map[string]string{"status": "offline"} // the next ticket carries it
 	}
 	if h.off[c.Player] == *c.Off {

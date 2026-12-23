@@ -231,6 +231,7 @@ type Hub struct {
 	webs    map[int64]map[*Client]bool
 	onWeb   []func(cl *Client, event string)
 	off     map[int64]bool
+	offAt   map[int64]int64
 	inputAt map[int64]time.Time
 
 	// The cone of silence's word for Local chat: the newest signed one per character (G480).
@@ -277,7 +278,7 @@ func NewHub(now func() time.Time) *Hub {
 		now = time.Now
 	}
 	h := &Hub{now: now, clients: map[int64]*Client{}, streets: map[string]map[int64]*Client{}, logins: map[int64]int64{}, handlers: map[string]func(*Client, json.RawMessage){}, afterFunc: realAfter, provided: map[string]any{},
-		webs: map[int64]map[*Client]bool{}, off: map[int64]bool{}, inputAt: map[int64]time.Time{}, cones: map[int64]coneWord{}, rates: map[int64]*connRate{}}
+		webs: map[int64]map[*Client]bool{}, off: map[int64]bool{}, offAt: map[int64]int64{}, inputAt: map[int64]time.Time{}, cones: map[int64]coneWord{}, rates: map[int64]*connRate{}}
 	newOweBook(h).Register(&Registry{h: h}) // owe.go: results kept until the page acks them, for every module
 	for _, m := range modules {
 		m(h).Register(&Registry{h: h})
@@ -345,11 +346,11 @@ func (h *Hub) Connect(c Claims) *Client {
 		delete(h.logins, old.acct)
 	}
 	h.logins[cl.acct] = cl.id
-	h.off[c.Sub] = c.Off
+	off := h.setOffLocked(c.Sub, c.Off, c.Iat)
 	h.inputAt[c.Sub] = h.now()
 	h.setConeLocked(c.Sub, c.Cone, c.Iat)
 	h.applyModClaimLocked(c.Sub, c.Mod, c.Iat) // moderation.go
-	hello := map[string]any{"t": "hello", "you": map[string]any{"id": cl.id, "name": cl.name}, "off": c.Off, "wait": actAnswerWait().Milliseconds(), "look": true, "halls": hallFeatures, "hallExtras": hallExtras && hallFeatures, "aptTowers": aptTowersOfHub(h), "upkeep": upkeepOfHub(h)}
+	hello := map[string]any{"t": "hello", "you": map[string]any{"id": cl.id, "name": cl.name}, "off": off, "wait": actAnswerWait().Milliseconds(), "look": true, "halls": hallFeatures, "hallExtras": hallExtras && hallFeatures, "aptTowers": aptTowersOfHub(h), "upkeep": upkeepOfHub(h)}
 	if h.modConeLocked(c.Sub) {
 		hello["cone"] = true
 	}
