@@ -25,7 +25,7 @@ package main
 //
 //   - #1548 (Austin 2026-12-18) / I555 (Austin Option A, 2026-12-20): a member's share of the week's
 //     request is adaptively capped by active group size for the first 12 hours of the week (1 active:
-//     uncapped; 2: 65%; 3: 50%; 4: 40%; 5-7: 30%; 8+: 25%, matching projects.go projectCapWindow and
+//     uncapped; 2: 65%; 3: 50%; 4: 40%; 5-7: 30%; 8+: 15% (#1739/I735), matching projects.go projectCapWindow and
 //     projectCapMinNeed); then the cap lifts so even a partially inactive group can finish. Counted
 //     per character, as street projects count. A give or an act report past it is cut to what is left
 //     of the share; a give's part in flight with the ledger counts toward it, so two gives at once
@@ -870,7 +870,7 @@ func (m *hallGoals) given(group, week, id int64, name string, n int64, a ledgerA
 //   - 3 active:    50%
 //   - 4 active:    40%
 //   - 5-7 active:  30%
-//   - 8+ active:   25%
+//   - 8+ active:   15% (#1739 / I735, Austin Option A 2026-12-22)
 func hallGoalsCapPercent(active int64) int64 {
 	switch {
 	case active <= 1:
@@ -884,7 +884,7 @@ func hallGoalsCapPercent(active int64) int64 {
 	case active <= 7:
 		return 30
 	default:
-		return 25
+		return 15
 	}
 }
 

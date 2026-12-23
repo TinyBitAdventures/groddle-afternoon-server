@@ -28,9 +28,9 @@ func TestHallGoalsCapAdaptiveTiersI555(t *testing.T) {
 		{active: 5, wantPct: 30, capOn100: 30, capOn70: 21},
 		{active: 6, wantPct: 30, capOn100: 30, capOn70: 21},
 		{active: 7, wantPct: 30, capOn100: 30, capOn70: 21},
-		{active: 8, wantPct: 25, capOn100: 25, capOn70: 18},
-		{active: 10, wantPct: 25, capOn100: 25, capOn70: 18},
-		{active: 12, wantPct: 25, capOn100: 25, capOn70: 18},
+		{active: 8, wantPct: 15, capOn100: 15, capOn70: 11},
+		{active: 10, wantPct: 15, capOn100: 15, capOn70: 11},
+		{active: 12, wantPct: 15, capOn100: 15, capOn70: 11},
 	}
 
 	for _, tc := range cases {
