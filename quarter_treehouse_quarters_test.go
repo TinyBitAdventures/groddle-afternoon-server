@@ -28,17 +28,19 @@ func TestTheOtherThreeTreehouseQuartersAreData(t *testing.T) {
 			t.Fatalf("%s: seven lots 1105 .. 1165: %v", street, b.Lots)
 		}
 	}
-	// Doon Way's three blocks are as they were.
-	for i, n := range []int{1100, 1200, 1300} {
-		b := d.Streets[fmt.Sprintf("GTRDW%dBLOCK1", n)]
-		if b.Kind != "treehouse" || b.Label != fmt.Sprintf("Doon Way Treehouses, %d block", n) || len(b.Lots) != 7 || b.Lots[0] != 1105+100*i || b.Lots[6] != 1165+100*i {
-			t.Fatalf("Doon Way's %d block: %+v", n, b)
+	// Doon Way's three blocks are as they were, and Tii Street has three as well (#1687).
+	for id, name := range map[string]string{"DW": "Doon Way", "TS": "Tii Street"} {
+		for i, n := range []int{1100, 1200, 1300} {
+			b := d.Streets[fmt.Sprintf("GTR%s%dBLOCK1", id, n)]
+			if b.Kind != "treehouse" || b.Label != fmt.Sprintf("%s Treehouses, %d block", name, n) || len(b.Lots) != 7 || b.Lots[0] != 1105+100*i || b.Lots[6] != 1165+100*i {
+				t.Fatalf("%s's %d block: %+v", name, n, b)
+			}
 		}
 	}
 	m := &quarter{data: d}
 	spots := m.treehouseSpots()
-	if len(spots) != 49 {
-		t.Fatalf("seven blocks of seven: %d", len(spots))
+	if len(spots) != 63 {
+		t.Fatalf("nine blocks of seven: %d", len(spots))
 	}
 	for street := range newTreehouseBlocks {
 		if !hasSpot(spots, street, 1105) || !hasSpot(spots, street, 1165) {
@@ -58,7 +60,7 @@ func TestALotInANewQuarterSellsOnlineAndDoonWaysOwnersKeepTheirs(t *testing.T) {
 	owner := r.hub.provided["quarter.owner"].(func(string, int) int64)
 	heldOn := r.hub.provided["quarter.heldOn"].(func(string, int64, int) (int, string, int))
 	_, listed, _ := r.m.listing()
-	if len(listed) != 48 || hasSpot(listed, doon.Street, doon.Lot) || !hasSpot(listed, "GTRPP1100BLOCK1", 1125) {
+	if len(listed) != 62 || hasSpot(listed, doon.Street, doon.Lot) || !hasSpot(listed, "GTRPP1100BLOCK1", 1125) {
 		t.Fatalf("every free lot of every quarter: %v", listed)
 	}
 
