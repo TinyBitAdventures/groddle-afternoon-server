@@ -30,6 +30,7 @@ type fakeQuarterSite struct {
 	paid      map[int64]int
 	paidByKey map[string]int
 	bonus     map[int64]int // I502: extra bonus abode slots unlocked per player
+	rooms     bool          // R99: the site gives each apartment and treehouse a room (false: an older site)
 }
 
 func newFakeQuarterSite() *fakeQuarterSite {
@@ -43,6 +44,24 @@ func (f *fakeQuarterSite) table() []quarterRow {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Lot < out[j].Lot })
 	return out
+}
+
+// freeRoom is the smallest room number id has free for kind (0 from an older site, and for a lot).
+func (f *fakeQuarterSite) freeRoom(id int64, kind string) int {
+	if !f.rooms || kind == "lot" {
+		return 0
+	}
+	used := map[int]bool{}
+	for _, r := range f.rows {
+		if r.Owner == id && fakeKind(r.Street) == kind {
+			used[r.Room] = true
+		}
+	}
+	n := 0
+	for used[n] {
+		n++
+	}
+	return n
 }
 
 func (f *fakeQuarterSite) quarterClaim(c quarterCall) quarterAnswer {
@@ -84,13 +103,18 @@ func (f *fakeQuarterSite) quarterClaim(c quarterCall) quarterAnswer {
 	if f.noHome[c.ID] {
 		return quarterAnswer{Status: "refused", Why: "no_home", Lots: f.table()}
 	}
-	f.rows[key] = quarterRow{Street: c.Street, Lot: c.Lot, Owner: c.ID, Name: f.names[c.ID]}
+	f.rows[key] = quarterRow{Street: c.Street, Lot: c.Lot, Owner: c.ID, Name: f.names[c.ID], Room: f.freeRoom(c.ID, wantKind)}
 	if f.price > 0 {
 		f.purses[c.ID] -= f.price
 		f.paid[c.ID] = f.price
 		f.paidByKey[key] = f.price
 	}
-	return quarterAnswer{Status: "settled", Lot: c.Lot, Currants: f.price, Lots: f.table()}
+	a := quarterAnswer{Status: "settled", Lot: c.Lot, Currants: f.price, Lots: f.table()}
+	if f.rooms {
+		room := f.rows[key].Room
+		a.Room = &room
+	}
+	return a
 }
 
 func (f *fakeQuarterSite) quarterRelease(c quarterCall) quarterAnswer {
@@ -160,7 +184,7 @@ func (f *fakeQuarterSite) quarterMove(c quarterCall) quarterAnswer {
 	cost := f.price + 1000 - f.paidByKey[from]*4/5
 	delete(f.rows, from)
 	delete(f.paidByKey, from)
-	f.rows[to] = quarterRow{Street: c.Street, Lot: c.Lot, Owner: c.ID, Name: r.Name, At: r.At}
+	f.rows[to] = quarterRow{Street: c.Street, Lot: c.Lot, Owner: c.ID, Name: r.Name, At: r.At, Room: r.Room}
 	f.paidByKey[to] = f.price
 	f.purses[c.ID] -= cost
 	return quarterAnswer{Status: "settled", Street: c.Street, Lot: c.Lot, Currants: cost, Lots: f.table()}
@@ -800,7 +824,7 @@ func TestMultiAbodeBonusSlotsAndExactRelease(t *testing.T) {
 	site.bonus[7] = 1
 	gone := []int64{}
 	r := newQuarterRigWith(t, site, func(r *quarterRig) {
-		r.hub.provided["homes.apartmentGone"] = func(owner int64) { gone = append(gone, owner) }
+		r.hub.provided["homes.apartmentGone"] = func(owner int64, _ int, _ bool) { gone = append(gone, owner) }
 	})
 	ada := r.connect(7, "Ada")
 	owner := r.hub.provided["quarter.owner"].(func(string, int) int64)

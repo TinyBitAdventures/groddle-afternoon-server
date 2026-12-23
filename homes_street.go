@@ -306,8 +306,9 @@ func (m *homeStreet) refresh(cl *Client, frame json.RawMessage) {
 	// R5 (G1313): every floor of the house, where its visitors may stand now.
 	streets := append([]string{homeStreetPrefix + id}, houseStreets(cl.ID())...)
 	if msg.What == "yard" || msg.What == "home" || msg.What == "boxes" {
-		// #1258, #1314: the owner's treehouse and apartment share yard animals, home decor, and cabinets.
-		streets = append(streets, treehouseStreet(cl.ID()), apartmentStreet(cl.ID()))
+		// #1258, #1314: the owner's treehouses and apartments share yard animals, home decor, and cabinets.
+		streets = append(streets, homeRoomStreets(m.h, treehouseStreetPrefix, cl.ID())...)
+		streets = append(streets, homeRoomStreets(m.h, apartmentStreetPrefix, cl.ID())...)
 	}
 	if msg.What == "home" || msg.What == "boxes" || msg.What == "tags" {
 		// The Tower's furniture is part of the home's look (Neighbours.php homesSlice towerDecor), its

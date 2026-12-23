@@ -264,7 +264,8 @@ func dropHomeOwner(street string) int64 {
 }
 
 // dropFloatHomeOwner is whose owned home place street is for Nudgery III mid-air placement
-// (HOME_<id>, HOUSE_<id>, HOUSE_<id>_1, HOUSE_<id>_2, TOWER_<id>_<f>, APT_<id>, TREE_<id>),
+// (HOME_<id>, HOUSE_<id>, HOUSE_<id>_1, HOUSE_<id>_2, TOWER_<id>_<f>, APT_<id>, TREE_<id>, and their other
+// rooms' APT_<id>_<n>, TREE_<id>_<n>),
 // or 0 for public streets, Group Halls, party spaces, and quest rooms.
 func dropFloatHomeOwner(street string) int64 {
 	if id := dropHomeOwner(street); id > 0 {

@@ -56,7 +56,7 @@ func TestALotInANewQuarterSellsOnlineAndDoonWaysOwnersKeepTheirs(t *testing.T) {
 	site.rows[doon.Street+"#1125"] = quarterRow{Street: doon.Street, Lot: 1125, Owner: 9, Name: "Bo", At: 1_600_000_000}
 	r := newQuarterRigWith(t, site, func(r *quarterRig) { r.now = treehouseNow(treehouseDay) })
 	owner := r.hub.provided["quarter.owner"].(func(string, int) int64)
-	heldOn := r.hub.provided["quarter.heldOn"].(func(string, int64) (int, string))
+	heldOn := r.hub.provided["quarter.heldOn"].(func(string, int64, int) (int, string, int))
 	_, listed, _ := r.m.listing()
 	if len(listed) != 48 || hasSpot(listed, doon.Street, doon.Lot) || !hasSpot(listed, "GTRPP1100BLOCK1", 1125) {
 		t.Fatalf("every free lot of every quarter: %v", listed)
@@ -85,7 +85,7 @@ func TestALotInANewQuarterSellsOnlineAndDoonWaysOwnersKeepTheirs(t *testing.T) {
 	if owner("GTRPP1100BLOCK1", 1125) != 7 || owner(doon.Street, 1125) != 9 {
 		t.Fatalf("two lots 1125, two owners")
 	}
-	if lot, kind := heldOn("GTRPP1100BLOCK1", 7); lot != 1125 || kind != "treehouse" {
+	if lot, kind, _ := heldOn("GTRPP1100BLOCK1", 7, 0); lot != 1125 || kind != "treehouse" {
 		t.Fatalf("Ada's treehouse: %d %q", lot, kind)
 	}
 
@@ -97,7 +97,7 @@ func TestALotInANewQuarterSellsOnlineAndDoonWaysOwnersKeepTheirs(t *testing.T) {
 	if owner(doon.Street, 1125) != 9 || owner("GTRFL1100BLOCK1", 1145) != 0 {
 		t.Fatalf("Bo's Doon Way treehouse is untouched")
 	}
-	if lot, kind := heldOn(doon.Street, 9); lot != 1125 || kind != "treehouse" {
+	if lot, kind, _ := heldOn(doon.Street, 9, 0); lot != 1125 || kind != "treehouse" {
 		t.Fatalf("Bo's: %d %q", lot, kind)
 	}
 }

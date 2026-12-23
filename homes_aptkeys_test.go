@@ -155,8 +155,8 @@ func TestGivingUpTheApartmentClearsItsKeys(t *testing.T) {
 	r.join(bo, "APT_7")
 	drain(bo)
 	r.now = r.now.Add(time.Minute)
-	gone := r.hub.ProvidedLocked("homes.apartmentGone").(func(int64))
-	gone(7)
+	gone := r.hub.ProvidedLocked("homes.apartmentGone").(func(int64, int, bool))
+	gone(7, 0, true)
 	got := drain(bo)
 	if k := kinds(got, "home_key"); len(k) != 1 || k[0]["at"] != placeApartment || k[0]["on"] != false {
 		t.Fatalf("Bo's keyring hears: %v", got)

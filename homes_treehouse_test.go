@@ -24,7 +24,7 @@ func TestTreehouseOwnerReadsOnlyTreeStreets(t *testing.T) {
 			t.Fatalf("treehouseOwner(%q) = %d, want %d", street, got, want)
 		}
 	}
-	if o, house := doorOwner("TREE_7"); o != 7 || !house || placeOf("TREE_7") != placeTreehouse || treehouseStreet(7) != "TREE_7" {
+	if o, house := doorOwner("TREE_7"); o != 7 || !house || placeOf("TREE_7") != placeTreehouse || treehouseStreet(7, 0) != "TREE_7" {
 		t.Fatal("the treehouse keeps the house's door rules")
 	}
 	if o, _ := homeOwner("TREE_7"); o != 0 {
@@ -186,8 +186,8 @@ func TestGivingUpTheTreehouseWalksVisitorsOutAndKeepsTheKeys(t *testing.T) {
 	drain(cy)
 	drain(ada)
 	r.now = r.now.Add(time.Minute)
-	gone := r.hub.ProvidedLocked("homes.treehouseGone").(func(int64))
-	gone(7)
+	gone := r.hub.ProvidedLocked("homes.treehouseGone").(func(int64, int, bool))
+	gone(7, 0, true)
 	if o := kinds(drain(bo), "home_out"); len(o) != 1 || o[0]["at"] != placeTreehouse || o[0]["why"] != "gone" || bo.Street() != "" {
 		t.Fatalf("Bo walks out: %v (%q)", o, bo.Street())
 	}

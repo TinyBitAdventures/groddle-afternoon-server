@@ -15,9 +15,9 @@ package main
 //
 // Here: the buyer or key-holder must stand in HOUSE_<owner> (homes.go lets in
 // only a key-holder, or someone the owner, online, let in), or for a cabinet in
-// the owner's apartment in APT_<owner> (its own keys, Austin 2026-11-30: Glitch's
+// the owner's apartment in APT_<owner> or APT_<owner>_<room> (its own keys, Austin 2026-11-30: Glitch's
 // bag_cabinet_crap_2_3.js isOwner 88-96, the owner or a key-holder), or for one in the
-// owner's treehouse in TREE_<owner> (ours, Austin 2026-12-06: the house's keys), not be blocked
+// owner's treehouse in TREE_<owner> or TREE_<owner>_<room> (ours, Austin 2026-12-06: the house's keys), not be blocked
 // by the owner, and not be asking too fast. The owner, online, is told, and
 // so is everyone else in the house (the box's stock, a cabinet changed).
 //
@@ -262,14 +262,22 @@ const apartmentBoxUIDBase = 100000000
 // site's LedgerBoxes::place); past the apartment's numbers. The site opens it to the house's key-holders.
 const treehouseBoxUIDBase = 200000000
 
+// homeRoomUIDStep: a cabinet in room n of the owner's apartments or treehouses (R99) is keyed its base +
+// n x homeRoomUIDStep + its piece id, as a Tower floor's boxes are (the site's LedgerBoxes::place).
+const homeRoomUIDStep = 1000000
+
 // cabinetStreet is the street a key-holder must stand on to reach this cabinet: the treehouse or the
-// apartment for one in it, else the house (cabinets stay off the Tower).
+// apartment whose room it is in, else the house (cabinets stay off the Tower); "" for a number no cabinet has.
 func cabinetStreet(owner, uid int64) string {
 	if uid >= treehouseBoxUIDBase {
-		return treehouseStreet(owner)
+		room := (uid - treehouseBoxUIDBase) / homeRoomUIDStep
+		if room > homeRoomMax {
+			return ""
+		}
+		return treehouseStreet(owner, int(room))
 	}
 	if uid >= apartmentBoxUIDBase {
-		return apartmentStreet(owner)
+		return apartmentStreet(owner, int((uid-apartmentBoxUIDBase)/homeRoomUIDStep)) // under treehouseBoxUIDBase: room 99 at most
 	}
 	if uid < towerBoxUIDBase {
 		return houseOf(owner)

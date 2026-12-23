@@ -490,22 +490,60 @@ func (m *homeHelp) tendTell(cl *Client, frame json.RawMessage) {
 		}
 		acts = append(acts, act)
 	}
-	out := map[string]any{"t": "home_tended", "owner": c.O, "from": map[string]any{"id": cl.ID(), "name": cl.Name()}, "acts": acts}
+	tended := func(acts []map[string]any) map[string]any {
+		return map[string]any{"t": "home_tended", "owner": c.O, "from": map[string]any{"id": cl.ID(), "name": cl.Name()}, "acts": acts}
+	}
 	told := map[int64]bool{cl.ID(): true}
 	if o := m.h.ClientLocked(c.O); o != nil {
-		m.h.SendLocked(o, out)
+		m.h.SendLocked(o, tended(acts))
 		told[c.O] = true
 	}
 	id := strconv.FormatInt(c.O, 10)
 	// The apartment too: its balcony's gardens are tended by its key-holders (src/HomeTending.php yard "balcony").
-	for _, street := range []string{homeStreetPrefix + id, houseStreetPrefix + id, apartmentStreet(c.O)} {
+	streets := []string{homeStreetPrefix + id, houseStreetPrefix + id, apartmentStreet(c.O, 0)}
+	home, rooms := []map[string]any{}, map[string][]map[string]any{}
+	for _, act := range acts {
+		// R99: what is tended in another room is for those in it, and nobody outside hears there is one.
+		if street := tendRoomStreet(c.O, act["y"]); street != "" {
+			if rooms[street] == nil {
+				streets = append(streets, street)
+			}
+			rooms[street] = append(rooms[street], act)
+			continue
+		}
+		home = append(home, act)
+	}
+	for _, street := range streets {
+		those := home
+		if rooms[street] != nil {
+			those = rooms[street]
+		}
+		if len(those) == 0 {
+			continue
+		}
 		for _, o := range m.h.StreetLocked(street) {
 			if !told[o.ID()] {
 				told[o.ID()] = true
-				m.h.SendLocked(o, out)
+				m.h.SendLocked(o, tended(those))
 			}
 		}
 	}
+}
+
+// tendRoomStreet is the street of the room past room 0 a tended yard is in: "balcony:<n>" an apartment's,
+// "tree:<n>" a treehouse's (src/HomeTending.php); "" for every other yard.
+func tendRoomStreet(owner int64, yard any) string {
+	s, _ := yard.(string)
+	kind, n, _ := strings.Cut(s, ":")
+	room := homeRoomNumber(n)
+	switch {
+	case room == 0:
+	case kind == "balcony":
+		return apartmentStreet(owner, room)
+	case kind == "tree":
+		return treehouseStreet(owner, room)
+	}
+	return ""
 }
 
 // —— Giant Icons at home (#697) ——

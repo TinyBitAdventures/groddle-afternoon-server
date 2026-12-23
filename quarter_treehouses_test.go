@@ -45,7 +45,7 @@ func newTreehouseRig(t *testing.T, site *fakeQuarterSite) (*quarterRig, *[]int64
 		for street, b := range treehouseFixture().Streets {
 			r.m.data.Streets[street] = b
 		}
-		r.hub.provided["homes.treehouseGone"] = func(owner int64) { *gone = append(*gone, owner) }
+		r.hub.provided["homes.treehouseGone"] = func(owner int64, _ int, _ bool) { *gone = append(*gone, owner) }
 	})
 	return r, gone
 }
@@ -259,7 +259,7 @@ func TestATreehouseIsAThirdKindOfHome(t *testing.T) {
 	r, gone := newTreehouseRig(t, site)
 	ada := r.connect(7, "Ada")
 	owner := r.hub.provided["quarter.owner"].(func(string, int) int64)
-	heldOn := r.hub.provided["quarter.heldOn"].(func(string, int64) (int, string))
+	heldOn := r.hub.provided["quarter.heldOn"].(func(string, int64, int) (int, string, int))
 	_, listed, _ := r.m.listing()
 
 	r.at(ada, quarterBlock)
@@ -276,7 +276,7 @@ func TestATreehouseIsAThirdKindOfHome(t *testing.T) {
 		t.Fatalf("all three held")
 	}
 	for street, want := range map[string]string{quarterBlock: "lot", aptGregarious2: "apartment", listed[0].Street: "treehouse", quarterBlock2: ""} {
-		if lot, kind := heldOn(street, 7); kind != want || (want != "") != (lot > 0) {
+		if lot, kind, _ := heldOn(street, 7, 0); kind != want || (want != "") != (lot > 0) {
 			t.Fatalf("heldOn(%s) = %d %q, want %q", street, lot, kind, want)
 		}
 	}

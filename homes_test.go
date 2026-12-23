@@ -110,15 +110,15 @@ type fakeQuarter struct {
 }
 
 func (f *fakeQuarter) Register(r *Registry) {
-	r.Provide("quarter.heldOn", func(street string, owner int64) (int, string) {
+	r.Provide("quarter.heldOn", func(street string, owner int64, want int) (int, string, int) {
 		lot := f.held[street+"#"+strconv.FormatInt(owner, 10)]
-		if lot <= 0 {
-			return 0, ""
+		if lot <= 0 || (want != 0 && want != lot) {
+			return 0, "", 0
 		}
 		if k := f.kinds[street]; k != "" {
-			return lot, k
+			return lot, k, 0
 		}
-		return lot, "apartment"
+		return lot, "apartment", 0
 	})
 }
 

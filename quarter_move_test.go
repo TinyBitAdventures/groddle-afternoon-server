@@ -15,7 +15,7 @@ func TestAMoveSwapsTheAddressAndNeverGivesTheApartmentUp(t *testing.T) {
 	site.purses[7] = 5000
 	gone := []int64{}
 	r := newQuarterRigWith(t, site, func(r *quarterRig) {
-		r.hub.provided["homes.apartmentGone"] = func(owner int64) { gone = append(gone, owner) }
+		r.hub.provided["homes.apartmentGone"] = func(owner int64, _ int, _ bool) { gone = append(gone, owner) }
 	})
 	owner := r.hub.provided["quarter.owner"].(func(string, int) int64)
 	ada, bo := r.connect(7, "Ada"), r.connect(9, "Bo")

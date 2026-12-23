@@ -84,7 +84,7 @@ func listenTrack(s string) string {
 	return s
 }
 
-// listenHomeOwner is whose home a street is (the home street, any floor of the house, the
+// listenHomeOwner is whose home a street is (the home street, any floor of the house, any
 // apartment), or 0. The Tower has no radio.
 func listenHomeOwner(street string) int64 {
 	if o, _ := homeOwner(street); o > 0 {
@@ -94,10 +94,10 @@ func listenHomeOwner(street string) int64 {
 }
 
 // listenStreets are the streets of owner's home a radio plays on.
-func listenStreets(owner int64) []string {
+func listenStreets(h *Hub, owner int64) []string {
 	out := []string{homeStreetPrefix + strconv.FormatInt(owner, 10)}
 	out = append(out, houseStreets(owner)...)
-	return append(out, apartmentStreet(owner))
+	return append(out, homeRoomStreets(h, apartmentStreetPrefix, owner)...)
 }
 
 // message is what a visitor is told about owner now.
@@ -112,7 +112,7 @@ func (m *listen) message(owner int64) map[string]any {
 // push tells everyone on owner's home (not the owner) what owner is playing now.
 func (m *listen) push(owner int64) {
 	msg := m.message(owner)
-	for _, street := range listenStreets(owner) {
+	for _, street := range listenStreets(m.h, owner) {
 		for _, cl := range m.h.StreetLocked(street) {
 			if cl.ID() != owner {
 				m.h.SendLocked(cl, msg)

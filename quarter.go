@@ -43,13 +43,18 @@ package main
 //
 // Server to client:
 //
-//	{"t":"quarter_lots","street":"GQR…","lots":[{"lot":1105,"owner":{"id":7,"name":"Ada"}}]}   after each join of a block, and to the block after each change
+//	{"t":"quarter_lots","street":"GQR…","lots":[{"lot":1105,"owner":{"id":7,"name":"Ada"},"room"?:1}]}   after each join of a block, and to the block after each change
 //	{"t":"quarter_claimed","op":"quarter-…","lot":1105,"status":"settled"|"refused","why":"lot|taken|have|currants|no_home|newxp|busy|off","text":"…","currants":4000}
 //	{"t":"quarter_released","op":"quarter-…","lot":1105,"status":"settled"|"refused","why":"none|which|busy|off","text":"…","currants":3200}
 //	{"t":"quarter_moved","op":"quarter-…","street":"GQR…","lot":1115,"fromStreet":"GQR…","fromLot":1105,"status":"settled"|"refused","why":"lot|closed|taken|none|shape|currants|no_home|newxp|busy|off","text":"…","currants":800}
 //	                                   (currants: what the move cost; below 0, what it brought back)
 //	{"t":"treehouse_listing","day":D,"listed":[{"street":"GTRDW…","lot":1105}],"sold":[…],"endsIn":ms}   asked, on joining a
 //	                                   treehouse block, and to every treehouse block after a treehouse lot's owner changes
+//
+// `room` (R99, every home its own room): which of the owner's apartments or treehouses this one is, 1 to 99,
+// left out for 0 (the one everyone has, and every lot). The site gives it out and sends it with each row; a
+// row without one (an older site) is room 0. A settled quarter_claimed, quarter_released or quarter_moved has
+// "room" as the site's answer does, 0 included (none sent: left out).
 //
 // `currants` (settled only, as the site said it): what the claim took out of the player's ledger or
 // the release put back, under `op`; the game applies it to its purse once by that op. A settled answer
@@ -140,7 +145,8 @@ type quarterRow struct {
 	Lot    int    `json:"lot"`
 	Owner  int64  `json:"owner"`
 	Name   string `json:"name"`
-	At     int64  `json:"at"` // when it was claimed, unix seconds (0: not sent; the listing reads a lot sold today by it)
+	At     int64  `json:"at"`   // when it was claimed, unix seconds (0: not sent; the listing reads a lot sold today by it)
+	Room   int    `json:"room"` // which of the owner's homes of that kind it is (0: the first, or not sent)
 }
 
 // quarterCall is a claim or a give-up as the site is asked it.
@@ -153,6 +159,8 @@ type quarterCall struct {
 	// A move: the home moved out of.
 	FromStreet string `json:"fromStreet,omitempty"`
 	FromLot    int    `json:"fromLot,omitempty"`
+	// room is a give-up's room as this server knew it when it asked (never sent; the site's answer wins).
+	room int
 }
 
 // quarterAnswer is the site's word. Status "" means no answer came.
@@ -163,6 +171,7 @@ type quarterAnswer struct {
 	Street   string       `json:"street,omitempty"`
 	Lot      int          `json:"lot,omitempty"`
 	Currants int          `json:"currants,omitempty"` // settled: what the op moved in the player's ledger
+	Room     *int         `json:"room,omitempty"`     // settled: the home's room (nil: none sent)
 	Lots     []quarterRow `json:"lots"`               // the whole table after it (nil: none sent)
 }
 
@@ -220,6 +229,7 @@ type quarterHold struct {
 	owner int64
 	name  string
 	at    int64 // claimed at, unix seconds (quarterRow.At)
+	room  int   // quarterRow.Room
 }
 
 // quarterHolding indexes one holding owned by a player across all blocks (I502: a player may hold multiple of any kind).
@@ -227,6 +237,7 @@ type quarterHolding struct {
 	Street string
 	Lot    int
 	Kind   string
+	Room   int
 }
 
 type quarter struct {
@@ -277,17 +288,41 @@ func (m *quarter) Register(r *Registry) {
 		}
 		return 0
 	})
-	// homes.go knockPlace: the door owner holds on this street (0, "": none here) and the street's kind
-	// (kindOf: lot | apartment | treehouse), so a knock in an apartment hall is known to be on that owner's
-	// apartment door, and one on a treehouse block on their treehouse's.
-	r.Provide("quarter.heldOn", func(street string, owner int64) (int, string) {
-		for lot, h := range m.lots[street] {
-			if h.owner == owner {
-				return lot, m.kindOf(street)
+	// homes.go knockPlace: the door owner holds on this street (0, "", 0: none here), the street's kind
+	// (kindOf: lot | apartment | treehouse) and the home's room, so a knock in an apartment hall is known to be
+	// on that owner's apartment door, and one on a treehouse block on their treehouse's. lot: the one asked
+	// about, and no other; 0 is the lowest they hold there (byOwner is sorted).
+	r.Provide("quarter.heldOn", func(street string, owner int64, lot int) (int, string, int) {
+		for _, h := range m.byOwner[owner] {
+			if h.Street == street && (lot == 0 || h.Lot == lot) {
+				return h.Lot, h.Kind, h.Room
 			}
 		}
-		return 0, ""
+		return 0, "", 0
 	})
+	// homes.go gate: owner holds no home of that kind with that room, by the table as it is here. A player
+	// with no home of the kind at all says nothing about room 0 (as before rooms had numbers); false until the
+	// table is in.
+	r.Provide("quarter.roomGone", func(owner int64, kind string, room int) bool {
+		if !m.loaded {
+			return false
+		}
+		held := m.holdingsOf(owner, kind)
+		for _, h := range held {
+			if h.Room == room {
+				return false
+			}
+		}
+		return room > 0 || len(held) > 0
+	})
+}
+
+// homeRoom is a row's room: only an apartment or a treehouse has one past 0.
+func homeRoom(kind string, room int) int {
+	if kind == quarterKindLot || room < 0 || room > homeRoomMax {
+		return 0
+	}
+	return room
 }
 
 // isBlock: a quarter block street.
@@ -395,8 +430,10 @@ func (m *quarter) setTable(rows []quarterRow, live bool) []string {
 		} else if at <= 0 && live {
 			at = m.h.Now().Unix()
 		}
-		next[r.Street][r.Lot] = &quarterHold{owner: r.Owner, name: name, at: at}
-		byOwner[r.Owner] = append(byOwner[r.Owner], quarterHolding{Street: r.Street, Lot: r.Lot, Kind: m.kindOf(r.Street)})
+		kind := m.kindOf(r.Street)
+		room := homeRoom(kind, r.Room)
+		next[r.Street][r.Lot] = &quarterHold{owner: r.Owner, name: name, at: at, room: room}
+		byOwner[r.Owner] = append(byOwner[r.Owner], quarterHolding{Street: r.Street, Lot: r.Lot, Kind: kind, Room: room})
 	}
 	for id, list := range byOwner {
 		sort.Slice(list, func(i, j int) bool {
@@ -427,7 +464,7 @@ func quarterKey(lots map[int]*quarterHold) string {
 	sort.Ints(keys)
 	out := ""
 	for _, lot := range keys {
-		out += fmt.Sprintf("%d:%d:%s,", lot, lots[lot].owner, lots[lot].name)
+		out += fmt.Sprintf("%d:%d:%d:%s,", lot, lots[lot].owner, lots[lot].room, lots[lot].name)
 	}
 	return out
 }
@@ -468,7 +505,11 @@ func (m *quarter) lotsMsg(street string) map[string]any {
 	rows := []map[string]any{}
 	for _, lot := range keys {
 		h := m.lots[street][lot]
-		rows = append(rows, map[string]any{"lot": lot, "owner": map[string]any{"id": h.owner, "name": h.name}})
+		row := map[string]any{"lot": lot, "owner": map[string]any{"id": h.owner, "name": h.name}}
+		if h.room > 0 {
+			row["room"] = h.room
+		}
+		rows = append(rows, row)
 	}
 	return map[string]any{"t": "quarter_lots", "street": street, "lots": rows}
 }
@@ -662,7 +703,7 @@ func (m *quarter) releaseFrame(cl *Client, frame json.RawMessage) {
 		m.answer(cl, "quarter_released", "", 0, "refused", why, text)
 		return
 	}
-	call := quarterCall{Op: "quarter-" + m.newID(), ID: id, Street: street, Lot: lot, Kind: kind}
+	call := quarterCall{Op: "quarter-" + m.newID(), ID: id, Street: street, Lot: lot, Kind: kind, room: m.lots[street][lot].room}
 	m.asking[id] = call.Op
 	site := m.site
 	m.spawn(func() {
@@ -789,6 +830,30 @@ func (m *quarter) releaseTarget(id int64, at, namedKind, namedStreet string, nam
 	return "", 0, "", "which"
 }
 
+// roomFreed: the home in call was given up, and its room with it (R99): everyone in that room walks out and
+// its door is as new, the owner's other homes of that kind left alone. The last apartment takes its keys
+// with it (homes.go apartmentGone, treehouseGone). Nothing while another home of theirs still has that room
+// (an older site, which gives them all room 0). fresh: the table here is from after the give-up.
+func (m *quarter) roomFreed(id int64, call quarterCall, fresh bool) {
+	provided := map[string]string{quarterKindApartment: "homes.apartmentGone", quarterKindTreehouse: "homes.treehouseGone"}[call.Kind]
+	if provided == "" {
+		return
+	}
+	last := true
+	for _, h := range m.holdingsOf(id, call.Kind) {
+		if !fresh && h.Street == call.Street && h.Lot == call.Lot {
+			continue
+		}
+		if h.Room == call.room {
+			return
+		}
+		last = false
+	}
+	if gone, ok := m.h.ProvidedLocked(provided).(func(owner int64, room int, last bool)); ok {
+		gone(id, call.room, last)
+	}
+}
+
 // settle tells the asker and, when the site sent the table, every block whose owners changed.
 func (m *quarter) settle(id int64, kind string, call quarterCall, a quarterAnswer) {
 	if a.Status == "" {
@@ -809,6 +874,14 @@ func (m *quarter) settle(id int64, kind string, call quarterCall, a quarterAnswe
 			// Which home went where: a page that missed the answer tells it from the message alone.
 			msg["street"], msg["fromStreet"], msg["fromLot"] = call.Street, call.FromStreet, call.FromLot
 		}
+		if a.Room != nil {
+			// Which room the home is, 0 too: the page knows the door's room before the block is read again.
+			room := homeRoom(m.kindOf(call.Street), *a.Room)
+			msg["room"] = room
+			if kind == "quarter_released" {
+				call.room = room
+			}
+		}
 		m.h.OweLocked(id, kind, call.Op, msg)
 	} else if c := m.h.ClientLocked(id); c != nil {
 		m.answer(c, kind, call.Op, lot, a.Status, a.Why, a.Text, a.Currants)
@@ -817,22 +890,8 @@ func (m *quarter) settle(id int64, kind string, call quarterCall, a quarterAnswe
 	if a.Lots != nil {
 		changed = m.setTable(a.Lots, true)
 	}
-	// Giving the last apartment up takes its keys back and walks everyone out of it (homes.go apartmentGone).
-	stillHasKind := len(m.holdingsOf(id, call.Kind)) > 0
-	if a.Lots == nil {
-		stillHasKind = len(m.holdingsOf(id, call.Kind)) > 1
-	}
-	if kind == "quarter_released" && a.Status == "settled" && call.Kind == quarterKindApartment && !stillHasKind {
-		if gone, ok := m.h.ProvidedLocked("homes.apartmentGone").(func(int64)); ok {
-			gone(id)
-		}
-	}
-	// Giving the last treehouse up walks everyone but the house's key-holders out of it (homes.go treehouseGone);
-	// its keys are the house's and stay.
-	if kind == "quarter_released" && a.Status == "settled" && call.Kind == quarterKindTreehouse && !stillHasKind {
-		if gone, ok := m.h.ProvidedLocked("homes.treehouseGone").(func(int64)); ok {
-			gone(id)
-		}
+	if kind == "quarter_released" && a.Status == "settled" {
+		m.roomFreed(id, call, a.Lots != nil)
 	}
 	if a.Lots == nil {
 		return
