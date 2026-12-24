@@ -96,6 +96,8 @@ const (
 	lothaReset = 3500 * time.Millisecond
 	// LHF70EIUS0D3RDM.xml shroom_light_N_on/_off: lightN_reset at delay 700.
 	danglesLock = 700 * time.Millisecond
+	// LA512IH5226256P.xml s5: hide_all at delay 40000 (#1783, shared Gaare Grims group puzzle).
+	gaareLit = 40 * time.Second
 	// LIF10RP1DBU11NU.xml player_enter: if(loc.num>=30) call_event('place_jars'). Ours: every 10th
 	// arrival (Austin 2026-11-25, #711; the game's js/koulato-jars.js JAR_ARRIVALS). A count kept
 	// from before at or past 10 brings the jars out at the next arrival.
@@ -113,6 +115,7 @@ const (
 	toyLotha   = "lotha"
 	toyDangles = "dangles"
 	toyKoulato = "koulato"
+	toyGaare   = "gaare"
 )
 
 // toyStreetKinds: each toy street, keyed without its first letter (G or L).
@@ -120,6 +123,7 @@ var toyStreetKinds = map[string]string{
 	"HV88RQU60B3Q0G": toyLotha,   // Lotha Harte
 	"HF70EIUS0D3RDM": toyDangles, // Icicle Dangles
 	"IF10RP1DBU11NU": toyKoulato, // Koulato Cluster
+	"A512IH5226256P": toyGaare,   // Gaare Grims
 }
 
 // lothaToys: each icicle and the note event its broadcaster fires (js/street-toys.js STREET_TOYS).
@@ -127,6 +131,15 @@ var lothaToys = map[string]string{"lotha_note_1": "first_note", "lotha_note_2": 
 
 // danglesToys: each light (js/street-toys.js icicle_light_N).
 var danglesToys = map[string]int{"icicle_light_1": 0, "icicle_light_2": 1, "icicle_light_3": 2}
+
+// gaareToys: each light on Gaare Grims (js/street-toys.js gaare_light_N, #1783).
+var gaareToys = map[string]string{
+	"gaare_light_1": "s1",
+	"gaare_light_2": "s2",
+	"gaare_light_3": "s3",
+	"gaare_light_4": "s4",
+	"gaare_light_5": "s5",
+}
 
 // koulatoJar is one of js/koulato-jars.js JAR_BOXES (bottom-centre, the players' own space) and
 // where its Firefly Jar comes to rest: the box's drop x, on the ledge under it (the line's y there).
@@ -164,6 +177,9 @@ type toyStreet struct {
 	jarsOut  bool
 	lit      [3]bool
 	ticking  bool
+	// Gaare Grims (#1783)
+	gaareSteps [5]bool
+	gaareUntil time.Time
 }
 
 type toyLeft struct {
@@ -284,6 +300,8 @@ func (m *streetToys) state(street string, st *toyStreet, now time.Time) map[stri
 		out["arrivals"] = st.arrivals
 		out["out"] = st.jarsOut
 		out["jars"] = st.lit[:]
+	case toyGaare:
+		out["solved"] = now.Before(st.gaareUntil)
 	}
 	return out
 }
@@ -351,7 +369,46 @@ func (m *streetToys) click(cl *Client, frame json.RawMessage) {
 			ev = "shroom_light_" + itoa(i+1) + "_off"
 		}
 		m.h.BroadcastStreetLocked(street, m.played(street, f.Toy, cl.ID(), []string{ev}, nil), 0)
+	case toyGaare:
+		ev, ok := gaareToys[f.Toy]
+		if !ok {
+			return
+		}
+		m.clickAt[cl.ID()] = now
+		events := []string{ev}
+		if !now.Before(st.gaareUntil) && gaareLight(&st.gaareSteps, ev) {
+			events = append(events, "solved", "glow_all", "show_ss")
+			st.gaareUntil = now.Add(gaareLit)
+			log.Printf("toys: %d solved Gaare Grims on %s", cl.ID(), street)
+			m.h.After(gaareLit, func() {
+				m.h.BroadcastStreetLocked(street, m.played(street, "", 0, []string{"hide_all"}, nil), 0)
+			})
+		}
+		m.h.BroadcastStreetLocked(street, m.played(street, f.Toy, cl.ID(), events, nil), 0)
 	}
+}
+
+// gaareLight mirrors js/street-toys.js gaareLight (LA512IH5226256P.xml s1..s5):
+// s1 sets step 1; s2..s5 require the step before else clear all; s5 with step 4 solves and clears.
+func gaareLight(st *[5]bool, ev string) bool {
+	if len(ev) != 2 || ev[0] != 's' || ev[1] < '1' || ev[1] > '5' {
+		return false
+	}
+	n := int(ev[1] - '1')
+	if n == 0 {
+		st[0] = true
+		return false
+	}
+	if !st[n-1] {
+		*st = [5]bool{}
+		return false
+	}
+	st[n] = true
+	if n < 4 {
+		return false
+	}
+	*st = [5]bool{}
+	return true
 }
 
 // lothaNote is the notes' code_location, statement by statement (js/street-toys.js lothaNote):

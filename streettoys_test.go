@@ -12,6 +12,7 @@ const (
 	lothaStreet   = "GHV88RQU60B3Q0G"
 	danglesStreet = "GHF70EIUS0D3RDM"
 	koulatoStreet = "GIF10RP1DBU11NU"
+	gaareStreet   = "GA512IH5226256P"
 )
 
 // toyRig is a hub with only the street toys module, a clock the test moves and fake timers.
@@ -416,5 +417,76 @@ func TestKoulatoCountSurvivesARestart(t *testing.T) {
 	cl := joinAt(r2.hub, 9, "Z", koulatoStreet, 0, 0)
 	if st := lastOf(t, cl, "toy_state"); st["arrivals"] != 5.0 {
 		t.Fatalf("after a restart %v", st)
+	}
+}
+
+// Gaare Grims (#1783, I761): everyone hears each light note, players can solve the 1..5 sequence
+// together, and the glowing light show plays for everyone (plus mid-state arrivals) for 40 s.
+func TestGaareGrimsSharedGroupPuzzle1783(t *testing.T) {
+	r := newToyRig(t)
+	ada := joinAt(r.hub, 1, "Ada", gaareStreet, 1000, 800)
+	bo := joinAt(r.hub, 2, "Bo", gaareStreet, 1400, 800)
+	if st := lastOf(t, ada, "toy_state"); st["toys"] != "gaare" || st["solved"] != false {
+		t.Fatalf("Ada's state on arrival %v", st)
+	}
+	frames(bo)
+
+	// Wrong-order click clears progress without solving.
+	r.click(ada, "gaare_light_1")
+	r.now = r.now.Add(time.Second)
+	r.click(bo, "gaare_light_3")
+	r.now = r.now.Add(time.Second)
+	r.click(bo, "gaare_light_2")
+	r.now = r.now.Add(time.Second)
+	for _, m := range playedOf(ada) {
+		if len(eventsOf(m)) != 1 {
+			t.Fatalf("out-of-order click solved Gaare Grims: %v", m)
+		}
+	}
+	frames(bo)
+
+	// Two players solve 1..5 together: Ada plays 1, 3, 5; Bo plays 2, 4.
+	r.click(ada, "gaare_light_1")
+	r.now = r.now.Add(time.Second)
+	r.click(bo, "gaare_light_2")
+	r.now = r.now.Add(time.Second)
+	r.click(ada, "gaare_light_3")
+	r.now = r.now.Add(time.Second)
+	r.click(bo, "gaare_light_4")
+	r.now = r.now.Add(time.Second)
+	r.click(ada, "gaare_light_5")
+
+	got := playedOf(bo)
+	if len(got) != 5 || !sameStrings(eventsOf(got[0]), []string{"s1"}) || got[0]["by"] != 1.0 ||
+		!sameStrings(eventsOf(got[4]), []string{"s5", "solved", "glow_all", "show_ss"}) || got[4]["by"] != 1.0 {
+		t.Fatalf("Bo heard %v", got)
+	}
+
+	// A player arriving while solved sees solved=true.
+	cy := joinAt(r.hub, 3, "Cy", gaareStreet, 1200, 800)
+	if st := lastOf(t, cy, "toy_state"); st["toys"] != "gaare" || st["solved"] != true {
+		t.Fatalf("mid-state arrival %v", st)
+	}
+
+	// While solved (40 s lock), clicks still sound their light note but do not re-trigger solved.
+	frames(ada)
+	for _, id := range []string{"gaare_light_1", "gaare_light_2", "gaare_light_3", "gaare_light_4", "gaare_light_5"} {
+		r.now = r.now.Add(time.Second)
+		r.click(cy, id)
+	}
+	for _, m := range playedOf(ada) {
+		if len(eventsOf(m)) != 1 {
+			t.Fatalf("click during solved lock triggered extra events: %v", m)
+		}
+	}
+
+	// After 40 s from solving (35 s remaining after 5 s of clicks), server broadcasts hide_all.
+	r.advance(36 * time.Second)
+	fade := playedOf(bo)
+	if len(fade) != 6 || !sameStrings(eventsOf(fade[5]), []string{"hide_all"}) || fade[5]["by"] != 0.0 {
+		t.Fatalf("expected hide_all after 40 s, got %v", fade)
+	}
+	if st := lastOf(t, joinAt(r.hub, 4, "Di", gaareStreet, 1200, 800), "toy_state"); st["solved"] != false {
+		t.Fatalf("after hide_all %v", st)
 	}
 }
