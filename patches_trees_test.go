@@ -256,7 +256,7 @@ func TestPatchRookStripsKillsAndWaitsForRevival(t *testing.T) {
 	r.ok(a)
 }
 
-func TestPatchRookKillsAHealthOneTreeAndAWoodTreeIsOnlyRooked(t *testing.T) {
+func TestPatchRookSparesAHealthOneTreeAndAWoodTreeIsOnlyRooked(t *testing.T) {
 	r, rk := newPatchRookRig(t)
 	if _, ok := rk.w.streets[patchRookStreet]; !ok {
 		t.Skip("the test street is no longer rookable")
@@ -266,9 +266,11 @@ func TestPatchRookKillsAHealthOneTreeAndAWoodTreeIsOnlyRooked(t *testing.T) {
 	r.send(a, map[string]any{"t": "rook_dev", "do": "attack"})
 	r.advance(rookWingBeat)
 	p := r.live(patchRookStreet, "patch:0")
-	if p.stage != "dead" || p.dead != "trant_bean_dead" {
-		t.Fatalf("a health-1 Patch tree the Rook struck is %+v", p)
+	if p.stage != "tree" || p.tree.health != 1 || p.tree.fruit != 0 {
+		t.Fatalf("a health-1 Patch tree the Rook struck is %+v / %+v", p, p.tree)
 	}
+	// It dies some other way while it is rooked.
+	r.g.killTree(patchRookStreet, p, r.g.nowMs())
 	if rk.streets[patchRookStreet].rooked["trant_bean:ppatch:0"] != nil {
 		t.Fatal("a dead Patch tree stays rooked")
 	}

@@ -94,9 +94,8 @@ func (g *patches) rookable(street string) map[string]string {
 
 // rookTree is a wing beat rooking the tree in a Patch (rook.go): a trant loses every fruit and two
 // health (trees.go treeRook, include/trants.js onRooked 1140-1151) and grows fruit back while it
-// waits; one already at health 1 dies to its dead class, as a street tree does online (objects.go
-// rookTree). A Wood Tree is only rooked. Everyone on the street sees it. False when the plot holds no
-// living tree.
+// waits; one already at health 1 stays at 1, bare, as a street tree does (objects.go rookTree). A Wood
+// Tree is only rooked. Everyone on the street sees it. False when the plot holds no living tree.
 func (g *patches) rookTree(street, key string) bool {
 	if !g.w.shared(street) {
 		return false
@@ -112,11 +111,9 @@ func (g *patches) rookTree(street, key string) bool {
 	t := p.tree
 	if !t.wood() {
 		if g.ow.treeRook(&t.treeCore, t.class) {
-			log.Printf("patches: the Rook killed the %s in %s %s (health 1)", t.class, street, key)
-			g.killTree(street, p, now)
-		} else {
-			t.rookNext = now + rookFruitFirst.Milliseconds()
+			t.fruit = 0 // at health 1: bare, not dead (ours, I720: objects.go rookTree)
 		}
+		t.rookNext = now + rookFruitFirst.Milliseconds()
 	}
 	g.broadcast(street, []string{key}, 0)
 	g.forget(street)

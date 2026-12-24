@@ -164,7 +164,7 @@ func TestDevPoisonTimeOnlyWithTheFlag(t *testing.T) {
 	}
 }
 
-func TestTheRookKillsATreeAtHealthOne(t *testing.T) {
+func TestTheRookLeavesATreeAtHealthOneBare(t *testing.T) {
 	r := newObjRig(t)
 	spot := sharedWorld.streets[defaultStreet]["tree:3"] // maturity 7, health 7
 	a := r.player(1, "Ada", defaultStreet, spot.x, spot.y)
@@ -178,11 +178,9 @@ func TestTheRookKillsATreeAtHealthOne(t *testing.T) {
 	if !strip(defaultStreet, "tree:3") {
 		t.Fatal("the last rooking did not land")
 	}
-	if got := objOf(r.only(a, "objs"), "tree:3"); got["dead"] != true || got["by"] != nil {
+	// I720: the Rook never kills a tree.
+	if got := objOf(r.only(a, "objs"), "tree:3"); got["dead"] != nil || num(got["health"]) != 1 || num(got["fruit"]) != 0 {
 		t.Fatalf("a rooked tree at health 1 reads %v", got)
-	}
-	if strip(defaultStreet, "tree:3") {
-		t.Fatal("a dead tree was rooked again")
 	}
 }
 

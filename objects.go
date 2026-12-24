@@ -87,7 +87,9 @@ package main
 // "dead": true once it died. A dead tree refuses every verb ("code":"dead") and never comes back
 // while the server runs: its plot is the street's shared Patch (patches.go, -patches on: every street
 // with shared trees since #1175, before only the 100 with soil), which killTree hands to patches.adopt. The poisoner is credited the dead Wood Tree's 25 Planks (credits.go "take").
-// A rooked tree at health 1 dies too (trants.js onRooked 1151); solo keeps it at 1.
+// A rooked tree at health 1 stays at 1, bare until it is revived, online as solo (ours, I720: the later
+// waves hit nearly everything, so a lost fight must not kill the street's trees; trants.js onRooked
+// 1151 killed one).
 // The source's hourly neglect (onInterval 576-664: health falls every 15 to 120 minutes by
 // health_change_rate unless petted and watered in time, onMaturityCycle's 10-35% death roll at
 // health 1-3, a 2% a day old-age roll) is not run, in solo or here: register G45 is Austin's open
@@ -604,8 +606,8 @@ type liveObj struct {
 	woodCare  woodCare       // wood: its care counts, when its marks clear, each player's 5-minute clocks (trees.go)
 	woodDie   func() bool    // wood: chopped to maturity 0, onDie two seconds on (wood_tree.js 788)
 
-	// tree, wood: Tree Poison's die timer and who poured it; dead once it ran out (or the Rook
-	// struck a tree at health 1), with deadBy the poisoner (0: the Rook).
+	// tree, wood: Tree Poison's die timer and who poured it; dead once it ran out, with deadBy the
+	// poisoner (0 in older state files: the Rook, which kills no tree since I720).
 	poisonEnd  time.Time
 	poisonBy   int64
 	poisonStop func() bool
@@ -812,8 +814,8 @@ func (o *objects) treeClass(street, id string) string {
 
 // rookTree is items/include/trants.js onRooked 1140-1151 on the shared tree, as the client does on
 // its copy (js/rook-attack.js rookTrantState): every fruit gone, health down 2 (1 at health 2). A tree
-// already at health 1 dies, as in the source (1151; solo keeps it at 1). Everyone on the street is
-// told. False when the id names no living tree there.
+// already at health 1 loses its fruit and stays at 1 (ours, I720; the source killed it, 1151). Everyone
+// on the street is told. False when the id names no living tree there.
 func (o *objects) rookTree(street, id string) bool {
 	o.resume()
 	defer o.saveSoon()
@@ -826,8 +828,7 @@ func (o *objects) rookTree(street, id string) bool {
 		return false
 	}
 	if o.w.treeRook(&ob.treeCore, spot.class) {
-		o.killTree(street, ob, 0)
-		return true
+		ob.fruit = 0 // at health 1: bare, not dead
 	}
 	o.broadcast(street, 0, ob)
 	// onRookedStep 6 (12 s on) is the sequence's last plusHealth; the complaint follows it.

@@ -31,20 +31,25 @@ package main
 //	{"t":"rook_revive","key":"npc_piggy:0","balm":false}  one revive dose (balm: a full revive)
 //	{"t":"rook_revive_start","key":"npc_piggy:0"}  a dose's 10 s began (startRevive: in_progress)
 //	{"t":"rook_revive_stop","key":"npc_piggy:0"}   it was cancelled (doReviveCancel)
+//	{"t":"rook_hug","kind":"hug","key":"npc_piggy:0"}  the Emotional Bear on a thing nearby, in the window (rook_waves.go)
+//	{"t":"rook_help","id":7}               get a knocked down player up sooner (rook_waves.go)
 //	{"t":"rook_dev","do":"start"}           start | attack | wingbeat | stun; only with GRODDLE_ROOK_DEV=1
+//	A rook_sync with "w":1 is from a game that knows being knocked down (rook_waves.go).
 //
 // Server to client:
 //
 //	{"t":"rook","street":"GA5…","snap":true,"attack":Attack|null,"rooked":{key:Rooked}}
 //	                                        the answer to rook_sync, and every change to everyone on the
 //	                                        street, with "ev":{"type":"…",…} naming what happened
+//	                                        "down":[Down] beside "rooked": who is knocked down (rook_waves.go)
 //	{"t":"rook_you","why":"strike","xp":40,"energy":0,"mood":0,"favor":0,…}  your own share, to apply
 //	{"t":"rook_no","what":"orb","code":"…","message":"…"}  a refusal
 //
 // Attack: {"phase":"herald|build_up|angry|stunned|dead|departed","angry":"angry1|angry2|angry3",
 // "health","maxHealth","stun","maxStun","crowd","wingBeats","clock":ms to the phase's next turn,
 // "orbs":[{"by":7,"name":"Ada","joiners":[8],"in":ms}],"primed":{"by":7,"name":"Ada","in":ms}|null,
-// "shrine":{"x":865.6,"y":940.6,"giant":"spriggan"}}.
+// "shrine":{"x":865.6,"y":940.6,"giant":"spriggan"},"window":{"kind":"hug","in":ms}|null,"held":ms}
+// (the hug or kiss window and the stun time hugs have added: rook_waves.go).
 // Rooked: {"class":"npc_piggy","doses":1,"by":[7],"busy":[8]} (busy: doses in progress, G605).
 //
 // ev types: herald_warning{n}, attack_start, angry2, angry3, wing_beat{n,hit:[keys]}, depart,
@@ -54,6 +59,8 @@ package main
 // prime_end{by}, strike{by,name,damage,beam,health,text}, defeated, clear{defeated},
 // revive{key,by,name,doses,done,balm}, rooked{n} (a sync added keys after a wing beat: none yet),
 // unrooked{key} (a rooked tree in a shared Patch died, patches_trees.go: it is rooked no more).
+// The waves' own events (window, window_end, hug, up, help_start, help_stop, and wing_beat's down and
+// dizzy) are in rook_waves.go; a game that does not know them draws the attack that comes with them.
 //
 // Trees grown in shared street Patches (G564 slice 2): keyed "<class>:p<plot key>" (rookPatchKeyRe), learned
 // from the patches module at each wing beat ("patches.rookable") and stripped there ("patches.rookTree");
@@ -79,6 +86,8 @@ package main
 //     critters and trees and its shrine join their orb (rookStreetJoiners), and the game lets them
 //     start the orb and prime the shrine without Martial Imagination or Piety. With anyone else
 //     there the source rules stand.
+//   - The three waves hit harder each time, players can be knocked down, hugs and kisses hold a stun,
+//     and the Rook never kills a tree: rook_waves.go.
 //   - After three wing beats the Rook flies off, and a recovery from a stun re-arms the 10-minute
 //     wing beat (rook_attack.js stunRecovery 466-473 leaves none), so an abandoned fight still ends.
 //   - An administrator can send the Rook off from the console (rook_admin.go rook_end): the same
@@ -214,7 +223,6 @@ const (
 	rookEmblemDamage = 250 // shrines.js launchAttack 1036
 	rookWingEnergy   = 20  // include/rook.js 15-21 (the comment's 20; the code's armor test is inverted)
 	rookWingMood     = 20
-	rookChance       = 0.5 // include/rook.js:35
 	rookWitnessXp    = 50  // inc_rook.js:201
 	rookDefeatBaseXp = 50  // 198: damage * 2 + 50
 	rookReviveXp     = 25  // include/rook.js doReviveComplete 157
@@ -440,6 +448,8 @@ type rookAttack struct {
 	clockAt    time.Time // the phase's next turn, for clients' clocks
 	wingAt     time.Time
 	timers     map[string]*rookTimer
+	marked     map[int64]bool // who the next wave can knock down (rook_waves.go, rook_wrath)
+	love       rookLove       // the hug or kiss window of this stun (rook_waves.go)
 	orbs       map[int64]*rookOrb
 	inOrb      map[int64]int64 // player -> the initiator of the orb they are in
 	primed     *rookPrime
@@ -481,8 +491,9 @@ func (r *rookedThing) busy(now time.Time) []int64 {
 type rookStreet struct {
 	attack    *rookAttack
 	rooked    map[string]*rookedThing
-	keys      map[string]string // key -> class, as clients report them
-	objs      map[string]string // key -> the shared tree it is (objects.go id), as clients pair them
+	keys      map[string]string   // key -> class, as clients report them
+	objs      map[string]string   // key -> the shared tree it is (objects.go id), as clients pair them
+	down      map[int64]*rookDown // players knocked down here (rook_waves.go)
 	restUntil time.Time
 }
 
@@ -508,12 +519,14 @@ type rook struct {
 	balming map[string]bool // street + "|" + key
 	// alertSig is the attacks under way last told to everyone (rook_alert.go alertChanged).
 	alertSig string
+	// aware: players whose game knows being knocked down (rook_sync "w", rook_waves.go).
+	aware map[int64]bool
 }
 
 func newRook(h *Hub) Module {
 	m := &rook{h: h, w: rookData, roll: rand.Float64, dev: os.Getenv("GRODDLE_ROOK_DEV") == "1",
 		streets: map[string]*rookStreet{}, last: map[string]string{}, limits: map[int64]*objBucket{}, balming: map[string]bool{},
-		met: map[int64]time.Time{}, arrived: map[int64]time.Time{}}
+		met: map[int64]time.Time{}, arrived: map[int64]time.Time{}, aware: map[int64]bool{}}
 	m.uses = newUseAsker(h, "rook: Rook Balm")
 	if m.dev {
 		log.Printf("rook: GRODDLE_ROOK_DEV=1, rook_dev messages are on (QA only)")
@@ -543,11 +556,13 @@ func (m *rook) Register(r *Registry) {
 	r.Handle("rook_revive", m.handleRevive)
 	r.Handle("rook_revive_start", m.handleReviveStart)
 	r.Handle("rook_revive_stop", m.handleReviveStop)
+	r.Handle("rook_hug", m.handleHug)   // rook_waves.go
+	r.Handle("rook_help", m.handleHelp) // rook_waves.go
 	r.Handle("rook_dev", m.handleDev)
 	r.Handle("rook_attacks", m.handleAttacks) // rook_alert.go
 	r.OnJoin(m.joined)
 	r.OnLeave(m.left)
-	r.OnDisconnect(func(cl *Client) { delete(m.limits, cl.ID()); delete(m.arrived, cl.ID()) })
+	r.OnDisconnect(func(cl *Client) { delete(m.limits, cl.ID()); delete(m.arrived, cl.ID()); delete(m.aware, cl.ID()) })
 	r.OnShutdown(func() { m.save() }) // rook_persist.go
 	r.Provide("rook.treeRooked", m.treeRooked)
 	r.Provide("rook.thingRooked", m.thingRooked)
@@ -633,7 +648,7 @@ func (m *rook) allow(cl *Client) bool {
 func (m *rook) street(tsid string) *rookStreet {
 	s := m.streets[tsid]
 	if s == nil {
-		s = &rookStreet{rooked: map[string]*rookedThing{}, keys: map[string]string{}, objs: map[string]string{}}
+		s = &rookStreet{rooked: map[string]*rookedThing{}, keys: map[string]string{}, objs: map[string]string{}, down: map[int64]*rookDown{}}
 		m.streets[tsid] = s
 	}
 	return s
@@ -701,6 +716,7 @@ func (m *rook) attackState(a *rookAttack) map[string]any {
 		"stun": min(a.stun, a.maxStun), "maxStun": a.maxStun, "crowd": a.crowd, "wingBeats": a.wingBeats,
 		"clock": rookMsLeft(now, a.clockAt), "orbs": orbs, "primed": primed,
 		"shrine": map[string]any{"x": spot.x, "y": spot.y, "giant": spot.giant},
+		"window": a.love.state(now), "held": a.love.held.Milliseconds(),
 	}
 }
 
@@ -721,7 +737,7 @@ func (m *rook) message(tsid string, ev map[string]any) map[string]any {
 	if s != nil {
 		a = s.attack
 	}
-	msg := map[string]any{"t": "rook", "street": tsid, "attack": m.attackState(a), "rooked": m.rookedState(s)}
+	msg := map[string]any{"t": "rook", "street": tsid, "attack": m.attackState(a), "rooked": m.rookedState(s), "down": m.downState(s)}
 	if ev != nil {
 		msg["ev"] = ev
 	}
@@ -895,7 +911,7 @@ func (m *rook) start(tsid string, herald bool) *rookAttack {
 		return nil
 	}
 	a := &rookAttack{street: tsid, timers: map[string]*rookTimer{}, orbs: map[int64]*rookOrb{}, inOrb: map[int64]int64{},
-		attackers: map[int64]int{}, lastStrike: map[int64]time.Time{}}
+		attackers: map[int64]int{}, lastStrike: map[int64]time.Time{}, marked: map[int64]bool{}}
 	s.attack = a
 	if m.dev {
 		log.Printf("rook: attack on %s (herald %v, %d there)", tsid, herald, len(m.h.StreetLocked(tsid)))
@@ -979,22 +995,10 @@ func (m *rook) wingBeat(a *rookAttack) {
 	m.scheduleWingBeat(a, rookWingBeat)
 	m.stateChange(a, "build_up")
 	s := m.streets[a.street]
-	// Each rookable thing has a 50% chance (include/rook.js:35); one already rooked stays as it is.
-	// The street's things as clients report them, and its shared Patch trees as the patches module
-	// has them now (G564 slice 2).
-	classes := make(map[string]string, len(s.keys))
-	for key, class := range s.keys {
-		if rookKeyRe.MatchString(key) {
-			classes[key] = class
-		}
-	}
-	if fn, ok := m.h.ProvidedLocked("patches.rookable").(func(string) map[string]string); ok {
-		for key, class := range fn(a.street) {
-			if rookableClasses[class] && rookKeyClass(key) == class {
-				classes[key] = class
-			}
-		}
-	}
+	// Each rookable thing has the wave's chance (rookWaveChance; include/rook.js:35 gave every wave the
+	// first one's 50%); one already rooked stays as it is.
+	chance := rookWaveChance(a.wingBeats + 1)
+	classes := m.things(s, a.street)
 	keys := make([]string, 0, len(classes))
 	for key := range classes {
 		keys = append(keys, key)
@@ -1005,10 +1009,10 @@ func (m *rook) wingBeat(a *rookAttack) {
 		if s.rooked[key] != nil {
 			continue
 		}
-		if m.roll() < rookChance {
+		if m.roll() < chance {
 			s.rooked[key] = &rookedThing{class: classes[key]}
 			hit = append(hit, key)
-			// A Patch tree: stripped, or killed at health 1, for everyone (patches_trees.go rookTree).
+			// A Patch tree: stripped for everyone (patches_trees.go rookTree).
 			if sm := rookPatchKeyRe.FindStringSubmatch(key); sm != nil {
 				if strip, ok := m.h.ProvidedLocked("patches.rookTree").(func(string, string) bool); ok {
 					strip(a.street, sm[2])
@@ -1036,12 +1040,13 @@ func (m *rook) wingBeat(a *rookAttack) {
 		m.you(cl, "wing_beat", map[string]any{"energy": -rookWingEnergy, "mood": -rookWingMood})
 	}
 	ev := map[string]any{"type": "wing_beat", "n": a.wingBeats, "hit": hit}
+	m.strikePlayers(a, chance, ev) // rook_waves.go: knocked down, or dizzy and slow
 	if a.wingBeats >= rookMaxWingBeats {
 		m.cancelWingBeat(a)
 		a.phase = "departed"
 		a.clockAt = m.h.Now().Add(rookDepartClear)
 		m.broadcast(a.street, ev)
-		m.departLocked(a, map[string]any{"type": "depart"})
+		m.departLocked(a, map[string]any{"type": "depart", "lost": true})
 		return
 	}
 	a.clockAt = a.wingAt
@@ -1084,10 +1089,18 @@ func (m *rook) stunnedOn(a *rookAttack) {
 	m.cancelWingBeat(a)
 	m.cancel(a, "angry")
 	m.stateChange(a, "stunned")
+	a.marked = map[int64]bool{} // stunned in time: nobody is a target any more
 	a.clockAt = m.h.Now().Add(rookStunRecovery)
-	m.after(a, "recovery", rookStunRecovery, func() {
+	m.armRecovery(a)
+	m.loveSoon(a) // rook_waves.go: the hug or kiss window
+}
+
+// armRecovery runs the stun out at a.clockAt (hugs and kisses move it, rook_waves.go).
+func (m *rook) armRecovery(a *rookAttack) {
+	m.after(a, "recovery", a.clockAt.Sub(m.h.Now()), func() {
 		// stunRecovery 466-473, plus our re-armed wing beat.
 		a.phase, a.stun = "build_up", 0
+		m.endLove(a)
 		m.stateChange(a, "build_up")
 		m.scheduleWingBeat(a, rookWingBeat)
 		a.clockAt = a.wingAt
@@ -1109,6 +1122,7 @@ func (m *rook) clear(a *rookAttack) {
 		log.Printf("rook: %s clear (defeated %v, wing beats %d, health %d/%d)", a.street, defeated, a.wingBeats, a.health, a.maxHealth)
 	}
 	s.attack = nil
+	s.allUp() // rook_waves.go
 	s.restUntil = m.h.Now().Add(rookStreetRest)
 	m.save()
 	m.broadcast(a.street, map[string]any{"type": "clear", "defeated": defeated})
@@ -1130,6 +1144,9 @@ func (m *rook) handleOrb(cl *Client, _ json.RawMessage) {
 		return
 	}
 	_, a := m.here(cl)
+	if m.isDown(cl, "orb") {
+		return
+	}
 	if !rookCanStun(a) {
 		m.no(cl, "orb", "wait", "You'll have to wait until the right time to unleash the awesome power of Martial Imagination.") // focusing_orb.js:585
 		return
@@ -1169,6 +1186,9 @@ func (m *rook) handleOrbJoin(cl *Client, frame json.RawMessage) {
 		return
 	}
 	_, a := m.here(cl)
+	if m.isDown(cl, "orb_join") {
+		return
+	}
 	if a == nil || a.orbs[msg.By] == nil {
 		m.no(cl, "orb_join", "gone", "That orb has already been released.")
 		return
@@ -1241,6 +1261,12 @@ func (m *rook) fireOrb(a *rookAttack, o *rookOrb) {
 	first := a.phase == "build_up" // doOrbAttack 691: FIRST STUN ATTEMPT!
 	players := append([]int64{o.by}, o.joiners...)
 	m.dropOrb(a, o.by)
+	if n >= 1 {
+		// inc_rook.js doOrbAttack 803-811: everyone who got in on the attack gets the Rook's Wrath.
+		for _, id := range players {
+			a.marked[id] = true
+		}
+	}
 	if n >= 1 && n <= 8 {
 		damage, xp := rookStun(n)
 		m.youID(o.by, a.street, "stun_lead", map[string]any{"xp": xp})
@@ -1353,6 +1379,9 @@ func (m *rook) handlePrime(cl *Client, frame json.RawMessage) {
 		m.no(cl, "prime", "slow_down", "Slow down a little.")
 		return
 	}
+	if m.isDown(cl, "prime") {
+		return
+	}
 	_, a := m.here(cl)
 	if a == nil || a.phase == "herald" || a.phase == "dead" || a.phase == "departed" {
 		m.no(cl, "prime", "not_rooked", "You can prime a shrine only in the presence of enemies of imagination.") // npc_shrine_*.js:197
@@ -1434,6 +1463,9 @@ func (m *rook) handleStrike(cl *Client, frame json.RawMessage) {
 		m.no(cl, "strike", "slow_down", "Slow down a little.")
 		return
 	}
+	if m.isDown(cl, "strike") {
+		return
+	}
 	_, a := m.here(cl)
 	if a == nil || a.phase == "herald" || a.phase == "departed" || a.phase == "dead" {
 		m.no(cl, "strike", "not_rooked", "There is no Rook here to strike.")
@@ -1489,6 +1521,7 @@ func (m *rook) handleStrike(cl *Client, frame json.RawMessage) {
 func (m *rook) defeat(a *rookAttack) {
 	a.health, a.phase, a.angry = 0, "dead", ""
 	m.cancel(a, "recovery")
+	m.endLove(a)
 	m.cancelWingBeat(a)
 	m.stateChange(a, "dead")
 	// The XP is owed until each page saves it (owe.go, R3): a socket that dropped as the Rook fell, or
@@ -1522,6 +1555,9 @@ func (m *rook) handleRevive(cl *Client, frame json.RawMessage) {
 	}
 	if !m.allow(cl) {
 		m.no(cl, "revive", "slow_down", "Slow down a little.")
+		return
+	}
+	if m.isDown(cl, "revive") {
 		return
 	}
 	s := m.streets[cl.Street()]
@@ -1589,6 +1625,9 @@ func (m *rook) handleReviveStart(cl *Client, frame json.RawMessage) {
 	}
 	if !m.allow(cl) {
 		m.no(cl, "revive_start", "slow_down", "Slow down a little.")
+		return
+	}
+	if m.isDown(cl, "revive_start") {
 		return
 	}
 	street := cl.Street()
@@ -1696,6 +1735,7 @@ func (m *rook) handleSync(cl *Client, frame json.RawMessage) {
 	var msg struct {
 		Keys []string          `json:"keys"`
 		Objs map[string]string `json:"objs"` // key -> shared tree id (js/street-objects.js treeId)
+		W    int               `json:"w"`    // 1: this game knows being knocked down (rook_waves.go)
 	}
 	if json.Unmarshal(frame, &msg) != nil || len(msg.Keys) > 64 || len(msg.Objs) > 64 {
 		m.no(cl, "sync", "bad", "That rook message did not check out.")
@@ -1705,6 +1745,7 @@ func (m *rook) handleSync(cl *Client, frame json.RawMessage) {
 	if tsid == "" || !m.allow(cl) {
 		return
 	}
+	m.aware[cl.ID()] = msg.W >= 1
 	_, rookable := m.spot(tsid)
 	if rookable || m.streets[tsid] != nil {
 		s := m.street(tsid)
@@ -1757,6 +1798,7 @@ func (m *rook) left(cl *Client, tsid string) {
 	if s == nil {
 		return
 	}
+	m.leftDown(cl, tsid, s) // rook_waves.go: leaving always ends a knock down
 	// A dose in progress ends with its player leaving (checkConversations 330-346 cancels a healer gone).
 	for key, r := range s.rooked {
 		if _, ok := r.reviving[cl.ID()]; ok {
@@ -1819,7 +1861,11 @@ func (m *rook) handleDev(cl *Client, frame json.RawMessage) {
 		if rookCanStun(s.attack) {
 			m.completeStun(s.attack, &rookOrb{by: cl.ID(), name: cl.Name()}, 1, s.attack.maxStun, false)
 		}
+	case "mark": // the next wave can knock this player down, as after an orb
+		if s.attack != nil {
+			s.attack.marked[cl.ID()] = true
+		}
 	default:
-		m.no(cl, "dev", "bad", "start, attack, wingbeat or stun")
+		m.no(cl, "dev", "bad", "start, attack, wingbeat, stun or mark")
 	}
 }
