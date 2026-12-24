@@ -33,6 +33,7 @@ package main
 //
 //	{"t":"hall_cabinet_move","group":12,"op":"hcab-<16 hex>","kind":"take|put","slot":2,"class":"apple","n":3}
 //	{"t":"hall_sdb_buy","group":12,"uid":2,"op":"hsdb-<16 hex>","count":3,"price":12}
+//	{"t":"hall_sdb_buy","group":12,"uid":2,"op":"hsdb-<16 hex>","count":1,"price":0,"free":true}      I447: from a box given away; the answer has "free":true,"today":n (what is left to take today)
 //
 // Server to client:
 //
@@ -98,6 +99,8 @@ type hallStoreAnswer struct {
 	N        int64           `json:"n,omitempty"`
 	Price    int64           `json:"price,omitempty"`
 	Total    int64           `json:"total,omitempty"`
+	Free     bool            `json:"free,omitempty"`  // I447: given away, not sold
+	Today    int64           `json:"today,omitempty"` // I447: what the player may still take from the box today
 	Stock    int64           `json:"stock"`
 	Kind     string          `json:"kind,omitempty"`
 	Slot     *int64          `json:"slot,omitempty"`
@@ -122,6 +125,8 @@ type hallSdbCall struct {
 	UID   int64  `json:"uid"`
 	Count int64  `json:"count"`
 	Price int64  `json:"price"`
+	// Free (I447): a take from a box its stocker gives away, never a purchase. A site from before it reads a price of 0 and refuses.
+	Free bool `json:"free,omitempty"`
 }
 
 // hallStoreSite is the site's ledger (httpLedger). Calls block; the module makes them off the hub lock.
@@ -696,13 +701,14 @@ func (m *hallSocial) buy(cl *Client, frame json.RawMessage) {
 		Op    string `json:"op"`
 		Count int64  `json:"count"`
 		Price int64  `json:"price"`
+		Free  bool   `json:"free"`
 	}
 	_ = json.Unmarshal(frame, &msg)
 	buyer, op := cl.ID(), msg.Op
 	refuse := func(why, text string) {
 		m.h.SendLocked(cl, map[string]any{"t": "hall_sdb_bought", "group": msg.Group, "op": op, "uid": msg.UID, "status": "refused", "why": why, "text": text})
 	}
-	if msg.Group <= 0 || msg.UID <= 0 || msg.UID > hallBoxesMax || !hallSdbOpRe.MatchString(op) || msg.Price < 0 || msg.Price > sdbPriceMax {
+	if msg.Group <= 0 || msg.UID <= 0 || msg.UID > hallBoxesMax || !hallSdbOpRe.MatchString(op) || msg.Price < 0 || msg.Price > sdbPriceMax || (msg.Free && msg.Price != 0) {
 		refuse("bad", sdbTextBad)
 		return
 	}
@@ -743,7 +749,7 @@ func (m *hallSocial) buy(cl *Client, frame json.RawMessage) {
 	}
 	m.busy[op] = buyer
 	site := m.site
-	call := hallSdbCall{Op: op, Buyer: buyer, Group: msg.Group, UID: msg.UID, Count: count, Price: msg.Price}
+	call := hallSdbCall{Op: op, Buyer: buyer, Group: msg.Group, UID: msg.UID, Count: count, Price: msg.Price, Free: msg.Free}
 	m.spawn(func() {
 		a := site.hallSdb(call)
 		m.h.After(0, func() { m.bought(call, job, def, a) })
@@ -764,13 +770,20 @@ func (m *hallSocial) bought(c hallSdbCall, job string, def projJob, a hallStoreA
 		out := map[string]any{"t": "hall_sdb_bought", "group": c.Group, "op": c.Op, "uid": c.UID, "status": a.Status, "why": a.Why, "text": a.Text}
 		if a.Status == "settled" {
 			out["class"], out["n"], out["price"], out["total"], out["stock"] = a.Class, a.N, a.Price, a.Total, a.Stock
+			if a.Free {
+				out["free"], out["today"] = true, a.Today
+			}
 		}
 		m.h.SendLocked(b, out)
 	}
 	if a.Status != "settled" {
 		return
 	}
-	log.Printf("hall: %d bought %d %s from group %d's box %d for %d (%s)", c.Buyer, a.N, a.Class, c.Group, c.UID, a.Total, c.Op)
+	if a.Free {
+		log.Printf("hall: %d took %d %s free from group %d's box %d (%s)", c.Buyer, a.N, a.Class, c.Group, c.UID, c.Op)
+	} else {
+		log.Printf("hall: %d bought %d %s from group %d's box %d for %d (%s)", c.Buyer, a.N, a.Class, c.Group, c.UID, a.Total, c.Op)
+	}
 	m.note(c.Group, a.Note)
 	m.sendStreets(map[string]any{"t": "hall_shop", "job": job, "group": c.Group, "uid": c.UID, "stock": a.Stock}, frontStreets(def)...)
 }
