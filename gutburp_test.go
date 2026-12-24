@@ -65,3 +65,39 @@ func TestGutExitBurpsToTheStreet(t *testing.T) {
 		}
 	}
 }
+
+// LA9BT2I0ILD340S.xml player_enter: dropping into Shim Shiri from above, everyone else there hears FART.
+func TestShimShiriDropFartsToTheStreet(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	saved := modules
+	modules = []moduleFactory{newGutBurp}
+	h := NewHub(func() time.Time { return now })
+	modules = saved
+	join := func(cl *Client, street string, y float64) {
+		now = now.Add(2 * time.Second)
+		b, _ := json.Marshal(map[string]any{"t": "join", "street": street, "x": 0, "y": y})
+		h.Handle(cl, b)
+	}
+	ada := h.Connect(Claims{Sub: 1, Name: "Ada"})
+	bo := h.Connect(Claims{Sub: 2, Name: "Bo"})
+	join(bo, gutFartStreet, 884)
+	for _, c := range []struct {
+		from string
+		y    float64
+		want int
+	}{{"GA9TKSRJ7LD3SGK", 40, 1}, {"GA9TKSRJ7LD3SGK", 884, 0}, {gutFartStreet, 40, 0}} {
+		if c.from != gutFartStreet {
+			join(ada, c.from, 100)
+		}
+		drain(bo)
+		drain(ada)
+		join(ada, gutFartStreet, c.y)
+		got := kinds(drain(bo), "sound")
+		if len(got) != c.want || (c.want == 1 && got[0]["key"] != "FART") {
+			t.Fatalf("from %s at %v Bo heard %v", c.from, c.y, got)
+		}
+		if n := len(kinds(drain(ada), "sound")); n != 0 {
+			t.Fatalf("Ada was sent her own sound")
+		}
+	}
+}

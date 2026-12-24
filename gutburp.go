@@ -8,6 +8,10 @@ package main
 // Server to client:
 //
 //	{"t":"sound","key":"BURP"}   to the others on the exit street when a player comes out of the gut
+//	{"t":"sound","key":"FART"}   to the others on Shim Shiri when a player drops in from above
+//
+// The second is that street's own player_enter (LA9BT2I0ILD340S.xml: pc.y < -500; W96, 2026-12-23): the
+// street runs from -1000 to 0 there and from 0 to 1000 in the game, so -500 is 500.
 //
 // The arriving player's own game plays it on arrival (js/features/gut-burp-feature.js), so this goes to
 // the others only. The street a player came from is the street the hub saw them leave last (a rejoin of
@@ -25,7 +29,12 @@ var gutExits = map[string]string{
 	"GIFF8A7EAO72NPH": "GA9UIKNQ7LD3SN0", // Hazy Gate 3, from Yellow Yawning
 }
 
-const gutBurpSound = "BURP"
+const (
+	gutBurpSound  = "BURP"
+	gutFartSound  = "FART"
+	gutFartStreet = "GA9BT2I0ILD340S" // Shim Shiri
+	gutFartY      = 500
+)
 
 type gutBurp struct {
 	h    *Hub
@@ -41,6 +50,8 @@ func (m *gutBurp) Register(r *Registry) {
 		from := m.left[cl.id]
 		if from != "" && gutExits[cl.street] == from {
 			m.h.broadcastLocked(cl, map[string]any{"t": "sound", "key": gutBurpSound})
+		} else if from != cl.street && cl.street == gutFartStreet && cl.player.Y < gutFartY {
+			m.h.broadcastLocked(cl, map[string]any{"t": "sound", "key": gutFartSound})
 		}
 	})
 }
