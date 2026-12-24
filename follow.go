@@ -475,7 +475,7 @@ func (m *follows) left(cl *Client, _ string) {
 	}
 	m.away[id] = m.h.After(followAwayWait, func() {
 		delete(m.away, id)
-		if c := m.h.ClientLocked(id); c != nil && c.Street() == "" {
+		if c := m.h.ClientLocked(id); c != nil && (c.Street() == "" || passingThrough(c.Street())) {
 			m.removeFollowers(id, "private")
 		}
 	})
@@ -485,7 +485,9 @@ func (m *follows) joined(cl *Client) {
 	id, street := cl.ID(), cl.Street()
 	m.joinedAt[id] = m.h.Now()
 	// As a follower: where the leader went, a street they were sent to on the way, or somewhere else.
-	if leader := m.leaderOf[id]; leader != 0 {
+	// #1784: passingThrough (RH_HOME_*) is only seen briefly while leaving a home before the
+	// destination street loads, so it does not count as wandering off.
+	if leader := m.leaderOf[id]; leader != 0 && !passingThrough(street) {
 		l := m.h.ClientLocked(leader)
 		sent := m.sent[id]
 		at := -1
@@ -511,19 +513,26 @@ func (m *follows) joined(cl *Client) {
 	}
 	// As a leader: the followers go where the leader went, or are let go at a private place.
 	if set := m.of[id]; len(set) > 0 {
-		m.cancelAway(id)
-		if followPrivate(street) {
-			m.removeFollowers(id, "private")
-		} else {
-			via := "walk"
-			tp := m.tp[id]
-			if tp != nil && tp.street == street && m.h.Now().Before(tp.exp) {
-				via = "teleport"
+		if passingThrough(street) {
+			// #1784: hold followers on the away timer during the transient RH_HOME_* handoff.
+			if m.away[id] == nil {
+				m.left(cl, street)
 			}
-			m.goFollowers(cl, via)
-			if via == "teleport" {
-				delete(m.tp, id)
-				m.teleported(cl, tp.kind)
+		} else {
+			m.cancelAway(id)
+			if followPrivate(street) {
+				m.removeFollowers(id, "private")
+			} else {
+				via := "walk"
+				tp := m.tp[id]
+				if tp != nil && tp.street == street && m.h.Now().Before(tp.exp) {
+					via = "teleport"
+				}
+				m.goFollowers(cl, via)
+				if via == "teleport" {
+					delete(m.tp, id)
+					m.teleported(cl, tp.kind)
+				}
 			}
 		}
 	}

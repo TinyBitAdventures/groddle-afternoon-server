@@ -461,3 +461,60 @@ func TestFollowBusyLeaderAndOneAskAtATime(t *testing.T) {
 		t.Fatalf("asks %v asking %v", len(r.m.asks[1]), r.m.asking[2])
 	}
 }
+
+func TestFollowTeleportFromOwnHomeThroughHomeSceneKey1784(t *testing.T) {
+	r := newFollowRig(t)
+	leader := r.connect(1, "Mogen")
+	r.join(leader, "HOME_1", 0)
+	var fs []*Client
+	for i := int64(2); i <= 4; i++ {
+		f := r.connect(i, fmt.Sprintf("F%d", i))
+		r.join(f, "HOME_1", 0)
+		r.follow(f, leader)
+		fs = append(fs, f)
+	}
+	// Leader teleports from own home to a public street; an older client briefly joins RH_HOME_EXT in between.
+	r.do(leader, map[string]any{"t": "follow_teleport", "street": "GA5T", "kind": "plain"})
+	r.join(leader, "RH_HOME_EXT", 0)
+	for _, f := range fs {
+		if len(kinds(drain(f), "follow_ended")) != 0 {
+			t.Fatalf("follower %s dropped during RH_HOME_EXT handoff", f.Name())
+		}
+	}
+	r.join(leader, "GA5T", 50)
+	if r.fire(followAwayWait) != 0 {
+		t.Fatal("away timer survived arrival at GA5T")
+	}
+	for _, f := range fs {
+		if g := followOne(t, drain(f), "follow_go"); g["via"] != "teleport" || g["street"] != "GA5T" {
+			t.Fatalf("follower %s follow_go = %v", f.Name(), g)
+		}
+		// Follower also passes through RH_HOME_EXT before landing on GA5T.
+		r.join(f, "RH_HOME_EXT", 0)
+		if len(kinds(drain(f), "follow_ended")) != 0 {
+			t.Fatalf("follower %s stopped during own RH_HOME_EXT handoff", f.Name())
+		}
+		r.join(f, "GA5T", 40)
+		if a := followOne(t, drain(f), "follow_arrived"); a["street"] != "GA5T" {
+			t.Fatalf("follower %s follow_arrived = %v", f.Name(), a)
+		}
+	}
+	drain(leader)
+	if r.fire(followTeleportDone) != 1 {
+		t.Fatal("expected teleport_complete timer")
+	}
+	if m := followOne(t, drain(leader), "follow_teleported"); m["followers"] != float64(3) || m["complete"] != float64(3) {
+		t.Fatalf("follow_teleported = %v", m)
+	}
+
+	// Staying stuck on RH_HOME_EXT for followAwayWait still releases followers eventually.
+	r.join(leader, "RH_HOME_EXT", 0)
+	if r.fire(followAwayWait) != 1 {
+		t.Fatal("expected away timer to fire if stuck on RH_HOME_EXT")
+	}
+	for _, f := range fs {
+		if m := followOne(t, drain(f), "follow_ended"); m["why"] != "private" {
+			t.Fatalf("stuck RH_HOME_EXT ended = %v", m)
+		}
+	}
+}
