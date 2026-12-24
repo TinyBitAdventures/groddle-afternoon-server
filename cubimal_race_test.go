@@ -303,3 +303,25 @@ func TestCubiRaceTableIsTheGames(t *testing.T) {
 		t.Fatalf("labels %d", len(r.m.t.Labels))
 	}
 }
+
+func TestCubiRaceLeftDirection(t *testing.T) {
+	r := newCubiRaceRig(t)
+	ada, bo := r.connect(1, "Ada"), r.connect(2, "Bo")
+	r.join(ada, "GA5A", 1400, 500)
+	r.join(bo, "GA5A", 600, 500)
+	drain(ada)
+	drain(bo)
+
+	r.do(ada, map[string]any{"t": "cubi_race", "ref": 1, "c": "npc_cubimal_chick", "name": "", "x": 1400, "y": 500, "dir": -1, "speed": 50, "secs": 5})
+	race := cubiOne(t, drain(bo), "cubi_race")["race"].(map[string]any)
+	if race["dir"] != float64(-1) {
+		t.Fatalf("expected dir -1, got %v", race["dir"])
+	}
+	// Runs left 50 * 2 * 5 = 500 px -> x = 900 -> 5 planks.
+	r.advance(7 * time.Second)
+	r.do(ada, map[string]any{"t": "cubi_race_end", "ref": 1, "x": 900})
+	end := cubiOne(t, drain(bo), "cubi_race_end")
+	if end["x"] != float64(900) || end["planks"] != 5.0 || end["text"] != "Ada's Chick Cubimal went 5 planks before stopping." {
+		t.Fatalf("left end %v", end)
+	}
+}

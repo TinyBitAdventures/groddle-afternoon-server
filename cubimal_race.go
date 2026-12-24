@@ -88,6 +88,7 @@ type cubiRacer struct {
 	class     string
 	label     string
 	x, y      float64
+	dir       int // 1 right (default), -1 left (#1775)
 	speed     int
 	secs      int
 	placedAt  time.Time
@@ -129,7 +130,7 @@ func (m *cubiRaces) refuse(cl *Client, message string) { m.h.ErrorLocked(cl, "cu
 
 func (m *cubiRaces) view(r *cubiRacer) map[string]any {
 	return map[string]any{"id": r.id, "owner": r.owner, "name": r.ownerName, "c": r.class, "label": r.label,
-		"x": math.Round(r.x), "y": math.Round(r.y), "speed": r.speed, "secs": r.secs,
+		"x": math.Round(r.x), "y": math.Round(r.y), "dir": r.dir, "speed": r.speed, "secs": r.secs,
 		"ago": m.h.Now().Sub(r.placedAt).Milliseconds()}
 }
 
@@ -150,6 +151,7 @@ func (m *cubiRaces) place(cl *Client, frame json.RawMessage) {
 		Name  string   `json:"name"`
 		X     *float64 `json:"x"`
 		Y     *float64 `json:"y"`
+		Dir   int      `json:"dir"`
 		Speed float64  `json:"speed"`
 		Secs  float64  `json:"secs"`
 	}
@@ -197,8 +199,12 @@ func (m *cubiRaces) place(cl *Client, frame json.RawMessage) {
 	if label == "" {
 		label = kind
 	}
+	dir := 1
+	if msg.Dir < 0 {
+		dir = -1
+	}
 	r := &cubiRacer{id: id, owner: cl.ID(), ownerName: cl.Name(), ref: msg.Ref, street: street, class: msg.C, label: label,
-		x: x, y: y, speed: speed, secs: secs, placedAt: now}
+		x: x, y: y, dir: dir, speed: speed, secs: secs, placedAt: now}
 	m.races[id] = r
 	m.h.BroadcastStreetLocked(street, map[string]any{"t": "cubi_race", "race": m.view(r)}, cl.ID())
 	windUp := time.Duration(m.t.Race.WindUpMs) * time.Millisecond
@@ -262,12 +268,13 @@ func (m *cubiRaces) end(cl *Client, frame json.RawMessage) {
 	full := float64(r.speed) * m.t.Race.PxPerSpeed * float64(r.secs)
 	run := m.h.Now().Sub(r.placedAt) - time.Duration(m.t.Race.WindUpMs)*time.Millisecond + cubiRaceSlack
 	byTime := float64(r.speed) * m.t.Race.PxPerSpeed * math.Max(0, run.Seconds())
-	dx := math.Round(math.Max(0, math.Min(msg.X-r.x, math.Min(full, byTime))))
+	signed := (msg.X - r.x) * float64(r.dir)
+	dx := math.Round(math.Max(0, math.Min(signed, math.Min(full, byTime))))
 	if math.IsNaN(dx) {
 		dx = 0
 	}
 	planks := dx / m.t.Race.PlankPx
-	endX := r.x + dx
+	endX := r.x + dx*float64(r.dir)
 	text := fmt.Sprintf(m.t.Race.Went, r.ownerName+"'s", m.t.Labels[r.class], planksText(planks))
 	m.h.BroadcastStreetLocked(r.street, map[string]any{"t": "cubi_race_end", "id": r.id, "x": endX, "planks": planks, "text": text}, r.owner)
 	// isSwarm counts it until returnToPack, three seconds on.
