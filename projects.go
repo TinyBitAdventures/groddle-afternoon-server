@@ -19,6 +19,7 @@ package main
 //	{"t":"project_ack","id":"…"}                                         you applied a project_given / project_reward and saved
 //	{"t":"project_sync"}                                                 after a join (and on connect): the world, the featured project, this street, the first of what you are owed
 //	{"t":"project_sync","mine":true}                                     the same, and every project you have put anything into (project_mine)
+//	{"t":"project_bell","job":"62","on":true}                            tell me when it opens (project_bells.go)
 //	{"t":"project_work_start",…} and {"t":"project_work_stop"}           a run of work began or ended: the street's tool bubbles (projects_crew.go)
 //
 // Server to client:
@@ -436,6 +437,8 @@ type projState struct {
 	TowerLegacy map[string]int64 `json:"towerLegacy,omitempty"`
 	// Lane apttower: the apartment towers whose restoration an administrator started: tower -> when (apt_towers.go).
 	Towers map[string]int64 `json:"towers,omitempty"`
+	// I469: who asked to be told when a project opens (project_bells.go).
+	Bells map[int64]*projBells `json:"bells,omitempty"`
 }
 
 func newProjState() *projState {
@@ -478,6 +481,10 @@ type projects struct {
 	treeStarting, treeEnding func() bool
 	// The cleanups' next morning (upkeep.go).
 	upkeepTimer func() bool
+	// I469: the timer for the next bell (when it is set for, ms), and each player's switch rate (project_bells.go).
+	bellAt   int64
+	bellOff  func() bool
+	bellRate map[int64]*bucket
 	// Call #4: per-player contribution cap per requirement in each phase on community street projects.
 	// Production default: 0.25 (25%) for community projects, 0.15 (15%) for tower restorations/cleanups,
 	// and 0.08 (8%) for daily street cleanups, for 12 hours after the phase opens. Setting capFrac <= 0 disables all.
@@ -567,6 +574,7 @@ func newProjectsWith(h *Hub, t projTable, path string) *projects {
 	}
 	m.ensureFeatured() // projects_featured.go: one featured project, picked now when none stands
 	m.featuredReopen() // and one waiting between phases is featured again once open (its timer)
+	m.bellsCheck()     // project_bells.go: what opened while the server was down, and the next timer
 	return m
 }
 
@@ -638,6 +646,7 @@ func (m *projects) Register(r *Registry) {
 	m.registerFeatured(r) // projects_featured.go: the featured project on connect, project_featured_dev
 	m.registerTree(r)     // glitchmas_tree.go: the Glitchmas Tree's season (G1375)
 	m.registerUpkeep(r)   // upkeep.go: a cleanup each morning (lane upkeep)
+	m.registerBells(r)    // project_bells.go: project_bell, "Tell me when it opens" (I469)
 	r.OnConnect(m.connected)
 	r.OnConnect(m.hallsConnected)
 	m.armHalls() // after the ledger is set: a claim that ran out while the server was down is told to the site
@@ -1890,6 +1899,7 @@ func (m *projects) settleIfComplete(jobID string, by ...int64) {
 		}
 		m.st.Credits[cr.c.ID] = cr.c
 	}
+	m.bellsCheck() // project_bells.go: the next phase opens now or later, or the project is done
 	m.save()
 	for _, cr := range credits {
 		if c := m.st.Credits[cr.c.ID]; c != nil {
@@ -2083,7 +2093,7 @@ func (m *projects) sync(cl *Client, frame json.RawMessage) {
 			built[id] = b
 		}
 	}
-	m.h.SendLocked(cl, map[string]any{"t": "project_world", "now": m.ms(), "built": built, "rest": m.st.Rest})
+	m.h.SendLocked(cl, map[string]any{"t": "project_world", "now": m.ms(), "built": built, "rest": m.st.Rest, "bells": m.bellsOf(cl.ID()), "bellMax": projectBellMax})
 	m.featuredReopen()                  // projects_featured.go: Back, once open (G1140)
 	m.h.SendLocked(cl, m.featuredMsg()) // projects_featured.go
 	if cl.Street() != "" {
@@ -2104,6 +2114,7 @@ func (m *projects) sync(cl *Client, frame json.RawMessage) {
 	}
 	m.seasonSync(cl) // glitchmas_tree.go: this season's tree, wherever the asker stands
 	m.pace.start(cl, nil)
+	m.bellsSync(cl) // project_bells.go: what opened while they were away
 	if ask.Mine {
 		m.mine(cl)
 	}
@@ -2112,6 +2123,7 @@ func (m *projects) sync(cl *Client, frame json.RawMessage) {
 // mine sends project_mine: every project the player has put anything into, on any street, each
 // row with the player's own share (rowJSON). A home's restoration is its home's (home_projects.go)
 // and stays out, as it does from project_world; a group hall that ran out of time has no row left.
+// One they only have a bell on comes too (project_bells.go), so its card is there to turn it off.
 func (m *projects) mine(cl *Client) {
 	jobs := map[string]any{}
 	for id, r := range m.st.Jobs {
@@ -2119,6 +2131,11 @@ func (m *projects) mine(cl *Client) {
 			continue
 		}
 		jobs[id] = m.rowJSON(id, r, cl.ID())
+	}
+	for _, id := range m.bellsOf(cl.ID()) {
+		if jobs[id] == nil {
+			jobs[id] = m.rowJSON(id, m.st.Jobs[id], cl.ID())
+		}
 	}
 	m.h.SendLocked(cl, map[string]any{"t": "project_mine", "now": m.ms(), "jobs": jobs})
 }

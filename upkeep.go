@@ -280,6 +280,7 @@ func (m *projects) upkeepStart(id, by string) string {
 	now := m.ms()
 	was := u.Job
 	delete(m.st.Jobs, id) // each run is a fresh project
+	m.bellsDrop(id)       // and so are its bells (project_bells.go)
 	u.Job, u.Since = id, now
 	u.Last[id] = now
 	if job.Upkeep == "tower" {
@@ -287,6 +288,7 @@ func (m *projects) upkeepStart(id, by string) string {
 	}
 	m.st.Featured = &projFeatured{Job: id, Since: now, By: "upkeep"}
 	m.armFeaturedBack()
+	m.bellsCheck() // an unfinished cleanup this one replaces has nothing left to open
 	m.queueNotice(m.featuredText(id))
 	log.Printf("upkeep: %s (%s) started by %s", id, job.Label, by)
 	m.save()
