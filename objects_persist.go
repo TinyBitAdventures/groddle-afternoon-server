@@ -249,7 +249,8 @@ func (o *objects) revive(spot *objSpot, r *objRec) *liveObj {
 			ob.goneDay, ob.goneWhy = r.GoneDay, r.GoneWhy
 		}
 		ob.crops, ob.plops = o.plopsFromRecord(r.Crops, r.Plops)
-		if t := r.Trip; t != nil && t.Leg >= 0 && t.Eat >= 0 && t.Leg < 3_600_000 && t.Eat < 3_600_000 {
+		if t := r.Trip; t != nil && t.Leg >= 0 && t.Eat >= 0 && t.Leg < 3_600_000 && t.Eat < 3_600_000 && spot.holds(t.X0) && spot.holds(t.X1) {
+			// A walk that set out before its pen's walls held it is dropped: it is back on its path.
 			trip := *t
 			ob.trip = &trip
 			ob.eatingFood = trip.Stack

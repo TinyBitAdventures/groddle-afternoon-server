@@ -350,7 +350,7 @@ func (o *objects) pigTwiceDaily(street string, ob *liveObj, pigs []*liveObj) []m
 	// path's clock (startTrip) and eats on arrival (onFoodPathing), and everyone sees the same walk.
 	if scanned && ob.hunger > 0 && ob.trip == nil && !o.pigRooked(street, ob) && !o.goForFood(street, ob, "") {
 		x := o.pigX(street, ob)
-		if tree := o.fruitNear(street, x, ob.spot.y); tree != nil {
+		if tree := o.fruitWhere(street, x, ob.spot.y, ob.spot.holds); tree != nil {
 			o.startTrip(street, ob, tree.spot.x, tree.spot.id, "")
 			o.forget(street, tree)
 		}
@@ -376,7 +376,7 @@ func (o *objects) pigFood(street, id string, x, y float64) {
 			continue
 		}
 		px := o.pigX(street, ob)
-		if math.Abs(px-x) > pigReachX {
+		if math.Abs(px-x) > pigReachX || !spot.holds(x) {
 			continue
 		}
 		if d := math.Abs(px - x); d < bestD || (d == bestD && spot.id < best.spot.id) {
@@ -398,6 +398,10 @@ func (o *objects) goForFood(street string, ob *liveObj, id string) bool {
 		return false
 	}
 	id, at := food(street, id, o.pigX(street, ob), ob.spot.y, pigReachX, pigEatDY)
+	if id != "" && !ob.spot.holds(at) {
+		// The nearest lies past a wall that stops animals: the nearest on its own side, if any.
+		id, at = o.foodInside(street, ob)
+	}
 	if id == "" {
 		return false
 	}
@@ -409,6 +413,11 @@ func (o *objects) goForFood(street string, ob *liveObj, id string) bool {
 // stands (x) (onTwiceDaily's trant scan, then the pathing, js/animal-mood-feature.js findFoodFor),
 // or nil.
 func (o *objects) fruitNear(street string, x, y float64) *liveObj {
+	return o.fruitWhere(street, x, y, func(float64) bool { return true })
+}
+
+// fruitWhere is fruitNear among the trees whose x ok answers for (a penned Piggy's own side, objects_walls.go).
+func (o *objects) fruitWhere(street string, x, y float64, ok func(float64) bool) *liveObj {
 	var best *liveObj
 	bestD := math.Inf(1)
 	ids := make([]string, 0)
@@ -420,7 +429,7 @@ func (o *objects) fruitNear(street string, x, y float64) *liveObj {
 	sort.Strings(ids)
 	for _, id := range ids {
 		spot := o.spotOf(street, id)
-		if math.Abs(spot.y-y) > pigEatDY || math.Abs(spot.x-x) > pigReachX || o.rooked(street, id) {
+		if math.Abs(spot.y-y) > pigEatDY || math.Abs(spot.x-x) > pigReachX || !ok(spot.x) || o.rooked(street, id) {
 			continue
 		}
 		tree := o.get(street, spot)
@@ -569,12 +578,12 @@ func (o *objects) tripStop(street string, ob *liveObj, x0, fx float64, tree bool
 	}
 	for _, side := range []float64{near, -near} {
 		for k := 0; k < 4; k++ {
-			if x := fx + side*(first+float64(k)*rule.Gap); free(x) {
+			if x := fx + side*(first+float64(k)*rule.Gap); free(x) && ob.spot.inside(x) == x {
 				return x
 			}
 		}
 	}
-	return fx + near*(first+4*rule.Gap)
+	return ob.spot.inside(fx + near*(first+4*rule.Gap))
 }
 
 // startTrip sets a Piggy off for food at fx (a tree's fruit, or a stack on the ground) from where
@@ -708,7 +717,7 @@ func (o *objects) pigsToTree(street string, treeSpot *objSpot) {
 		if ob == nil || ob.hunger <= 0 || ob.trip != nil || math.Abs(ob.spot.y-treeSpot.y) > pigEatDY || o.pigRooked(street, ob) {
 			continue
 		}
-		if math.Abs(o.pigX(street, ob)-treeSpot.x) > pigReachX {
+		if math.Abs(o.pigX(street, ob)-treeSpot.x) > pigReachX || !ob.spot.holds(treeSpot.x) {
 			continue
 		}
 		o.startTrip(street, ob, treeSpot.x, treeSpot.id, "")
@@ -804,7 +813,7 @@ func (o *objects) tendPig(street string, ob *liveObj, m objAct, perks map[string
 		var also []*liveObj
 		{
 			spot := o.spotOf(street, m.On)
-			if spot == nil || spot.kind != "tree" || !strings.HasPrefix(m.On, "tree:") || math.Abs(spot.x-ob.spot.x) > pigReachX {
+			if spot == nil || spot.kind != "tree" || !strings.HasPrefix(m.On, "tree:") || math.Abs(spot.x-ob.spot.x) > pigReachX || !ob.spot.holds(spot.x) {
 				return refuse("unknown", "That is not something here.")
 			}
 			tree := o.get(street, spot)

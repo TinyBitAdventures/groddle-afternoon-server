@@ -346,6 +346,8 @@ type objSpot struct {
 	index    int     // pig: its spawn index (the seed its stops are rolled from, pigpath.go)
 	rng      float64 // pig: how far it walks each way of its spot (animalPatrolRange)
 	worldW   float64 // batterfly: its street's width, the span it flies over (flierpath.go)
+	lo, hi   float64 // pig: the x's the walls that stop animals keep it between (both 0: none, objects_walls.go)
+	penned   bool    // chicken: on a street with a pen, where an older page draws it at its old place (objects_walls.go)
 }
 
 type objWorld struct {
@@ -384,7 +386,8 @@ type objRow struct {
 	Drag     [][]any           `json:"dragons"`
 	Trunk    []float64         `json:"trunks"`
 	Sad      bool              `json:"sad"`
-	W        float64           `json:"w"` // the street's width, with Batterflies (their flight, flierpath.go)
+	W        float64           `json:"w"`   // the street's width, with Batterflies (their flight, flierpath.go)
+	Pen      bool              `json:"pen"` // its Piggies and Chickens stand in an animal pen (objects_walls.go)
 	Upgrades map[string]objRow `json:"upgrades"`
 }
 
@@ -500,8 +503,20 @@ func (w *objWorld) parseRow(tsid string, row objRow) (map[string]*objSpot, error
 				rng = v
 			}
 		}
+		// The walls it keeps between, where there are any (objects_walls.go).
+		var lo, hi float64
+		if len(r) > 4 {
+			var ok1, ok2 bool
+			if len(r) == 6 {
+				lo, ok1 = num(r[4])
+				hi, ok2 = num(r[5])
+			}
+			if !ok1 || !ok2 || lo >= x || hi <= x {
+				return nil, fmt.Errorf("%s: bad pig %v", tsid, r)
+			}
+		}
 		id := "pig:" + strconv.Itoa(int(i))
-		spots[id] = &objSpot{id: id, kind: "pig", class: "npc_piggy", x: x, y: y, index: int(i), rng: rng}
+		spots[id] = &objSpot{id: id, kind: "pig", class: "npc_piggy", x: x, y: y, index: int(i), rng: rng, lo: lo, hi: hi}
 	}
 	for kind, rows := range map[string][][]any{"chicken": row.Chick, "butterfly": row.Bfly, "batterfly": row.Bat, "kitty": row.Kitty, "crab": row.Crab, "dragon": row.Drag} {
 		for _, r := range rows {
@@ -527,7 +542,7 @@ func (w *objWorld) parseRow(tsid string, row objRow) (map[string]*objSpot, error
 			case "dragon":
 				class = "npc_fire_dragon"
 			}
-			spots[id] = &objSpot{id: id, kind: kind, class: class, x: x, y: y, fly: fly, index: int(i)}
+			spots[id] = &objSpot{id: id, kind: kind, class: class, x: x, y: y, fly: fly, index: int(i), penned: row.Pen && kind == "chicken"}
 			if kind == "batterfly" {
 				spots[id].worldW = row.W
 			}

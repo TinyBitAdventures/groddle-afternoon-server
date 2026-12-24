@@ -441,7 +441,7 @@ func creatureReach(spot *objSpot) (float64, float64) {
 	if spot.fly || spot.kind == "batterfly" {
 		return math.Inf(1), math.Inf(1)
 	}
-	if walker(spot.kind) {
+	if walker(spot.kind) || spot.penned {
 		return math.Inf(1), math.Inf(1)
 	}
 	return creatureReachX, creatureReachY
