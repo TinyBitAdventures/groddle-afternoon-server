@@ -17,9 +17,15 @@ package main
 // Ours: Glitch's admin_edit changed the name with no word to the members; the note is Austin's ruling.
 // The note is the server's, like the featured street project's (channels.go notice): nobody can react
 // to it or reply to it, and it is not sent to the site's long-term chat history, which keeps players' lines.
+//
+// A hall keeps its group's name from the day it was claimed (group_halls.go hallGroup), so one renamed
+// before this call reached halls, or while this server was off, still shows the old name. Every start asks
+// the site about every hall (group_halls.go checkHallsAtStart); its answer carries the group as it is now,
+// and hallNameChecked puts a changed name in the way a live rename does.
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"strconv"
 )
@@ -78,4 +84,40 @@ func (m *channels) groupRenamed(group int64, name, by string) {
 	}
 	m.broadcast(room, map[string]any{"t": "channel_note", "channel": room, "text": text, "at": at}, 0)
 	m.toGroup(group, map[string]any{"t": "group_renamed", "group": group, "name": name})
+}
+
+// hallNameTally counts one start's answers about the halls' groups, for one line in the log (counts only).
+type hallNameTally struct {
+	left, changed, unknown int
+}
+
+// hallNameChecked takes the site's word on a hall's group at a start: its name now, and whether it is
+// private, into the hall as a live change goes (group_mode.go hallGroupChanged), which writes the state
+// and tells everyone only when something changed. A group the site cannot name (gone, or an older site
+// that does not say) changes nothing, and so does a name the live rename would not take: the hall keeps
+// the name it has. A change that came in while the site was answering is newer than the answer and stands.
+func (m *projects) hallNameChecked(a *hallAsk, ans hallAnswer) {
+	r := m.st.Jobs[a.Job]
+	switch {
+	case r == nil || r.Hall == nil || r.Hall.Claim != a.ID || r.Hall.Group != a.was:
+	case ans.Status != "settled" || ans.Group == nil || ans.Group.ID != a.was.ID || ans.Group.Name == "":
+		if a.names != nil {
+			a.names.unknown++
+		}
+	default:
+		name := renameName(ans.Group.Name)
+		if name == "" || filterWords(name) != name { // wordfilter.go: the site's rule for a new name (Groups::nameProblem)
+			name = a.was.Name
+		}
+		private := ans.Group.Private
+		m.h.hallGroupChanged(a.was.ID, name, &private)
+		if a.names != nil && r.Hall.Group != a.was {
+			a.names.changed++
+		}
+	}
+	if a.names != nil {
+		if a.names.left--; a.names.left == 0 {
+			log.Printf("group halls: every hall's group name checked: %d changed, %d not known to the site", a.names.changed, a.names.unknown)
+		}
+	}
 }

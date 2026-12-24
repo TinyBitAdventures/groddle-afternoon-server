@@ -125,14 +125,16 @@ type hallAsk struct {
 	Back     []hallBack `json:"back,omitempty"` // expire, back: what each contributor gets back by mail
 	busy     bool
 	tries    int
+	was      hallGroup      // check: the hall's group as this server had it when it asked (group_rename.go hallNameChecked)
+	names    *hallNameTally // check: this start's count (group_rename.go)
 }
 
 func (a *hallAsk) key() string { return a.Op + ":" + a.ID }
 
 type hallAnswer struct {
-	Status string     `json:"status"`        // settled | refused ("" no answer)
-	Why    string     `json:"why,omitempty"` // member | owns | currants | gone | members
-	Group  *hallGroup `json:"group,omitempty"`
+	Status string     `json:"status"`           // settled | refused ("" no answer)
+	Why    string     `json:"why,omitempty"`    // member | owns | currants | gone | members
+	Group  *hallGroup `json:"group,omitempty"`  // claim, own, check: the group as the site has it now
 	Orphan int64      `json:"orphan,omitempty"` // unix s: the hall's group ended then (check, own; group_hall_rules.go)
 }
 
@@ -266,6 +268,9 @@ func (m *projects) claimAsked(jobID string) *hallAsk {
 // askHall asks the site off the hub lock; the answer comes back under it.
 func (m *projects) askHall(a *hallAsk) {
 	a.busy = true
+	if r := m.st.Jobs[a.Job]; a.Op == "check" && r != nil && r.Hall != nil {
+		a.was = r.Hall.Group // each try's own: an outage can be long
+	}
 	site := m.halls
 	call := *a
 	m.spawn(func() {
@@ -297,7 +302,10 @@ func (m *projects) hallAnswered(a *hallAsk, ans hallAnswer) {
 	case "own":
 		m.owned(a, ans)
 	case "check":
-		m.checked(a, ans) // group_hall_rules.go
+		if ans.Orphan > 0 {
+			m.checked(a, ans) // group_hall_rules.go
+		} // nothing else to keep: a check is asked anew at every start (checkHallsAtStart)
+		m.hallNameChecked(a, ans) // group_rename.go
 	case "release":
 		m.released(a, ans) // group_hall_rules.go
 	default:
@@ -373,8 +381,28 @@ func (m *projects) armHalls() {
 	for _, a := range due {
 		m.armHall(a.id, a.hall)
 	}
-	m.armOrphans() // group_hall_rules.go: a hall with no members frees its lot after its grace
-	m.checkHalls() // and asks the site whether a hall's group ended while this server was away
+	m.armOrphans()        // group_hall_rules.go: a hall with no members frees its lot after its grace
+	m.checkHallsAtStart() // and asks the site what became of each hall's group while this server was away
+}
+
+// checkHallsAtStart asks the site about every hall's group, visited or not: whether it ended
+// (group_hall_rules.go checkHalls) and what it is called now (group_rename.go hallNameChecked). A check
+// left in the state file by the run before is dropped first, or its hall would wait for the first player
+// to connect (hallsConnected).
+func (m *projects) checkHallsAtStart() {
+	for key, a := range m.st.Halls {
+		if a.Op == "check" {
+			delete(m.st.Halls, key)
+		}
+	}
+	m.checkHalls()
+	tally := &hallNameTally{}
+	for _, a := range m.st.Halls {
+		if a.Op == "check" {
+			a.names = tally
+			tally.left++
+		}
+	}
 }
 
 func (m *projects) armHall(jobID string, hall *projHall) {
