@@ -288,6 +288,7 @@ func (m *quarter) Register(r *Registry) {
 		}
 		return 0
 	})
+	r.Provide("quarter.look", m.look) // quarter_hidden.go: an owner showed or hid their name
 	// homes_smoke.go: who holds each lot of a block whose homes have a street front (Quarter lots and
 	// treehouses), or false for any other street, an apartment floor among them.
 	r.Provide("quarter.chimneys", func(street string) (map[int]int64, bool) {
@@ -525,7 +526,7 @@ func (m *quarter) lotsMsg(street string) map[string]any {
 	rows := []map[string]any{}
 	for _, lot := range keys {
 		h := m.lots[street][lot]
-		row := map[string]any{"lot": lot, "owner": map[string]any{"id": h.owner, "name": h.name}}
+		row := map[string]any{"lot": lot, "owner": h.told(street, lot)}
 		if h.room > 0 {
 			row["room"] = h.room
 		}
