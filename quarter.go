@@ -288,6 +288,18 @@ func (m *quarter) Register(r *Registry) {
 		}
 		return 0
 	})
+	// homes_smoke.go: who holds each lot of a block whose homes have a street front (Quarter lots and
+	// treehouses), or false for any other street, an apartment floor among them.
+	r.Provide("quarter.chimneys", func(street string) (map[int]int64, bool) {
+		if !m.isBlock(street) || m.kindOf(street) == quarterKindApartment {
+			return nil, false
+		}
+		out := make(map[int]int64, len(m.lots[street]))
+		for lot, h := range m.lots[street] {
+			out[lot] = h.owner
+		}
+		return out, true
+	})
 	// homes.go knockPlace: the door owner holds on this street (0, "", 0: none here), the street's kind
 	// (kindOf: lot | apartment | treehouse) and the home's room, so a knock in an apartment hall is known to be
 	// on that owner's apartment door, and one on a treehouse block on their treehouse's. lot: the one asked
@@ -456,6 +468,13 @@ func (m *quarter) setTable(rows []quarterRow, live bool) []string {
 	return changed
 }
 
+// ownersChanged has the chimneys looked at again (homes_smoke.go, through presence.go's flush).
+func (m *quarter) ownersChanged() {
+	if fn, ok := m.h.ProvidedLocked("presence.changed").(func()); ok {
+		fn()
+	}
+}
+
 func quarterKey(lots map[int]*quarterHold) string {
 	keys := make([]int, 0, len(lots))
 	for lot := range lots {
@@ -491,6 +510,7 @@ func (m *quarter) load() {
 			for street := range m.data.Streets {
 				m.h.BroadcastStreetLocked(street, m.lotsMsg(street), 0)
 			}
+			m.ownersChanged()
 			m.broadcastListing()
 		})
 	})
@@ -901,6 +921,9 @@ func (m *quarter) settle(id int64, kind string, call quarterCall, a quarterAnswe
 		log.Printf("quarter: %s %d on %s: %s", kind, id, street, a.Status)
 		m.h.BroadcastStreetLocked(street, m.lotsMsg(street), 0)
 		trees = trees || m.kindOf(street) == quarterKindTreehouse
+	}
+	if len(changed) > 0 {
+		m.ownersChanged()
 	}
 	// A treehouse's owner changed: every treehouse block hears the listing again.
 	if trees {

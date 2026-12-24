@@ -88,6 +88,7 @@ type presence struct {
 	h        *Hub
 	counts   map[*Client]int                 // game sockets that asked, and the count last sent
 	lists    map[*Client]map[int64]presEntry // web sockets, and the list last sent
+	smoke    map[*Client]*smokeSeen          // game sockets on a street with other people's chimneys (homes_smoke.go)
 	gone     map[int64]presGone
 	pending  bool
 	ticking  bool
@@ -95,16 +96,17 @@ type presence struct {
 }
 
 func newPresence(h *Hub) Module {
-	return &presence{h: h, counts: map[*Client]int{}, lists: map[*Client]map[int64]presEntry{}, gone: map[int64]presGone{}}
+	return &presence{h: h, counts: map[*Client]int{}, lists: map[*Client]map[int64]presEntry{}, smoke: map[*Client]*smokeSeen{}, gone: map[int64]presGone{}}
 }
 
 func (m *presence) Register(r *Registry) {
 	r.Handle("presence_watch", m.watch)
 	r.OnConnect(func(cl *Client) { delete(m.gone, cl.ID()); m.changed() })
-	r.OnJoin(func(cl *Client) { m.changed() })
-	r.OnLeave(func(cl *Client, _ string) { m.changed() })
+	r.OnJoin(func(cl *Client) { m.smokeJoined(cl); m.changed() })
+	r.OnLeave(func(cl *Client, _ string) { delete(m.smoke, cl); m.changed() })
 	r.OnDisconnect(func(cl *Client) {
 		delete(m.counts, cl)
+		delete(m.smoke, cl)
 		m.left(cl, true)
 	})
 	r.OnWeb(func(cl *Client, event string) {
@@ -151,7 +153,7 @@ func (m *presence) touched(id int64, was time.Time) {
 
 // changed schedules one flush.
 func (m *presence) changed() {
-	if m.pending || (len(m.counts) == 0 && len(m.lists) == 0) {
+	if m.pending || (len(m.counts) == 0 && len(m.lists) == 0 && len(m.smoke) == 0) {
 		return
 	}
 	m.pending = true
@@ -313,12 +315,13 @@ func (m *presence) sendCount(cl *Client) {
 
 // flush sends each watcher what changed for them.
 func (m *presence) flush() {
-	if len(m.counts) == 0 && len(m.lists) == 0 {
+	if len(m.counts) == 0 && len(m.lists) == 0 && len(m.smoke) == 0 {
 		return
 	}
 	on := m.online()
 	m.h.beginBroadcastLocked()
 	defer m.h.endBroadcastLocked()
+	m.flushSmoke(on)
 	for cl := range m.counts {
 		if cl.closed || m.h.ClientLocked(cl.ID()) != cl {
 			delete(m.counts, cl)
