@@ -300,11 +300,11 @@ func TestHiEvasionCountsARealMissileOnce(t *testing.T) {
 	frames(ada)
 	send(r.hub, bo, map[string]any{"t": "hi_hit", "from": 1, "secs": 12})
 	ev := lastOf(t, bo, "hi_evaded")
-	if g := ev["grant"].([]any); len(g) != 1 || g[0] != "hi_flyer" || ev["record"] != "set_daily" {
+	if g := ev["grant"].([]any); len(g) != 1 || g[0] != "hi_flyer" || ev["record"] != "set_alltime" {
 		t.Fatalf("evaded %v", ev)
 	}
 	rec := lastOf(t, ada, "hi_record")
-	if rec["name"] != "Bo" || rec["msg"] != "12 seconds set today's hi sign evasion record for this location!" {
+	if rec["name"] != "Bo" || rec["msg"] != "12 seconds set the ALL TIME hi sign evasion record for this location!" {
 		t.Fatalf("record %v", rec)
 	}
 	if loc := r.mod.st.Locs["GHITEST"]; loc.Alltime == nil || loc.Alltime.Secs != 12 || loc.Daily.Label != "Bo" {
@@ -345,13 +345,13 @@ func TestHiRecordsBrokenAndTiedByTheSourcesWords(t *testing.T) {
 	r := newHiRig(t, "")
 	st := r.mod
 	cl := r.join(9, "Zed", 0, 1)
-	if s, msg := st.record(cl, "GHITEST", 20); s != "set_daily" || msg != "20 seconds set today's hi sign evasion record for this location!" {
+	if s, msg := st.record(cl, "GHITEST", 20); s != "set_alltime" || msg != "20 seconds set the ALL TIME hi sign evasion record for this location!" {
 		t.Fatalf("%s %s", s, msg)
 	}
-	if s, msg := st.record(cl, "GHITEST", 25); s != "broke_daily" || msg != "25 seconds broke today's hi sign evasion record of 20 seconds for this location, set by Zed!" {
+	if s, msg := st.record(cl, "GHITEST", 25); s != "broke_alltime" || msg != "25 seconds broke the previous ALL TIME hi sign evasion record of 20 seconds for this location, set by Zed!" {
 		t.Fatalf("%s %s", s, msg)
 	}
-	if s, _ := st.record(cl, "GHITEST", 25); s != "tied_daily" {
+	if s, _ := st.record(cl, "GHITEST", 25); s != "tied_alltime" {
 		t.Fatalf("%s", s)
 	}
 	if s, _ := st.record(cl, "GHITEST", 11); s != "fail" {
@@ -362,11 +362,59 @@ func TestHiRecordsBrokenAndTiedByTheSourcesWords(t *testing.T) {
 	if s, msg := st.record(cl, "GHITEST", 11); s != "set_daily" {
 		t.Fatalf("%s %s", s, msg)
 	}
+	if s, msg := st.record(cl, "GHITEST", 15); s != "broke_daily" || msg != "15 seconds broke today's hi sign evasion record of 11 seconds for this location, set by Zed!" {
+		t.Fatalf("%s %s", s, msg)
+	}
 	if st.st.Locs["GHITEST"].Alltime.Secs != 25 {
 		t.Fatalf("alltime %+v", st.st.Locs["GHITEST"].Alltime)
 	}
 	if s, _ := st.record(cl, "RACE_abc", 30); s != "" {
 		t.Fatalf("race %s", s)
+	}
+}
+
+// I316: The Speedhermit is the server's to give, for beating an all-time record someone else made.
+func TestHiSpeedhermitIsForBeatingSomeoneElsesAlltimeRecord(t *testing.T) {
+	r := newHiRig(t, "")
+	st := r.mod
+	ada := r.join(1, "Ada", 0, 1)
+	bo := r.join(2, "Bo", 0, 1)
+	try := func(cl *Client, street string, secs int, want bool, why string) {
+		t.Helper()
+		if got := st.beatsAnother(cl, street, secs); got != want {
+			t.Fatalf("%s: %v", why, got)
+		}
+		st.record(cl, street, secs)
+	}
+	try(bo, "GHITEST", 20, false, "the first on an empty street")
+	try(bo, "GHITEST", 30, false, "your own record")
+	try(ada, "GHITEST", 12, false, "today's words only, not all-time")
+	try(ada, "GHITEST", 30, false, "a tie")
+	try(ada, "GHITEST", 31, true, "past the record you had only tied")
+	try(ada, "GHITEST", 40, false, "your own again")
+	try(bo, "GHITEST", 41, true, "someone else's")
+	try(bo, "RACE_abc", 99, false, "a race's street keeps no records")
+	// An old algorithm's record is retired by record, so there is nothing to beat.
+	st.st.Locs["GOLD"] = &hiLoc{Alltime: &hiRecord{ID: 1, Label: "Ada", Secs: 10, Version: hiAlgoVersion - 1}}
+	try(bo, "GOLD", 50, false, "a retired record")
+}
+
+func TestHiSpeedhermitComesWithTheEvasion(t *testing.T) {
+	r := newHiRig(t, "")
+	ada := r.join(1, "Ada", 1000, 1)
+	bo := r.join(2, "Bo", 1300, 1)
+	r.mod.st.Locs["GHITEST"] = &hiLoc{Alltime: &hiRecord{ID: 3, Label: "Carl", Secs: 11, Version: hiAlgoVersion}}
+	send(r.hub, ada, map[string]any{"t": "hi_say"})
+	r.advance(12 * time.Second)
+	frames(ada)
+	frames(bo)
+	send(r.hub, bo, map[string]any{"t": "hi_hit", "from": 1, "secs": 12})
+	ev := lastOf(t, bo, "hi_evaded")
+	if g := ev["grant"].([]any); len(g) != 2 || g[0] != "hi_flyer" || g[1] != "highest_of_the_hi_skippers" || ev["record"] != "broke_alltime" {
+		t.Fatalf("evaded %v", ev)
+	}
+	if rec := lastOf(t, ada, "hi_record"); rec["msg"] != "12 seconds broke the previous ALL TIME hi sign evasion record of 11 seconds for this location, set by Carl!" {
+		t.Fatalf("record %v", rec)
 	}
 }
 

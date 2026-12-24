@@ -33,7 +33,7 @@ package main
 //	{"t":"hi_bonus","variant":"bats","color":"#353535","other":{"id":9,"name":"Bo"},"mood":10,"counters":[…],"grant":[…]}   to both, two seconds on
 //	{"t":"hi_board","board":{"bats":3,…}}                                               the street of a player whose sign was just set; and answering hi_board
 //	{"t":"hi_winner","yesterday":Winner}                                                to everyone, at the game day's end
-//	{"t":"hi_evaded","secs":12,"grant":["hi_flyer"],"activity":"…"}                    to the one who evaded, after a good hi_hit
+//	{"t":"hi_evaded","secs":12,"grant":["hi_flyer"],"activity":"…"}                    to the one who evaded, after a good hi_hit (grant: the time badges, and The Speedhermit for beating someone else's all-time record)
 //	{"t":"hi_record","id":9,"name":"Bo","msg":"…"}                                      to the street: a record set, tied or broken there
 //	{"t":"powder_spread","cls":"…","ok":true,"players":5,"counters":[…]}                to the user: go ahead (or ok false, why "crowd")
 //	{"t":"powder_caught","cls":"…","from":{"id":7,"name":"Ada"}}                       to each other player on the street
@@ -66,7 +66,7 @@ package main
 //     than the time since it was sent (589); Hi Flyer 11 s, Hi Speed Chase 61,
 //     Hi As a Kite 151, Hi Velocity 311; from 10 s the street's daily and
 //     all-time records (maybe_set_evasion_record 366-475; an instance counts for
-//     its template, 371); "You evaded that hi sign for N seconds!" from 5 s;
+//     its template, 371; an all-time record's words win, ours, I316); "You evaded that hi sign for N seconds!" from 5 s;
 //     each daily record held is remembered for four game days and counted
 //     (daily_evasion_record:held) at the holder's next new day
 //     (hi_variants_tracker.js:125-165, player.js:923-925).
@@ -82,7 +82,8 @@ package main
 // one else is), but its daily sign is rolled here (hi_state "butler") so a
 // sign you catch from it is still the server's roll; a missile counts once;
 // it cannot be evaded for longer than it has flown (the source only checked
-// the other way); hi_say at most one per 1.9 s, powders one per 2 s; a race's
+// the other way); The Speedhermit for beating someone else's all-time record
+// (I316: Glitch never switched it on); hi_say at most one per 1.9 s, powders one per 2 s; a race's
 // street keeps no records; a player already sneezing does not catch another
 // round.
 //
@@ -161,6 +162,11 @@ var hiEvasionBadges = []struct {
 	id   string
 }{{11, "hi_flyer"}, {61, "hi_speed_chase"}, {151, "hi_as_a_kite"}, {311, "hi_velocity"}}
 
+// hiSpeedhermit is The Speedhermit, "Set an ALL-TIME record in a location for Hi-Sign evasion"
+// (achievements/highest_of_the_hi_skippers.js). Glitch's one line that would have counted it is
+// commented out (inc_emotes.js:498), so nobody could earn it. I316.
+const hiSpeedhermit = "highest_of_the_hi_skippers"
+
 var hiFileFlag = flag.String("hi-file", "", "file that keeps the day's hi signs, the tally, the evasion records and what players are owed (default: realtime-hi.json beside -secret-file; off: memory only)")
 
 // hiFileForTest lets a test give the module a state file; under go test the flag is ignored.
@@ -192,6 +198,7 @@ type hiRecord struct {
 	When    int64  `json:"when"`
 	Version int    `json:"version"`
 	Day     int64  `json:"day"`
+	Tied    int64  `json:"tied,omitempty"` // whose time this one only equalled (I316)
 }
 
 type hiLoc struct {
@@ -806,6 +813,9 @@ func (m *hiModule) hit(cl *Client, frame json.RawMessage) {
 	}
 	var status, recMsg string
 	if msg.Secs >= hiMinRecordSecs {
+		if m.beatsAnother(cl, street, msg.Secs) {
+			grant = append(grant, hiSpeedhermit)
+		}
 		status, recMsg = m.record(cl, street, msg.Secs)
 	}
 	out := map[string]any{"t": "hi_evaded", "secs": msg.Secs, "grant": grant, "record": status}
@@ -833,6 +843,17 @@ func (m *hiModule) recordStreet(street string) string {
 		return ""
 	}
 	return street
+}
+
+// beatsAnother is The Speedhermit's rule (I316), asked before record stores the new time. Ours: the time
+// must beat an all-time record someone else made. The first on a street and a tie don't count, nor does
+// beating your own; a record you only tied is still the other player's to beat.
+func (m *hiModule) beatsAnother(cl *Client, street string, secs int) bool {
+	r := m.st.Locs[m.recordStreet(street)]
+	if r == nil || r.Alltime == nil || r.Alltime.Version < hiAlgoVersion || secs <= r.Alltime.Secs {
+		return false
+	}
+	return r.Alltime.ID != cl.ID() || (r.Alltime.Tied != 0 && r.Alltime.Tied != cl.ID())
 }
 
 // record is maybe_set_evasion_record + make_and_store_evasion_record (inc_emotes.js:366-514).
@@ -868,8 +889,10 @@ func (m *hiModule) record(cl *Client, street string, secs int) (string, string) 
 	case secs == r.Alltime.Secs:
 		alltime, status, text = true, "tied_alltime", s+" seconds tied the previous ALL TIME hi sign evasion record for this location, set by "+r.Alltime.Label+"!"
 	}
-	// The daily check runs after the all-time one and its words win (inc_emotes.js:439-464).
+	// Ours (I316): an all-time record says so. In the source the daily check ran after the all-time one and its
+	// words always won (inc_emotes.js:439-464), so the all-time words were never seen.
 	switch {
+	case alltime:
 	case r.Daily == nil:
 		status, text = "set_daily", s+" seconds set today's hi sign evasion record for this location!"
 	case secs > r.Daily.Secs:
@@ -893,6 +916,11 @@ func (m *hiModule) record(cl *Client, street string, secs int) (string, string) 
 	r.Daily = ob
 	if alltime {
 		cp := *ob
+		if was := r.Alltime; was != nil && was.Secs == secs {
+			if cp.Tied = was.Tied; was.ID != cl.ID() {
+				cp.Tied = was.ID
+			}
+		}
 		r.Alltime = &cp
 	}
 	m.changed()
