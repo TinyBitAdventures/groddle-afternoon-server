@@ -93,6 +93,7 @@
 "bag_generic_pink":{"max":1,"name":"Generic Pink Bag","plural":"Generic Pink Bags"},
 "bag_gift_box":{"max":1,"name":"Wrappable Gift Box","plural":"Wrappable Gift Boxes"},
 "bag_spicerack":{"max":1,"name":"Spice Rack","plural":"Spice Racks"},
+"bag_toolbox_big":{"max":1,"name":"Big Toolbox","plural":"Big Toolboxes"},
 "bag_toolbox_chrome":{"max":1,"name":"Chrome Toolbox","plural":"Chrome Toolboxes"},
 "bag_toolbox_green":{"max":1,"name":"Green Toolbox","plural":"Green Toolboxes"},
 "bag_toolbox_red":{"max":1,"name":"Red Toolbox","plural":"Red Toolboxes"},

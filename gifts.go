@@ -41,6 +41,7 @@ package main
 //	{"t":"gift_give","to":7,"ref":"…","item":{"c":"note","n":1},"note":{"title":"…","body":"…","author":9}}  a written note (author: the writer its game names, 0 for the giver)
 //	{"t":"gift_give","to":7,"ref":"<box id>","box":[{"c":"apple","n":3},…]}                  a wrapped Gift Box
 //	{"t":"gift_give","to":7,"ref":"…","item":{"c":"bag_bigger","n":1},"bag":[{"c":"apple","n":3},{"c":"pick","n":1,"r":40},…],"bagKey":"b2"}  a bag and its slots (#1586)
+//	{"t":"gift_holds","slots":32}                                                            how many slots of a given bag this game reads (I699; never sent: 16)
 //
 // Server to client:
 //
@@ -82,7 +83,8 @@ import (
 const (
 	ledgerRouteGift = "/groddle/v1/ledger/gift"
 	giftBoxSlots    = 3    // bag_gift_box.js onCreate 687: capacity 3
-	giftBagSlots    = 16   // #1586: the biggest pack bag's slots (bag_bigger.js, bag_toolbox_*.js onCreate: capacity 16)
+	giftOldBagSlots = 16   // I699: the most of a given bag's slots a game reads that never sent gift_holds
+	giftHoldsMax    = 64   // the most slots a bag keeps in any place (js/whole-stack.js WHOLE_CONTENTS_MAX)
 	giftNoteTitle   = 150  // note.js:246
 	giftNoteBody    = 1000 // note.js:247
 	giftBurst       = 6
@@ -103,14 +105,23 @@ const (
 	giftTextBagLocked = "This contains items locked to you and can't be given to another player."  // takeable.js:231
 	giftTextBagCant   = "Something in this bag can't be given. Take it out first."                 // ours (#1586)
 	giftTextBagNote   = "Take the notes out first. A note is given on its own."                    // ours (#1586)
+	giftTextBagOld    = "Their game can't hold this much in one bag yet. Ask them to reload it."   // ours (I699)
 )
+
+// giftBagSlots is each pack bag the trade table carries, with its slots (spike js/pack-slots.js BAG_DEFS, the
+// same numbers; spike tests/big-toolbox-i699.test.js keeps the two alike). A class not here holds nothing.
+var giftBagSlots = map[string]int{
+	"bag_generic": 10, "bag_generic_blue": 10, "bag_generic_gray": 10, "bag_generic_green": 10, "bag_generic_pink": 10,
+	"bag_bigger": 16, "bag_bigger_blue": 16, "bag_bigger_gray": 16, "bag_bigger_green": 16, "bag_bigger_pink": 16,
+	"bag_toolbox_red": 16, "bag_toolbox_green": 16, "bag_toolbox_chrome": 16,
+	"bag_toolbox_big": 32, // ours (I699)
+	"bag_spicerack":   16, "bag_alchemistry_kit": 16, "bag_cubimal_case": 16, "bag_elemental_pouch": 4,
+}
 
 var (
 	giftRefRe = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
 	// bag_generic parent_canContain 719-721: no bags, elements, furniture or no_bag (npc_crafty_bot) in a box.
 	giftNoBoxRe = regexp.MustCompile(`^(bag_|furniture_|element_)|^npc_crafty_bot$`)
-	// #1586: the bags a pack slot holds (spike js/pack-slots.js BAG_DEFS) that the trade table carries.
-	giftPackBagRe = regexp.MustCompile(`^bag_(generic|bigger)(_(blue|gray|green|pink))?$|^bag_toolbox_(red|green|chrome)$|^bag_(spicerack|alchemistry_kit|cubimal_case|elemental_pouch)$`)
 	// #1586: never inside a given bag: a bag (PackDisplayManager.as:675), furniture, a no_bag item.
 	giftNoBagRe  = regexp.MustCompile(`^(bag_|furniture_)|^npc_crafty_bot$`)
 	giftBagKeyRe = regexp.MustCompile(`^[A-Za-z0-9_]{1,40}$`) // js/pack-slots.js cleanKey
@@ -224,6 +235,7 @@ type gifts struct {
 	newID func() string
 	busy  map[int64]string // giver -> the op the site is weighing
 	rates map[int64]*bucket
+	holds map[*Client]int // I699: the slots of a given bag each game reads (gift_holds)
 }
 
 func newGifts(h *Hub) Module {
@@ -231,7 +243,7 @@ func newGifts(h *Hub) Module {
 	if err := json.Unmarshal(tradeJSON, &table); err != nil || len(table.Items) == 0 {
 		panic(fmt.Sprintf("realtime: data/trade.json: %v", err))
 	}
-	m := &gifts{h: h, table: table, spawn: func(fn func()) { go fn() }, busy: map[int64]string{}, rates: map[int64]*bucket{},
+	m := &gifts{h: h, table: table, spawn: func(fn func()) { go fn() }, busy: map[int64]string{}, rates: map[int64]*bucket{}, holds: map[*Client]int{},
 		newID: func() string {
 			b := make([]byte, 8)
 			rand.Read(b)
@@ -249,7 +261,24 @@ func newGifts(h *Hub) Module {
 
 func (m *gifts) Register(r *Registry) {
 	r.Handle("gift_give", m.give)
-	r.OnDisconnect(func(cl *Client) { delete(m.busy, cl.ID()); delete(m.rates, cl.ID()) })
+	r.Handle("gift_holds", m.hold)
+	r.OnDisconnect(func(cl *Client) { delete(m.busy, cl.ID()); delete(m.rates, cl.ID()); delete(m.holds, cl) })
+}
+
+// hold is a game saying how many slots of a given bag it reads ({"t":"gift_holds","slots":32}, once it is
+// online; js/gifts.js GIFT_HOLDS). One that never says is from before the Big Toolbox: giftOldBagSlots (I699).
+func (m *gifts) hold(cl *Client, frame json.RawMessage) {
+	var msg struct {
+		Slots int `json:"slots"`
+	}
+	if json.Unmarshal(frame, &msg) != nil || msg.Slots < giftOldBagSlots {
+		return
+	}
+	m.holds[cl] = min(msg.Slots, giftHoldsMax)
+}
+
+func (m *gifts) holdsOf(cl *Client) int {
+	return max(giftOldBagSlots, m.holds[cl])
 }
 
 // giftNoteOut is a given note as the receiver hears it: the site's words and writer (notes2), or, from a
@@ -381,8 +410,13 @@ func (m *gifts) give(cl *Client, frame json.RawMessage) {
 	case msg.Item != nil && msg.Box == nil && msg.Bag != nil && noNote:
 		// #1586: a bag and every slot it holds, the bag itself first.
 		bag := *msg.Item
-		if bag.N != 1 || bag.R != nil || len(bag.T) > 0 || !giftPackBagRe.MatchString(bag.C) || !giftBagKeyRe.MatchString(msg.BagKey) || msg.BagKey == "pack" || len(msg.Bag) < 1 || len(msg.Bag) > giftBagSlots {
+		if bag.N != 1 || bag.R != nil || len(bag.T) > 0 || !giftBagKeyRe.MatchString(msg.BagKey) || msg.BagKey == "pack" || len(msg.Bag) < 1 || len(msg.Bag) > giftBagSlots[bag.C] {
 			m.refuse(cl, ref, to, toName, "bad", giftTextBad)
+			return
+		}
+		// I699: a game from before the Big Toolbox reads 16 slots of a bag and would lose the rest.
+		if len(msg.Bag) > m.holdsOf(target) {
+			m.refuse(cl, ref, to, toName, "bag", giftTextBagOld)
 			return
 		}
 		if why := m.stack(&bag); why != "" {

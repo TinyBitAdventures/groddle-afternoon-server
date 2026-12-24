@@ -72,7 +72,7 @@ func TestGiftBagRefusesWhatCantGo(t *testing.T) {
 		t.Fatal("the table lists a soulbound class")
 	}
 	cherry := map[string]any{"c": "cherry", "n": 1}
-	many := make([]map[string]any, giftBagSlots+1)
+	many := make([]map[string]any, giftBagSlots["bag_bigger_green"]+1)
 	for i := range many {
 		many[i] = cherry
 	}
