@@ -21,7 +21,6 @@ package main
 import (
 	"encoding/json"
 	"net/http"
-	"sort"
 	"strconv"
 )
 
@@ -57,6 +56,8 @@ func groupRenameService(h *Hub, body []byte) (int, any) {
 	if m == nil {
 		return http.StatusServiceUnavailable, map[string]string{"status": "bad"}
 	}
+	// The group's hall reads its new name too, to everyone (group_mode.go).
+	h.hallGroupChanged(c.Group, name, nil)
 	m.groupRenamed(c.Group, name, by)
 	return http.StatusOK, map[string]string{"status": "ok"}
 }
@@ -76,14 +77,5 @@ func (m *channels) groupRenamed(group int64, name, by string) {
 		r.history = append([]chanLine{}, r.history[over:]...)
 	}
 	m.broadcast(room, map[string]any{"t": "channel_note", "channel": room, "text": text, "at": at}, 0)
-	ids := make([]int64, 0, len(m.watch))
-	for id, w := range m.watch {
-		if w.groups[group] {
-			ids = append(ids, id)
-		}
-	}
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-	for _, id := range ids {
-		m.send(id, map[string]any{"t": "group_renamed", "group": group, "name": name})
-	}
+	m.toGroup(group, map[string]any{"t": "group_renamed", "group": group, "name": name})
 }
