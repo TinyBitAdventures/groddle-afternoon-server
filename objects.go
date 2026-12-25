@@ -222,7 +222,7 @@ var (
 	objIDRe  = regexp.MustCompile(`^(?:(rock|tree|pig|chicken|butterfly|batterfly|kitty|crab|dragon):(\d{1,2})|node:([a-z0-9_]{1,24}):(\d{1,2}))$`)
 	objVerbs = map[string]bool{"mine": true, "harvest": true, "pet": true, "water": true, "scrape": true, "scoop": true, "dig": true,
 		"poison": true, "antidote": true, "nibble": true, "feed": true, "eat": true, "squeeze": true, "massage": true, "milk": true, "incubate": true,
-		"wait": true, "food": true, "pocket": true, "flatter": true, "hug": true, "insult": true, "pinch": true, "name": true, "capture": true, "youth": true, "pickup": true, "dress": true, "trigger": true, "catch": true}
+		"wait": true, "food": true, "pocket": true, "flatter": true, "hug": true, "insult": true, "pinch": true, "name": true, "capture": true, "youth": true, "pickup": true, "dress": true, "trigger": true, "catch": true, "sing_to": true}
 	objPerks = map[string]bool{"luck": true, "expert": true, "whisperer": true, "paper8": true, "ak6": true, "sate": true, "guano1": true, "guano2": true, "ak5": true, "herd": true, "rube": true}
 )
 
@@ -641,8 +641,11 @@ type liveObj struct {
 	userName     string         // pig, chicken, butterfly, batterfly: its name, everyone's (animal_naming.js user_name; objects_pigs.go nameAnimal)
 	namer        int64          // who named it (pc_namer)
 	namedAt      time.Time      // when (named_on)
-	goneDay      int64          // pig: the game day a capture or a youth potion took it off the street (0: here; objects_pigs_gone.go)
-	goneWhy      string         // pig: "capture" | "youth"
+	goneDay      int64          // pig: the game day a capture or a youth potion took it off the street (0: here; objects_pigs_gone.go); chicken, butterfly: the day it ascended (objects_life.go)
+	goneWhy      string         // pig: "capture" | "youth"; chicken, butterfly: "ascend"
+	goneAt       time.Time      // chicken, butterfly: when the puff has taken it
+	lifeUsed     int            // chicken, butterfly: life points used up (W147, objects_life.go)
+	sung         int            // butterfly: songs that gave it life back (num_times_sung_to)
 	crops        map[string]int // pig: crops fed per seed class, toward a Plop (npc_piggy.js feed 685-693; objects_pigs_plops.go)
 	plops        []plopEntry    // pig: Plops still to come, oldest first (doPlop 1315-1350)
 	plopStop     func() bool    // pig: the timer for the next Plop
@@ -980,6 +983,9 @@ func (o *objects) get(street string, spot *objSpot) *liveObj {
 	if spot.kind == "pig" {
 		o.pigBackIfDue(ob) // G605: a gone Piggy is back after the game day turned (objects_pigs_gone.go)
 	}
+	if ob.ascended() {
+		o.creatureBackIfDue(ob) // W147 (objects_life.go)
+	}
 	if spot.kind == "tree" {
 		o.newDay(ob)
 		// A rooked tree whose fruit push is not running (a restart, or a change since it settled).
@@ -1274,7 +1280,7 @@ var woodPlanks = [6]int{25, 30, 40, 50, 60, 80}
 var objAnyDistance = map[string]map[string]bool{
 	"pig":       {"name": true},
 	"chicken":   {"name": true},
-	"butterfly": {"name": true, "massage": true, "milk": true},
+	"butterfly": {"name": true, "massage": true, "milk": true, "sing_to": true}, // sing_to 562 (W147)
 	"batterfly": {"name": true, "feed": true},
 }
 
@@ -1352,6 +1358,13 @@ func (o *objects) handleAct(cl *Client, frame json.RawMessage) {
 			return
 		}
 		o.pigsToTree(street, spot)
+		return
+	}
+	if ob := o.streets[street][spot.id]; ob != nil && ob.ascended() && !o.creatureBackIfDue(ob) {
+		// W147 (objects_life.go): nothing more can be done with it, and it stands for no one.
+		if m.Verb != "wait" {
+			no("gone", creatureTextGone, o.state(ob))
+		}
 		return
 	}
 	if m.Verb == "wait" {
@@ -2252,7 +2265,7 @@ func (o *objects) dayDev(cl *Client, _ json.RawMessage) {
 			if ob.spot.kind == "tree" && ob.day >= today {
 				ob.day = today - 1
 			}
-			if ob.pigGone() && ob.goneDay >= today {
+			if ob.goneDay >= today && (ob.pigGone() || ob.ascended()) {
 				ob.goneDay = today - 1 // G605: a gone Piggy is due back at this dev turn too
 			}
 		}

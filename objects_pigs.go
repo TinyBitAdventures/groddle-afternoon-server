@@ -172,19 +172,25 @@ func (o *objects) nameAnimal(street string, ob *liveObj, m objAct, perks map[str
 }
 
 // pigDev is GRODDLE_TREES_DEV=1 only, for QA: {"t":"obj_dev","id":"pig:4","hunger":5,"mood":0,"tick":true}
-// sets a Piggy on the player's street and, with tick, runs its next twice-daily tick now.
+// sets a Piggy on the player's street and, with tick, runs its next twice-daily tick now;
+// {"t":"obj_dev","id":"chicken:0","life":1} leaves a Chicken or Butterfly that much life (objects_life.go).
 func (o *objects) pigDev(cl *Client, frame json.RawMessage) {
 	var m struct {
 		ID     string `json:"id"`
 		Hunger *int   `json:"hunger"`
 		Mood   *int   `json:"mood"`
 		Tick   bool   `json:"tick"`
+		Life   *int   `json:"life"`
 	}
 	street := cl.Street()
 	if !o.dev || json.Unmarshal(frame, &m) != nil || street == "" {
 		return
 	}
 	spot := o.spotOf(street, m.ID)
+	if spot != nil && m.Life != nil && animalLife[spot.kind] > 0 {
+		o.get(street, spot).lifeUsed = max(0, animalLife[spot.kind]-max(1, *m.Life))
+		return
+	}
 	if spot == nil || spot.kind != "pig" {
 		return
 	}

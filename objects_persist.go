@@ -98,10 +98,13 @@ type objRec struct {
 	Namer   int64  `json:"namer,omitempty"`
 	NamedAt int64  `json:"namedAt,omitempty"`
 	// G605: a Piggy off the street (objects_pigs_gone.go), its crops toward a Plop and the Plops to come.
-	GoneDay int64          `json:"goneDay,omitempty"`
-	GoneWhy string         `json:"goneWhy,omitempty"`
-	Crops   map[string]int `json:"crops,omitempty"`
-	Plops   []plopEntry    `json:"plops,omitempty"`
+	GoneDay int64 `json:"goneDay,omitempty"`
+	// W147 (objects_life.go): life used up, and the songs that gave some back.
+	LifeUsed int            `json:"lifeUsed,omitempty"`
+	Sung     int            `json:"sung,omitempty"`
+	GoneWhy  string         `json:"goneWhy,omitempty"`
+	Crops    map[string]int `json:"crops,omitempty"`
+	Plops    []plopEntry    `json:"plops,omitempty"`
 }
 
 type objFile struct {
@@ -144,7 +147,7 @@ func (o *objects) record(ob *liveObj) *objRec {
 		Dead: ob.dead, DeadBy: ob.deadBy, Mood: ob.mood, Hunger: ob.hunger, Daily: ob.daily, Croak: ob.croak,
 		TickAt: msOf(ob.tickAt), Due: msOf(ob.due), UsesDay: ob.usesDay, Lag: ob.lag, HoldEnd: msOf(ob.holdEnd),
 		IncEgg: ob.incEgg, IncBy: ob.incBy, IncEnd: msOf(ob.incEnd), Costume: ob.costume, Food: ob.food, Guano: ob.guano, Piles: pilesRecord(ob),
-		Name: ob.userName, Namer: ob.namer, NamedAt: msOf(ob.namedAt), GoneDay: ob.goneDay, GoneWhy: ob.goneWhy,
+		Name: ob.userName, Namer: ob.namer, NamedAt: msOf(ob.namedAt), GoneDay: ob.goneDay, GoneWhy: ob.goneWhy, LifeUsed: ob.lifeUsed, Sung: ob.sung,
 		Crops: ob.crops, Plops: ob.plops}
 	if ob.spot.kind == "tree" {
 		r.ResetAt = ob.tendEnd // when its pet and water open again (trees.go)
@@ -267,6 +270,12 @@ func (o *objects) revive(spot *objSpot, r *objRec) *liveObj {
 		}
 		if _, egg := o.w.rules.Incubate.Hatches[r.IncEgg]; egg && spot.kind == "chicken" && r.IncBy > 0 && r.IncEnd > 0 {
 			ob.incEgg, ob.incBy, ob.incEnd = r.IncEgg, r.IncBy, timeOf(r.IncEnd)
+		}
+		if whole := animalLife[spot.kind]; whole > 0 {
+			ob.lifeUsed, ob.sung = clamp(r.LifeUsed, 0, whole), max(0, r.Sung)
+			if r.GoneDay > 0 && r.GoneWhy == "ascend" {
+				ob.goneDay, ob.goneWhy = r.GoneDay, r.GoneWhy // its goodbye was over long ago
+			}
 		}
 		if spot.kind == "chicken" && chickenCostumes[r.Costume] {
 			ob.costume = r.Costume
@@ -460,7 +469,10 @@ func (o *objects) resume() {
 				if ob.pigGone() {
 					trees = true
 				}
+			case "butterfly":
+				trees = trees || ob.ascended() // W147: the day timer brings it back
 			case "chicken":
+				trees = trees || ob.ascended()
 				if ob.costume != "" {
 					o.armCostumes() // G982: its costume falls off when Pot Luck Day ends
 				}

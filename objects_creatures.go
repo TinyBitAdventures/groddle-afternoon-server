@@ -72,9 +72,9 @@ package main
 //     Guano from the shared counter, and the feeder is credited it ("take"). Feed has no limit
 //     (707-851). Its hourly Guano (onInterval 1064-1072) is one pile under it for everyone
 //     (objects_guano.go: "guano" in its state, the verb "pickup").
-//   - Not kept: life points (npc_chicken.js 1436, npc_butterfly.js 1212: lost only on a home street
-//     or when more than one of the class is there, 2000 and 400 of them), sing to (the singer's
-//     iMG, once a day each) and the crowding moods, which the client runs as in solo.
+//   - Life points, and the end of them (W147): objects_life.go.
+//   - Not kept: what a song gives the singer (its iMG and energy) and the crowding moods, which the
+//     client runs as in solo.
 //
 // A street Piggy's nibble (objects_pigs.go) is held to the same per player daily limit
 // (ak_piggy_nibble) and credits its Meat the same way.
@@ -382,7 +382,7 @@ func (o *objects) rookedCreatures(street string, spots map[string]*objSpot) []st
 }
 
 func (o *objects) creatureFresh(ob *liveObj) bool {
-	return ob.lag == 0 && !ob.holdEnd.After(o.h.Now()) && ob.incEgg == "" && ob.costume == "" && ob.food == 0 && ob.guano == 0 && ob.userName == "" &&
+	return ob.lifeUsed == 0 && ob.goneDay == 0 && ob.lag == 0 && !ob.holdEnd.After(o.h.Now()) && ob.incEgg == "" && ob.costume == "" && ob.food == 0 && ob.guano == 0 && ob.userName == "" &&
 		(ob.usesDay != o.today() || (len(ob.uses) == 0 && len(ob.tally) == 0))
 }
 
@@ -420,6 +420,7 @@ func (o *objects) creatureState(ob *liveObj) map[string]any {
 	if ob.userName != "" {
 		o.nameState(ob, m)
 	}
+	o.lifeState(ob, m) // W147 (objects_life.go)
 	return m
 }
 
@@ -454,6 +455,9 @@ func (o *objects) tendCreature(street string, ob *liveObj, m objAct, perks map[s
 	if walker(kind) {
 		return o.tendWalker(ob, m)
 	}
+	if kind == "butterfly" && m.Verb == "sing_to" {
+		return o.singTo(ob, m, user) // W147 (objects_life.go)
+	}
 	pkg, ok := creatureVerbs[kind][m.Verb]
 	if !ok || pkg == "" {
 		return refuse("bad_verb", "You can't do that to a "+creatureLabel[kind]+".")
@@ -480,6 +484,9 @@ func (o *objects) tendCreature(street string, ob *liveObj, m objAct, perks map[s
 	v := verdict{ok: true, extra: map[string]any{"roll": roll, "success": true, "uses": ob.usesOf(user, m.Verb), "limit": limit}}
 	if c := creatureItem[m.Verb]; c != "" {
 		v.got = creditItem(c, amount)
+	}
+	if o.useLife(street, ob, m.Verb) {
+		v.extra["ascend"] = true // W147: its last (objects_life.go)
 	}
 	v.ev = m.Verb
 	return v
@@ -544,6 +551,14 @@ func (o *objects) askIncubate(cl *Client, m objAct, street string, spot *objSpot
 			o.finishAct(cl, m, street, ob, before, refuse(code, message))
 			return
 		}
+		if ob.ascended() {
+			// W147: its life ended while the ledger was asked: the egg goes back.
+			if use != nil {
+				o.uses.giveBack(use, cl.ID())
+			}
+			o.finishAct(cl, m, street, ob, before, refuse("gone", creatureTextGone))
+			return
+		}
 		if ob.incEgg != "" {
 			// "Too slow! Someone else got to me first." (636-640): the egg the ledger took stays used,
 			// as the source took it only once it sat; here the ledger already has, so it is the player's
@@ -586,13 +601,18 @@ func (o *objects) hatch(street string, ob *liveObj) {
 	}
 	egg, by := ob.incEgg, ob.incBy
 	ob.incEgg, ob.incBy, ob.incEnd = "", 0, time.Time{}
-	ev := "lost"
+	ev, last := "lost", false
 	if cl := o.h.ClientLocked(by); cl != nil && cl.Online() && cl.Street() == street {
 		ev = "hatched"
 		creditLocked(o.h, by, "take", creditItem(o.w.rules.Incubate.Hatches[egg], 1))
+		last = o.useLife(street, ob, "hatch") // W147: ten of its life (objects_life.go)
 	}
 	o.broadcast(street, 0, ob)
-	o.h.BroadcastStreetLocked(street, map[string]any{"t": "obj_ev", "street": street, "id": ob.spot.id, "ev": ev, "by": by, "c": egg}, 0)
+	msg := map[string]any{"t": "obj_ev", "street": street, "id": ob.spot.id, "ev": ev, "by": by, "c": egg}
+	if last {
+		msg["ascend"] = true
+	}
+	o.h.BroadcastStreetLocked(street, msg, 0)
 	o.forget(street, ob)
 }
 

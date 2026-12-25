@@ -153,6 +153,14 @@ func (o *objects) askDress(cl *Client, m objAct, street string, spot *objSpot) {
 			o.finishAct(cl, m, street, ob, before, refuse(code, message))
 			return
 		}
+		if ob.ascended() {
+			// W147: its life ended while the ledger was asked: the costume goes back.
+			if use != nil {
+				o.uses.giveBack(use, cl.ID())
+			}
+			o.finishAct(cl, m, street, ob, before, refuse("gone", creatureTextGone))
+			return
+		}
 		if ob.costume != was {
 			// Dressed (or re-dressed) by someone else while the ledger answered: the costume it took
 			// stays used, as an incubated egg does in the same race (askIncubate).

@@ -12,7 +12,7 @@ package main
 //	<kind>:<verb>    a shared object's act that landed (finishAct's obj_ok):
 //	                 rock:mine, tree:harvest|pet|water|poison|antidote, wood:harvest,
 //	                 pig:pet|nibble|feed|capture|name, chicken:squeeze|incubate,
-//	                 butterfly:massage|milk, batterfly:feed|pickup, kitty:pet, crab:hug|…, dragon:pet
+//	                 butterfly:massage|milk|sing_to, batterfly:feed|pickup, kitty:pet, crab:hug|…, dragon:pet
 //	<class>:<verb>   a resource node's (its class says more than "node"): dirt_pile:dig,
 //	                 peat_1:harvest, mortar_barnacle:scrape, ice_knob:scrape, jellisac:scoop,
 //	                 npc_salmon:pocket, paper_tree:harvest|pet|water

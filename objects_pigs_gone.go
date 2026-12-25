@@ -232,10 +232,10 @@ func (o *objects) pigsBack() bool {
 	for street, room := range o.streets {
 		var back []*liveObj
 		for _, ob := range room {
-			if !ob.pigGone() {
+			if !ob.pigGone() && !ob.ascended() {
 				continue
 			}
-			if o.pigBackIfDue(ob) {
+			if o.pigBackIfDue(ob) || o.creatureBackIfDue(ob) { // a Chicken or Butterfly that ascended (objects_life.go)
 				back = append(back, ob)
 			} else {
 				away = true
@@ -244,6 +244,9 @@ func (o *objects) pigsBack() bool {
 		if len(back) > 0 {
 			o.broadcast(street, 0, back...)
 			o.armPigs()
+			for _, ob := range back {
+				o.forget(street, ob)
+			}
 		}
 	}
 	return away
