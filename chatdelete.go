@@ -43,6 +43,9 @@ package main
 //
 // Asking again for a line already deleted answers "deleted" (held false) and
 // tells the readers again; nothing breaks.
+//
+// A player's own delete of a line they just said is a call of its own, with its own checks:
+// chat_delete_own (chatdelete_own.go).
 
 import (
 	"encoding/json"
@@ -95,40 +98,8 @@ func chatDeleteService(h *Hub, body []byte) (int, any) {
 	th, _ := h.provided["threads.self"].(*threads)
 	rx, _ := h.provided["reactions.self"].(*reacts)
 
-	// Where this server has it, and the line as it was shown.
-	room, parent, held := "", int64(0), false
-	var line *chanLine
-	for r := range rooms {
-		if cr := ch.rooms[r]; cr != nil {
-			for i := range cr.history {
-				if cr.history[i].Lid == c.Lid {
-					room, held, line = r, true, &cr.history[i]
-				}
-			}
-		}
-	}
-	if th != nil && !held {
-		if p := th.replyOf[c.Lid]; p != 0 {
-			if t := th.threads[p]; t != nil && rooms[t.room] {
-				room, parent, held = t.room, p, true
-				for i := range t.replies {
-					if t.replies[i].Lid == c.Lid {
-						line = &t.replies[i]
-					}
-				}
-			}
-		} else if t := th.threads[c.Lid]; t != nil && rooms[t.room] {
-			room, held = t.room, true
-		}
-	}
-	if rx != nil && !held {
-		if l := rx.lines[c.Lid]; l != nil && (l.kind == "channel" || l.kind == "thread") && rooms[l.where] {
-			room, held = l.where, true
-			if l.kind == "thread" {
-				parent = c.Parent // the server keeps no parent with a reactable reply; the site's word
-			}
-		}
-	}
+	at := ch.findLineLocked(th, rx, rooms, c.Lid, c.Parent)
+	room, parent, held, line := at.room, at.parent, at.held, at.line
 	if !held {
 		if c.Room == "" {
 			return http.StatusNotFound, map[string]string{"status": "unknown"}
@@ -142,11 +113,75 @@ func chatDeleteService(h *Hub, body []byte) (int, any) {
 		d.ID, d.LineAt, d.Text = line.ID, line.At, line.Text
 	}
 
+	h.takeLineAwayLocked(ch, th, rx, room, parent, c.Lid)
+
+	h.logDeletionLocked(d)
+	h.storeChatLocked(chatEntry{K: "delete", Lid: c.Lid, By: c.By, At: h.Now().UnixMilli()})
+	if !testing.Testing() {
+		log.Printf("chat: line %d in %s deleted by %d", c.Lid, room, c.By) // never the words
+	}
+	return http.StatusOK, map[string]any{"status": "deleted", "room": room, "parent": parent, "held": held, "author": d.ID, "text": d.Text}
+}
+
+// chatLineAt is where this server has a channel line or a thread reply.
+type chatLineAt struct {
+	room   string
+	parent int64
+	held   bool
+	line   *chanLine  // as it was shown; nil when only its thread or its reactions are still here
+	react  *reactLine // then: who said it and when, if it still takes reactions
+}
+
+// findLineLocked looks for line lid in rooms: a room's history, a thread this server holds (a reply, or a
+// line with replies), or the lines that take reactions. parent: the site's word for a reply only the last
+// has (the server keeps no parent with a reactable reply).
+func (m *channels) findLineLocked(th *threads, rx *reacts, rooms map[string]bool, lid, parent int64) chatLineAt {
+	var at chatLineAt
+	for r := range rooms {
+		if cr := m.rooms[r]; cr != nil {
+			for i := range cr.history {
+				if cr.history[i].Lid == lid {
+					at.room, at.held, at.line = r, true, &cr.history[i]
+				}
+			}
+		}
+	}
+	if th != nil && !at.held {
+		if p := th.replyOf[lid]; p != 0 {
+			if t := th.threads[p]; t != nil && rooms[t.room] {
+				at.room, at.parent, at.held = t.room, p, true
+				for i := range t.replies {
+					if t.replies[i].Lid == lid {
+						at.line = &t.replies[i]
+					}
+				}
+			}
+		} else if t := th.threads[lid]; t != nil && rooms[t.room] {
+			at.room, at.held = t.room, true
+		}
+	}
+	if rx != nil && at.line == nil {
+		if l := rx.lines[lid]; l != nil && (l.kind == "channel" || l.kind == "thread") && rooms[l.where] {
+			at.react = l
+			if !at.held {
+				at.room, at.held = l.where, true
+				if l.kind == "thread" {
+					at.parent = parent
+				}
+			}
+		}
+	}
+	return at
+}
+
+// takeLineAwayLocked takes line lid out of what the server sends (the history, its thread, the reactable
+// lines) and tells everyone reading the channel, in the game and on the website (the header's chat_deleted).
+func (h *Hub) takeLineAwayLocked(ch *channels, th *threads, rx *reacts, room string, parent, lid int64) {
 	// Gone from what the server sends: the history, the thread, the reactable lines.
 	if cr := ch.rooms[room]; cr != nil {
 		kept := cr.history[:0:0]
 		for _, l := range cr.history {
-			if l.Lid != c.Lid {
+			if l.Lid != lid {
 				kept = append(kept, l)
 			}
 		}
@@ -155,17 +190,17 @@ func chatDeleteService(h *Hub, body []byte) (int, any) {
 	var sum *threadSum
 	tellSum := false
 	if th != nil {
-		if t := th.threads[c.Lid]; t != nil && parent == 0 {
+		if t := th.threads[lid]; t != nil && parent == 0 {
 			for _, r := range t.replies {
 				delete(th.replyOf, r.Lid)
 			}
-			delete(th.threads, c.Lid)
+			delete(th.threads, lid)
 		}
 		if parent > 0 {
 			if t := th.threads[parent]; t != nil {
 				kept := t.replies[:0:0]
 				for _, r := range t.replies {
-					if r.Lid != c.Lid {
+					if r.Lid != lid {
 						kept = append(kept, r)
 					} else if t.n > 0 {
 						t.n--
@@ -178,11 +213,11 @@ func chatDeleteService(h *Hub, body []byte) (int, any) {
 					sum = &threadSum{N: t.n, Last: reactBy{ID: last.ID, Name: last.Name}}
 				}
 			}
-			delete(th.replyOf, c.Lid)
+			delete(th.replyOf, lid)
 		}
 	}
 	if rx != nil {
-		delete(rx.lines, c.Lid)
+		delete(rx.lines, lid)
 	}
 	h.saveChannelHistoryLocked() // channels_persist.go: a restart does not bring the line back
 
@@ -191,7 +226,7 @@ func chatDeleteService(h *Hub, body []byte) (int, any) {
 	if room == "newbie" {
 		name = "help" // the game names Live Help "help" whichever room it is (channels.go roomFor)
 	}
-	msg := map[string]any{"t": "chat_deleted", "channel": name, "lid": c.Lid}
+	msg := map[string]any{"t": "chat_deleted", "channel": name, "lid": lid}
 	if parent > 0 {
 		msg["parent"] = parent
 		if tellSum {
@@ -204,11 +239,4 @@ func chatDeleteService(h *Hub, body []byte) (int, any) {
 	}
 	ch.broadcast(room, msg, 0)
 	h.webRoomLocked(room, msg, 0)
-
-	h.logDeletionLocked(d)
-	h.storeChatLocked(chatEntry{K: "delete", Lid: c.Lid, By: c.By, At: h.Now().UnixMilli()})
-	if !testing.Testing() {
-		log.Printf("chat: line %d in %s deleted by %d", c.Lid, room, c.By) // never the words
-	}
-	return http.StatusOK, map[string]any{"status": "deleted", "room": room, "parent": parent, "held": held, "author": d.ID, "text": d.Text}
 }

@@ -105,7 +105,7 @@ type chatEntry struct {
 	// Parent is the line a thread reply is under (threads.go): its lid for a channel line, its line id
 	// for an IM line; 0 (left out) for a line of the channel or conversation itself.
 	Parent int64 `json:"parent,omitempty"`
-	// By is the administrator who deleted a line (a "delete"), or the moderator of a "purge".
+	// By is who deleted a line (a "delete": an administrator, or its author), or the moderator of a "purge".
 	By int64 `json:"by,omitempty"`
 	// Prev, PrevAt, and LineAt carry the replaced text and timestamps on an author's "edit" / "im_edit" (chatedit.go, imedit.go).
 	Prev   string `json:"prev,omitempty"`

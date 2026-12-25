@@ -138,7 +138,7 @@ type chatLine struct {
 	Filtered  bool            `json:"filtered,omitempty"`
 	Shown     string          `json:"shown,omitempty"`
 	Lid       int64           `json:"lid,omitempty"`     // a delivered channel or thread line's id (reactions.go)
-	Deleted   *chatlogDeleted `json:"deleted,omitempty"` // in a search's answer: an administrator deleted it
+	Deleted   *chatlogDeleted `json:"deleted,omitempty"` // in a search's answer: an administrator or its author deleted it
 
 	t   time.Time     // when, for the day's file
 	del *chatDeletion // set: this is a deletion, written to deleted.jsonl
@@ -151,6 +151,8 @@ type chatlogDeleted struct {
 	ByName string `json:"by_name"`
 	// Purge: the line went in a moderator's purge of everything its player said (moderation.go).
 	Purge bool `json:"purge,omitempty"`
+	// Own: its author deleted it, not an administrator (chatdelete_own.go).
+	Own bool `json:"own,omitempty"`
 }
 
 // chatDeletion is one line of deleted.jsonl (chatdelete.go writes it).
@@ -165,6 +167,8 @@ type chatDeletion struct {
 	ByName string `json:"by_name"`
 	// Purge: a moderator took everything player ID said from LineAt on out of sight (moderation.go).
 	Purge bool `json:"purge,omitempty"`
+	// Own: the line's author deleted it (chatdelete_own.go); By is the author then.
+	Own bool `json:"own,omitempty"`
 }
 
 type chatLog struct {
@@ -265,7 +269,7 @@ func (h *Hub) logChatLineLocked(kind, where string, id int64, name, text, why st
 	c.addLocked(l)
 }
 
-// logDeletionLocked writes an administrator's deletion of a line (chatdelete.go). Under the hub lock; never waits.
+// logDeletionLocked writes a deletion of a line (chatdelete.go, chatdelete_own.go). Under the hub lock; never waits.
 func (h *Hub) logDeletionLocked(d chatDeletion) {
 	c := h.chatlogOf()
 	if c == nil {
@@ -529,7 +533,7 @@ func deletedMark(l chatLine, at time.Time, dels []chatDeletion) *chatlogDeleted 
 			hit = gap <= chatlogDeleteSlack && gap >= -chatlogDeleteSlack && (d.Text == l.Text || d.Text == l.Shown)
 		}
 		if hit {
-			return &chatlogDeleted{At: d.At, By: d.By, ByName: d.ByName}
+			return &chatlogDeleted{At: d.At, By: d.By, ByName: d.ByName, Own: d.Own}
 		}
 	}
 	return nil
