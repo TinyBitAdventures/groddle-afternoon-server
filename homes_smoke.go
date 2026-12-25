@@ -6,7 +6,8 @@ package main
 //
 // Server to client:
 //
-//	{"t":"home_smoke","street":"HOME_7","on":true}             on somebody else's home street
+//	{"t":"home_smoke","street":"HOME_7","on":true}             on somebody else's home street, and
+//	                                                           in their house (its roof has the chimney too)
 //	{"t":"home_smoke","street":"GQR…","lots":[1105,1130]}      on a block of Quarter lots or treehouses: the lots whose
 //	                                                           owner is signed in, lowest first
 //
@@ -21,23 +22,22 @@ package main
 
 import (
 	"sort"
-	"strings"
+	"strconv"
 )
 
 // smokeSeen is what one viewer was last told: the street, and which of its chimneys (lot 0: the house on
-// a home street) are lit.
+// a home street, or round its rooms) are lit.
 type smokeSeen struct {
 	street string
 	lit    map[int]bool
 }
 
-// smokeOwners is the chimneys on a street that are not cl's own, lot -> owner (lot 0 on a home street),
-// and false when the street has none to tell about (its rooms, apartment floors, every ordinary street).
+// smokeOwners is the chimneys on a street that are not cl's own, lot -> owner (lot 0 on a home street
+// and in the house), and false when the street has none to tell about (apartment floors, every ordinary street).
 func (m *presence) smokeOwners(cl *Client) (map[int]int64, bool) {
 	street := cl.Street()
-	if strings.HasPrefix(street, homeStreetPrefix) {
-		owner, house := homeOwner(street)
-		if owner <= 0 || house || owner == cl.ID() {
+	if owner, _ := homeOwner(street); owner > 0 {
+		if owner == cl.ID() {
 			return nil, false
 		}
 		return map[int]int64{0: owner}, true
@@ -84,8 +84,9 @@ func (m *presence) smokeLit(viewer, owner int64, on map[int64]presWho, was bool)
 
 func smokeMsg(street string, lit map[int]bool) map[string]any {
 	msg := map[string]any{"t": "home_smoke", "street": street}
-	if strings.HasPrefix(street, homeStreetPrefix) {
-		msg["on"] = lit[0]
+	if owner, _ := homeOwner(street); owner > 0 {
+		// The house is one chimney, named by its home street from every floor of it.
+		msg["street"], msg["on"] = homeStreetPrefix+strconv.FormatInt(owner, 10), lit[0]
 		return msg
 	}
 	lots := []int{}

@@ -114,6 +114,24 @@ func TestAChimneySmokesWhileItsOwnerIsSignedInAnywhere(t *testing.T) {
 	r.want(bo, "told again on a join", home7On)
 }
 
+// The roof over a house's rooms has the chimney too, so a visitor on it is told as on the street outside.
+func TestInsideTheirHouseTooOnEveryFloor(t *testing.T) {
+	r := newSmokeRig(t)
+	bo := r.in(9, "Bo")
+	for _, street := range []string{house(7), houseStreet(7, 1)} {
+		r.join(bo, street)
+		r.want(bo, street+", nobody home", home7Off)
+	}
+	ada := r.in(7, "Ada")
+	r.want(bo, "she signs in", home7On)
+	r.join(bo, house(7))
+	r.want(bo, "down to the ground floor", home7On)
+	r.join(ada, houseStreet(7, 1))
+	r.want(ada, "her own, never sent", "")
+	r.hide(7, true)
+	r.want(bo, "Appear offline goes on", home7Off)
+}
+
 func TestYourOwnChimneyIsNeverSent(t *testing.T) {
 	r := newSmokeRig(t, quarterRow{Street: smokeBlock, Lot: 1105, Owner: 7, Name: "Ada"}, quarterRow{Street: smokeBlock, Lot: 1125, Owner: 9, Name: "Bo"})
 	ada := r.in(7, "Ada")
@@ -185,6 +203,8 @@ func TestAHiddenOrBlockedOwnerLooksExactlyLikeNobody(t *testing.T) {
 		hear(bo, "her list is in")
 		r.join(bo, smokeBlock)
 		hear(bo, "block")
+		r.join(bo, house(7))
+		hear(bo, "inside the house")
 		r.join(bo, home(7))
 		hear(bo, "home street again")
 		if ada != nil {
