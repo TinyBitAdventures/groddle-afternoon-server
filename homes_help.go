@@ -530,15 +530,15 @@ func (m *homeHelp) tendTell(cl *Client, frame json.RawMessage) {
 	}
 }
 
-// tendRoomStreet is the street of the room past room 0 a tended yard is in: "balcony:<n>" an apartment's,
-// "tree:<n>" a treehouse's (src/HomeTending.php); "" for every other yard.
+// tendRoomStreet is the street of the room past room 0 a tended yard is in: "balcony:<n>" or
+// "bog_cellar:<n>" an apartment's, "tree:<n>" a treehouse's (src/HomeTending.php); "" for every other yard.
 func tendRoomStreet(owner int64, yard any) string {
 	s, _ := yard.(string)
 	kind, n, _ := strings.Cut(s, ":")
 	room := homeRoomNumber(n)
 	switch {
 	case room == 0:
-	case kind == "balcony":
+	case kind == "balcony" || kind == "bog_cellar":
 		return apartmentStreet(owner, room)
 	case kind == "tree":
 		return treehouseStreet(owner, room)

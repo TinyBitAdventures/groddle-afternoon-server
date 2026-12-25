@@ -574,7 +574,10 @@ func TestTendingInARoomIsToldThere(t *testing.T) {
 			t.Fatalf("%s hears %q alone: %v", cl.Name(), want, f)
 		}
 	}
-	if tendRoomStreet(7, "balcony:0") != "" || tendRoomStreet(7, "street:1") != "" || tendRoomStreet(7, 5) != "" {
+	if tendRoomStreet(7, "bog_cellar") != "" || tendRoomStreet(7, "bog_cellar:1") != apartmentStreet(7, 1) {
+		t.Fatal("bog_cellar:1 routes to apartment room 1")
+	}
+	if tendRoomStreet(7, "balcony:0") != "" || tendRoomStreet(7, "bog_cellar:0") != "" || tendRoomStreet(7, "street:1") != "" || tendRoomStreet(7, 5) != "" {
 		t.Fatal("only a room past 0 is its own")
 	}
 }
