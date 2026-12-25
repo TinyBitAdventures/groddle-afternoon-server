@@ -10,6 +10,7 @@ package main
 //	                 "room":"newbie","parent":0,"author":7,"at":1730000000000,"text":"d/leave"}
 //	    200 {"status":"deleted","room":"newbie","parent":0,"held":true}
 //	    403 {"status":"not_yours"} | {"status":"banned"} | {"status":"too_late"}
+//	    409 {"status":"answered"}   somebody else has replied to it
 //	    429 {"status":"slow_down"}
 //	    400 {"status":"bad"}
 //	    404 {"status":"unknown"}   neither the site (no "room") nor this server has that line
@@ -18,12 +19,15 @@ package main
 // (chatstore.go batches every few seconds). This server's own copy of the line decides when it has one: who
 // said it, and when it was said (never when it was edited). Ten minutes after that the call answers too_late.
 //
+// A line somebody else has replied to stays (Austin 2026-12-25): their replies would go with it. Your own
+// replies under it do not keep it, and an administrator's delete (chat_delete) takes any line.
+//
 // Rooms: those an author may edit in (chatEditRooms, or one group's chat alone), thread replies too. A
 // silenced player may still take their own words back; a banned one does nothing, as everywhere.
 //
 // What happens then is chat_delete's (chatdelete.go takeLineAwayLocked): the line and its earlier versions
 // leave the history, its thread and everyone's screen (chat_deleted), a first line taking its replies with
-// it. The evidence stays: the chat log keeps every version as written, marked deleted by its author
+// it (its author's own). The evidence stays: the chat log keeps every version as written, marked deleted by its author
 // (deleted.jsonl "own": true), and the site keeps the row (deleted_by is the author) and its revisions.
 
 import (
@@ -89,6 +93,9 @@ func chatDeleteOwnService(h *Hub, body []byte) (int, any) {
 	if said <= 0 || h.Now().UnixMilli()-said > chatDeleteOwnFor.Milliseconds() {
 		return http.StatusForbidden, map[string]string{"status": "too_late"}
 	}
+	if th.answeredBy(c.Lid, c.By) {
+		return http.StatusConflict, map[string]string{"status": "answered"}
+	}
 	if !ch.webAllow(c.By) {
 		return http.StatusTooManyRequests, map[string]string{"status": "slow_down"}
 	}
@@ -101,4 +108,19 @@ func chatDeleteOwnService(h *Hub, body []byte) (int, any) {
 		log.Printf("chat: line %d in %s deleted by its author %d", c.Lid, room, c.By) // never the words
 	}
 	return http.StatusOK, map[string]any{"status": "deleted", "room": room, "parent": parent, "held": found.held}
+}
+
+// answeredBy is whether somebody but author has replied to line lid. Replies past threadKeep are not held
+// here, so a thread that long counts as answered.
+func (m *threads) answeredBy(lid, author int64) bool {
+	if m == nil || m.threads[lid] == nil {
+		return false
+	}
+	t := m.threads[lid]
+	for i := range t.replies {
+		if t.replies[i].ID != author {
+			return true
+		}
+	}
+	return t.n > len(t.replies)
 }

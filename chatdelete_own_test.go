@@ -206,7 +206,20 @@ func TestChatDeleteOwnGroupLineReplyAndFirstLine(t *testing.T) {
 	if m := one(t, drain(bo), "chat_deleted"); m["channel"] != "group:12" || int64(m["parent"].(float64)) != parent || m["n"].(float64) != 1 {
 		t.Fatalf("bo heard %v", m)
 	}
-	// The first line takes its thread with it, as an administrator's delete does.
+	// Bo's reply keeps the first line (Austin 2026-12-25), on the screen too; once it is gone, Ada's own does not.
+	if code, out := r.own(map[string]any{"lid": parent, "rooms": "group:12", "by": 7}); code != 409 || out["status"] != "answered" {
+		t.Fatalf("a line Bo replied to: %d %v", code, out)
+	}
+	if n := len(kinds(drain(bo), "chat_deleted")); n != 0 {
+		t.Fatalf("%d told of a line that stays", n)
+	}
+	if code, out := r.own(map[string]any{"lid": lid(said[0]), "rooms": "group:12", "by": 9}); code != 200 {
+		t.Fatalf("Bo's own reply: %d %v", code, out)
+	}
+	r.now = r.now.Add(30 * time.Second) // past the rate
+	r.do(ada, map[string]any{"t": "thread_say", "channel": "group:12", "parent": parent, "text": "ada again"})
+	drain(ada)
+	drain(bo)
 	if code, _ := r.own(map[string]any{"lid": parent, "rooms": "group:12", "by": 7}); code != 200 {
 		t.Fatal(code)
 	}
