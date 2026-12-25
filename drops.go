@@ -70,6 +70,17 @@ package main
 //
 //	Stack: {"id":"drop-…","c":"apple","n":3,"r":40?,"x":1200,"y":-120,"by":{"id":7,"name":"Ada"},"at":1730000000000}
 //
+// A wrapped Gift Box on a public street (Austin 2026-12-25: "build the presents so anyone can find them",
+// from #1828): takeable_drop moved the bag_gift_box_wrapped itemstack with its hiddenItems, and whoever
+// picked it up had it, still wrapped (bag_gift_box_wrapped.js verbs.drop 174-193, verbs.pickup 78-98):
+//
+//	{"t":"ground_drop","ref":"…","item":{"c":"bag_gift_box_wrapped","n":1},"box":[{"c":"apple","n":3}],"boxRef":"w2","x":…,"y":…}
+//	{"t":"ground_pickup","id":"drop-…","box":true}      box: this game takes a box with what is in it (one from before says nothing and is refused)
+//	ground_taken / ground_back carry "box":[…] to the player who got it, and nobody else hears what is inside.
+//
+// Ours: nobody is told who left it (view leaves "by" out; the site's ledger keeps it for the administrators), and
+// one set down at a home is not shared (it stays its owner's, in their save).
+//
 // Ours: a class the ledger does not carry is not shared (the game drops it as
 // its own, as in solo); on a street stacks do not merge (each drop is its own
 // stack with its own dropper; a house or Tower floor merges, "Merging" below); a
@@ -218,23 +229,24 @@ const (
 	dropBurst        = 6
 	dropEvery        = time.Second
 
-	dropTextSoulbound = "This item is locked to you and can't be dropped."                                 // takeable.js:118
-	dropTextCant      = "That can't be dropped for others to find."                                        // ours: the ledger does not carry it
-	dropTextPrivate   = "Only a drop on a public street or at someone's home is shared."                   // ours
-	dropTextFull      = "This street can't hold any more dropped things."                                  // ours
-	dropTextShort     = "You don't have enough of that item."                                              // inc_trading.js:456
-	dropTextBusy      = "Wait a moment, you are still dropping something."                                 // ours
-	dropTextOff       = "You can't drop things for others right now."                                      // ours: no ledger to move them
-	dropTextBad       = "Drop one stack."                                                                  // ours
-	dropTextOneNote   = "Drop one note at a time."                                                         // ours (#891, note.js stackmax 1)
-	pickTextLocked    = "You are not allowed to pick this up."                                             // takeable.js:39
-	pickTextGone      = "That stack has already been picked up."                                           // the game's own (game.js pickupDroppedWorldItem)
-	pickTextFar       = "Oops. The %s got too far away for you to pick up. Get closer and then try again." // main.js:2978
-	pickTextBusy      = "Someone is already picking that up."                                              // ours
-	pickTextOff       = "You can't pick that up right now."                                                // ours
-	pickTextStale     = "That stack changed. Have another look."                                           // ours: a count no longer there
-	pickTextRare      = "This does not belong to you!"                                                     // rare_item canPickup (antique_spigot.js:332)
-	moveTextPlace     = "Only the owner can move things here."                                             // main.js:4853 "You are not at home"
+	dropTextSoulbound   = "This item is locked to you and can't be dropped."                                 // takeable.js:118
+	dropTextCant        = "That can't be dropped for others to find."                                        // ours: the ledger does not carry it
+	dropTextPrivate     = "Only a drop on a public street or at someone's home is shared."                   // ours
+	dropTextFull        = "This street can't hold any more dropped things."                                  // ours
+	dropTextShort       = "You don't have enough of that item."                                              // inc_trading.js:456
+	dropTextBusy        = "Wait a moment, you are still dropping something."                                 // ours
+	dropTextOff         = "You can't drop things for others right now."                                      // ours: no ledger to move them
+	dropTextBad         = "Drop one stack."                                                                  // ours
+	dropTextOneNote     = "Drop one note at a time."                                                         // ours (#891, note.js stackmax 1)
+	pickTextLocked      = "You are not allowed to pick this up."                                             // takeable.js:39
+	pickTextGone        = "That stack has already been picked up."                                           // the game's own (game.js pickupDroppedWorldItem)
+	pickTextFar         = "Oops. The %s got too far away for you to pick up. Get closer and then try again." // main.js:2978
+	pickTextBusy        = "Someone is already picking that up."                                              // ours
+	pickTextOff         = "You can't pick that up right now."                                                // ours
+	pickTextStale       = "That stack changed. Have another look."                                           // ours: a count no longer there
+	pickTextOldGame     = "Reload the game to pick this up."                                                 // ours: a game from before presents
+	pickTextRare        = "This does not belong to you!"                                                     // rare_item canPickup (antique_spigot.js:332)
+	moveTextPlace       = "Only the owner can move things here."                                             // main.js:4853 "You are not at home"
 	dropTextFloatPlace  = "Mid-air placement only works in your own home street or rooms."
 	dropTextFloatCap    = "You can float up to 40 items in one home room or street."
 	dropTextFloatBounds = "You can only float items inside walkable room bounds and within reach."
@@ -372,7 +384,10 @@ type groundStack struct {
 }
 
 func (s *groundStack) view() map[string]any {
-	out := map[string]any{"id": s.ID, "c": s.C, "n": s.N, "x": s.X, "y": s.Y, "by": map[string]any{"id": s.By, "name": s.ByName}, "at": s.At.UnixMilli()}
+	out := map[string]any{"id": s.ID, "c": s.C, "n": s.N, "x": s.X, "y": s.Y, "at": s.At.UnixMilli()}
+	if s.C != giftWrappedClass { // a present never says who left it
+		out["by"] = map[string]any{"id": s.By, "name": s.ByName}
+	}
 	if s.R != nil {
 		out["r"] = *s.R
 	}
@@ -414,6 +429,9 @@ type dropCall struct {
 	Item   tradeItem `json:"item"`
 	Into   string    `json:"into,omitempty"` // a like stack on a house or Tower floor it joins (below its pile)
 	Max    int       `json:"max,omitempty"`  // the class's pile there (pileMax), with Into
+	// A wrapped Gift Box: what is inside, and the dropper's own name for it (their save's box).
+	Box []tradeItem `json:"box,omitempty"`
+	Ref string      `json:"ref,omitempty"`
 }
 
 // moveCall is the owner's floor-to-floor move as the site is asked it (LedgerDrop::moveStack).
@@ -430,18 +448,19 @@ type moveCall struct {
 
 // dropAnswer is the site's word on a drop or a take. Status "" means no answer came.
 type dropAnswer struct {
-	Status string     `json:"status"` // settled | refused
-	Why    string     `json:"why,omitempty"`
-	Text   string     `json:"text,omitempty"`
-	Op     string     `json:"op,omitempty"`   // a take: its own op
-	By     int64      `json:"by,omitempty"`   // a take refused as gone: who has it
-	Item   *tradeItem `json:"item,omitempty"` // a take: what it gave
-	N      *int       `json:"n,omitempty"`    // a bite or a part taken (or refused as stale): how many are left; a merged drop or a move: what lies on its own
-	Into   string     `json:"into,omitempty"` // a drop or a move that joined a like stack: which
-	Joined int        `json:"joined,omitempty"`
-	In     *int       `json:"in,omitempty"` // that stack's count now
-	X      *int       `json:"x,omitempty"`  // a move: where the stack lies now
-	Y      *int       `json:"y,omitempty"`
+	Status string      `json:"status"` // settled | refused
+	Why    string      `json:"why,omitempty"`
+	Text   string      `json:"text,omitempty"`
+	Op     string      `json:"op,omitempty"`   // a take: its own op
+	By     int64       `json:"by,omitempty"`   // a take refused as gone: who has it
+	Item   *tradeItem  `json:"item,omitempty"` // a take: what it gave
+	Box    []tradeItem `json:"box,omitempty"`  // a take of a wrapped Gift Box: what is inside
+	N      *int        `json:"n,omitempty"`    // a bite or a part taken (or refused as stale): how many are left; a merged drop or a move: what lies on its own
+	Into   string      `json:"into,omitempty"` // a drop or a move that joined a like stack: which
+	Joined int         `json:"joined,omitempty"`
+	In     *int        `json:"in,omitempty"` // that stack's count now
+	X      *int        `json:"x,omitempty"`  // a move: where the stack lies now
+	Y      *int        `json:"y,omitempty"`
 	// A shift (drops_shift.go): every stack it moved and where it lies now.
 	Moved []shiftedRow `json:"moved,omitempty"`
 	// Lane roofkeep (drops_carry.go): every stack a carry moved and where it lies now.
@@ -846,7 +865,8 @@ func (m *drops) stateMsg(street string) map[string]any {
 		}
 	}
 	// #891: notes lie here with their words (drops_notes.go); a game that does not see this keeps its own.
-	return map[string]any{"t": "ground_state", "street": street, "stacks": list, "notes": true}
+	// "presents": a wrapped Gift Box goes down for everyone here (a game asks before it sends one).
+	return map[string]any{"t": "ground_state", "street": street, "stacks": list, "notes": true, "presents": dropHomeOwner(street) == 0}
 }
 
 func (m *drops) sendState(cl *Client) {
@@ -934,6 +954,9 @@ func (m *drops) dropFrame(cl *Client, frame json.RawMessage) {
 		Into  string     `json:"into"`  // the like stack it was set on (Decoration Mode); none: the nearest within dropMergeRadius
 		Merge *bool      `json:"merge"` // false: on its own (HandOfDecorator.as shouldMerge 1656-1670 sent no_merge off a stack)
 		Float bool       `json:"float"` // I357: explicit opt-in Nudgery III mid-air placement (owned homes only)
+		// A wrapped Gift Box: what is inside, and the dropper's own id for it.
+		Box    []tradeItem `json:"box"`
+		BoxRef string      `json:"boxRef"`
 	}
 	if json.Unmarshal(frame, &msg) != nil || msg.Item == nil {
 		m.refuseDrop(cl, "", "bad", dropTextBad)
@@ -954,7 +977,19 @@ func (m *drops) dropFrame(cl *Client, frame json.RawMessage) {
 	}
 	it := *msg.Item
 	cls, ok := m.table.Items[it.C]
+	present := it.C == giftWrappedClass
+	var box []tradeItem
 	switch {
+	case present:
+		if dropHomeOwner(street) > 0 || msg.Float {
+			m.refuseDrop(cl, ref, "private", dropTextPrivate)
+			return
+		}
+		if box = m.presentBox(msg.Box); it.N != 1 || box == nil {
+			m.refuseDrop(cl, ref, "type", dropTextCant)
+			return
+		}
+		it.R, it.T = nil, nil
 	case !ok && m.table.Untradeable[it.C] == "soulbound":
 		m.refuseDrop(cl, ref, "soulbound", dropTextSoulbound)
 		return
@@ -986,7 +1021,7 @@ func (m *drops) dropFrame(cl *Client, frame json.RawMessage) {
 		c := cleanNoteClaim(it.T, cl.ID(), m.remakeNote)
 		note = &c
 		it.T, _ = json.Marshal(c)
-	} else {
+	} else if !present {
 		m.table.cleanTag(&it, m.h.Now()) // the dropper's own copy: its words, checked (copytags.go)
 	}
 	if m.site == nil || !m.loaded {
@@ -1050,7 +1085,10 @@ func (m *drops) dropFrame(cl *Client, frame json.RawMessage) {
 	}
 	// On a home street the stack is kept from the house (the header, "A home street").
 	x -= ox
-	call := dropCall{Op: "drop-" + m.newID(), ID: cl.ID(), Street: dropSiteStreet(street), X: int(math.Round(x)), Y: int(math.Round(y)), Float: floated, Item: it}
+	call := dropCall{Op: "drop-" + m.newID(), ID: cl.ID(), Street: dropSiteStreet(street), X: int(math.Round(x)), Y: int(math.Round(y)), Float: floated, Item: it, Box: box}
+	if present && giftRefRe.MatchString(msg.BoxRef) {
+		call.Ref = msg.BoxRef
+	}
 	from, name := cl.ID(), cl.Name()
 	// On a house or Tower floor it joins a like stack there (the header, "Merging").
 	// Floated drops stay at their exact mid-air coordinates instead of merging onto floor piles.
@@ -1358,9 +1396,10 @@ func (m *drops) pickupFrame(cl *Client, frame json.RawMessage) {
 		return
 	}
 	var msg struct {
-		ID string   `json:"id"`
-		N  *int     `json:"n"`
-		Ox *float64 `json:"ox"`
+		ID  string   `json:"id"`
+		N   *int     `json:"n"`
+		Ox  *float64 `json:"ox"`
+		Box bool     `json:"box"` // this game takes a wrapped Gift Box with what is in it
 	}
 	if json.Unmarshal(frame, &msg) != nil || !dropOpRe.MatchString(msg.ID) || (msg.N != nil && *msg.N < 1) {
 		m.refusePick(cl, msg.ID, "bad", pickTextGone)
@@ -1375,6 +1414,11 @@ func (m *drops) pickupFrame(cl *Client, frame json.RawMessage) {
 	// (rare_item canPickup, antique_spigot.js 326-334; onContainerChanged 345-357 sets owner_id).
 	if m.rareOf(s) && s.By != cl.ID() {
 		m.refusePick(cl, s.ID, "rare", pickTextRare)
+		return
+	}
+	// A game from before presents would keep the box and lose what is in it.
+	if s.C == giftWrappedClass && !msg.Box {
+		m.refusePick(cl, s.ID, "old", pickTextOldGame)
 		return
 	}
 	// #1136: stacks in a house's attic are owner-only, like furniture (Austin 2026-12-10).
@@ -1415,6 +1459,8 @@ func (m *drops) pickupFrame(cl *Client, frame json.RawMessage) {
 		name := s.C
 		if c, ok := m.table.Items[s.C]; ok && c.Name != "" {
 			name = c.Name
+		} else if s.C == giftWrappedClass {
+			name = "Gift Box"
 		}
 		m.refusePick(cl, s.ID, "far", fmt.Sprintf(pickTextFar, name))
 		return
@@ -1535,6 +1581,9 @@ func (m *drops) take(s *groundStack, id int64, name, why string) {
 				if a.Status == "settled" {
 					it := m.takenItem(s, a.Item)
 					out["item"] = it
+					if len(a.Box) > 0 {
+						out["box"] = a.Box
+					}
 				} else if a.Text == "" {
 					out["text"] = pickTextGone
 				}
@@ -1552,6 +1601,9 @@ func (m *drops) take(s *groundStack, id int64, name, why string) {
 				by = map[string]any{"id": id, "name": name}
 				if why == "return" {
 					kind = "returned"
+					if s.C == giftWrappedClass {
+						by = nil // a present never says who left it
+					}
 				}
 				log.Printf("drops: %s %s to %d (%s)", s.ID, kind, id, why)
 			}
@@ -1559,11 +1611,35 @@ func (m *drops) take(s *groundStack, id int64, name, why string) {
 			if a.Status == "settled" && why == "return" {
 				if c := m.h.ClientLocked(id); c != nil {
 					it := m.takenItem(s, a.Item)
-					m.h.SendLocked(c, map[string]any{"t": "ground_back", "op": a.Op, "id": s.ID, "item": it})
+					back := map[string]any{"t": "ground_back", "op": a.Op, "id": s.ID, "item": it}
+					if len(a.Box) > 0 {
+						back["box"] = a.Box
+					}
+					m.h.SendLocked(c, back)
 				}
 			}
 		})
 	})
+}
+
+// presentBox is what a wrapped Gift Box on its way down holds, checked as a give's box is (gifts.go): one to
+// three stacks of different classes the ledger carries, with their wear and words cleaned; no note (its
+// writing goes only on its own) and nothing rare (R64: that is its owner's alone on the ground). Nil when it is not one.
+func (m *drops) presentBox(in []tradeItem) []tradeItem {
+	if len(in) < 1 || len(in) > giftBoxSlots {
+		return nil
+	}
+	g := &gifts{h: m.h, table: m.table}
+	seen := map[string]bool{}
+	out := make([]tradeItem, 0, len(in))
+	for _, it := range in {
+		if giftNoBoxRe.MatchString(it.C) || it.C == noteClass || seen[it.C] || m.table.Items[it.C].Rare || g.stack(&it) != "" {
+			return nil
+		}
+		seen[it.C] = true
+		out = append(out, it)
+	}
+	return out
 }
 
 // takenItem is what a take gave: the site's word on it (its own stored wear and words), else the

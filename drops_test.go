@@ -44,6 +44,7 @@ type fakeDropSite struct {
 	// #964: each wear asked, and the answer to give (none: settled at the asked points)
 	wears      []dropWearCall
 	wearAnswer dropAnswer
+	box        []tradeItem // what a wrapped Gift Box taken holds
 }
 
 // dropWear is LedgerDrop::wear (#964): the points as asked, unless the site refuses.
@@ -204,7 +205,7 @@ func (f *fakeDropSite) dropTake(op string, id int64, why string, n, from int) dr
 		return dropAnswer{Status: "refused", Why: "gone"}
 	}
 	f.took[op] = true
-	return dropAnswer{Status: "settled", Op: op + "-t"}
+	return dropAnswer{Status: "settled", Op: op + "-t", Box: f.box}
 }
 
 // dropTakePart is LedgerDrop::takePart: each part recorded once as <op>-t<from>.
