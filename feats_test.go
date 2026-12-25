@@ -499,7 +499,8 @@ func TestFeatFirstCountsEpicsAndTheChainCountsItsOwn(t *testing.T) {
 	})
 	a := r.player(1, "Ada")
 	drain(a)
-	r.add(a, "makeup_feat_redux", 2)
+	r.say(a, "This game is absolutely preposterous") // W149: heard by the server, not reported
+	drain(a)
 	r.do(a, map[string]any{"t": "feat_sync"})
 	f := kinds(drain(a), "feat_first")
 	if len(f) != 1 || len(f[0]["counters"].([]any)) != 0 || len(f[0]["grants"].([]any)) != 0 {

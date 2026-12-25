@@ -149,6 +149,7 @@ var deliveries = map[string]delivery{
 	"feastday_no":            {deliverAnswer, "the answer to this socket's own request, decided in the same moment in the hub: a page that lost its socket asks again (or the act did nothing)", ""},
 	"feastday_pile":          {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"feastday_state":         {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
+	"feat_chain":             {deliverStreet, "what a street shows (W149): the count is kept by the run; the next join (or feat_state) says where the chain is and whether you have spoken there", ""},
 	"feat_counted":           {deliverAnswer, "the answer to this socket's own request, decided in the same moment in the hub: a page that lost its socket asks again (or the act did nothing)", ""},
 	"feat_board":             {deliverAnswer, "the answer to this socket's own request (#1526, the whole list): an open list asks again when it is opened or refreshed", ""},
 	"feat_ended":             {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},

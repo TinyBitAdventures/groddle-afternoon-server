@@ -121,6 +121,9 @@ package main
 // messages not yet acked) is written to -feats-file (a temp file, fsync,
 // rename): at once for anything of value, within a second for a contribution.
 //
+// The Incantations (W149, feats_chain.go): the server hears the three lines in street chat itself and
+// counts each player's line once a street a run, as locations/location.js 4522-4570.
+//
 // Departures: the Feats take turns (the source ran each once, on its own
 // game_day); there is no make-up Feat after a failed one; the Conch gate
 // (inc_feats.js:43 has_blown_conch) is not applied, as in solo.
@@ -253,7 +256,12 @@ type featRun struct {
 	Carry map[int64]int64 `json:"carry,omitempty"`
 	// Ids (G968): per player, the last featKeepIds report ids and what each has counted.
 	Ids map[int64][]*featReport `json:"ids,omitempty"`
-	idx map[int64]*featEntry
+	// W149 (feats_chain.go): this run counts the incantations from the street's own chat, a player's line
+	// once a street (Said); Steps is the last line of each chain going. A run begun before has no Chain.
+	Chain bool               `json:"chain,omitempty"`
+	Said  map[string][]int64 `json:"said,omitempty"`
+	Steps map[string]int     `json:"steps,omitempty"`
+	idx   map[int64]*featEntry
 }
 
 // featReport is one report id: done of want counted so far (done >= want: settled).
@@ -464,6 +472,8 @@ func (m *feats) Register(r *Registry) {
 	r.Handle("feat_dev", m.devMsg)
 	r.Handle("feat_board", m.board)
 	r.OnConnect(m.connected)
+	r.OnChat(m.chainSaid) // W149 (feats_chain.go)
+	r.OnJoin(m.chainJoined)
 	r.OnDisconnect(func(cl *Client) {
 		for _, k := range []string{"run", "last"} {
 			delete(m.boardAt, fmt.Sprintf("%d:%s", cl.ID(), k))
@@ -731,7 +741,7 @@ func (m *feats) current() *featRun {
 	}
 	m.noteDay()
 	g, basis := m.runGoals(m.t.Feats[feat], start)
-	r = &featRun{Run: n, Feat: feat, Start: start, End: end, Goal: g.Goal, Bonus: g.Bonus, Super: g.Super, Basis: basis, Seen: map[string]bool{}, idx: map[int64]*featEntry{}}
+	r = &featRun{Run: n, Feat: feat, Start: start, End: end, Goal: g.Goal, Bonus: g.Bonus, Super: g.Super, Basis: basis, Chain: feat == incantationFeat, Seen: map[string]bool{}, idx: map[int64]*featEntry{}}
 	m.st.Run = r
 	m.save()
 	log.Printf("feat run %d: %s until %s, goals %d/%d/%d (yesterday's players %d)", n, feat, time.UnixMilli(end).UTC().Format(time.RFC3339), g.Goal, g.Bonus, g.Super, basis)
@@ -958,6 +968,10 @@ func (m *feats) add(cl *Client, frame json.RawMessage) {
 	run := m.current()
 	if msg.Feat != run.Feat {
 		m.reply(cl, run, msg.Feat, 0, "not_today", ask)
+		return
+	}
+	if run.Chain { // W149: the server hears the lines itself
+		m.reply(cl, run, msg.Feat, 0, "already", ask)
 		return
 	}
 	// G968: a report asked again. Counted in full: say so and count nothing; counted in part: only the rest.
@@ -1532,8 +1546,16 @@ func (m *feats) stateJSON(r *featRun, reader int64) map[string]any {
 		l.All = nil // the whole list goes only to who asks (feat_board), never with every feat_state
 		last = &l
 	}
-	return map[string]any{"t": "feat_state", "now": m.ms(), "run": r.Run, "feat": r.Feat, "start": r.Start, "end": r.End, "total": r.Total,
+	state := map[string]any{"t": "feat_state", "now": m.ms(), "run": r.Run, "feat": r.Feat, "start": r.Start, "end": r.End, "total": r.Total,
 		"goal": g.Goal, "bonus": g.Bonus, "super": g.Super, "basis": basis, "tier": r.Tier, "count": len(sorted), "mine": mine, "place": place, "top": topRows(sorted), "last": last}
+	if r.Chain { // W149: where the reader's street is in its chain (feats_chain.go)
+		street := ""
+		if cl := m.h.ClientLocked(reader); cl != nil {
+			street = cl.Street()
+		}
+		state["chain"] = r.chainState(street, reader)
+	}
+	return state
 }
 
 func (m *feats) sync(cl *Client, _ json.RawMessage) {
