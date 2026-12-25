@@ -71,12 +71,21 @@ func TestAnimalsInEachHomePlaceTakeTheVisitorsVerbs(t *testing.T) {
 
 // #1820 (Austin 2026-12-24): the trees in a treehouse's yard take the visitor's verbs the home street's
 // trees take, from whoever stands in that treehouse; its Patches stay the owner's to dig, tend and plant.
+// W148 (Austin 2026-12-25): an apartment's trees and Patches the same.
 func TestATreehousesTreesTakeTheVisitorsVerbs(t *testing.T) {
+	placeTreesTakeTheVisitorsVerbs(t, "TREE_7", "t", yardTextAwayTree)
+}
+
+func TestAnApartmentsTreesTakeTheVisitorsVerbs(t *testing.T) {
+	placeTreesTakeTheVisitorsVerbs(t, "APT_7", "p", yardTextAwayApt)
+}
+
+func placeTreesTakeTheVisitorsVerbs(t *testing.T, street, p, awayText string) {
 	r := newYardRig(t)
 	ada, cy, dan := r.connect(7, "Ada"), r.connect(11, "Cy"), r.connect(12, "Dan")
-	r.join(ada, "TREE_7")
+	r.join(ada, street)
 	r.placePass(cy, 7, "Ada", true, true)
-	r.join(cy, "TREE_7")
+	r.join(cy, street)
 	r.pass(dan, 7, "Ada", false)
 	r.join(dan, home(7))
 	for _, c := range []*Client{ada, cy, dan} {
@@ -92,7 +101,7 @@ func TestATreehousesTreesTakeTheVisitorsVerbs(t *testing.T) {
 		r.settle()
 	}
 	for _, c := range []struct{ kind, id, verb string }{
-		{"tree", "t:patch:0", "pet"}, {"tree", "t:patch:0", "water"}, {"tree", "t:patch_dark:1", "harvest"}, {"plot", "t:patch:1", "pet"},
+		{"tree", p + ":patch:0", "pet"}, {"tree", p + ":patch:0", "water"}, {"tree", p + ":patch_dark:1", "harvest"}, {"plot", p + ":patch:1", "pet"},
 	} {
 		n := len(r.site.calls)
 		r.site.answer = yardAnswer{Status: "settled", Added: 3, Act: json.RawMessage(`{"id":"yd-0000000000000001","kind":"` + c.kind + `","target":"` + c.id + `","verb":"` + c.verb + `","took":0,"at":1}`)}
@@ -112,20 +121,20 @@ func TestATreehousesTreesTakeTheVisitorsVerbs(t *testing.T) {
 	}
 	n := len(r.site.calls)
 	// From the home street, or another of the owner's treehouses, it is out of reach.
-	for _, id := range []string{"t:patch:0", "t1:patch:0"} {
+	for _, id := range []string{p + ":patch:0", p + "1:patch:0"} {
 		who := dan
-		if id == "t1:patch:0" {
+		if id == p+"1:patch:0" {
 			who = cy
 		}
 		ask(who, "tree", id, "pet")
-		if f := only(t, drain(who), "home_yard_done"); f["why"] != "away" || f["text"] != yardTextAwayTree {
+		if f := only(t, drain(who), "home_yard_done"); f["why"] != "away" || f["text"] != awayText {
 			t.Fatalf("%s: %v", id, f)
 		}
 	}
-	// The Patches are the owner's, and nothing in an apartment or its rocks and nodes is named here.
+	// The Patches are the owner's, and none of its rocks and nodes is named here.
 	for _, c := range [][3]string{
-		{"plot", "t:patch:0", "dig"}, {"plot", "t:patch:0", "tend"}, {"plot", "t:patch:0", "plant"}, {"plot", "t1:patch:0", "dig"},
-		{"tree", "t:patch:0", "poison"}, {"tree", "t:patch:0", "remove"}, {"tree", "p:patch:0", "pet"}, {"node", "t:node:peat_1:0", "harvest"}, {"tree", "t:b:patch:0", "pet"},
+		{"plot", p + ":patch:0", "dig"}, {"plot", p + ":patch:0", "tend"}, {"plot", p + ":patch:0", "plant"}, {"plot", p + "1:patch:0", "dig"},
+		{"tree", p + ":patch:0", "poison"}, {"tree", p + ":patch:0", "remove"}, {"node", p + ":node:peat_1:0", "harvest"}, {"tree", p + ":b:patch:0", "pet"},
 	} {
 		ask(cy, c[0], c[1], c[2])
 		if f := only(t, drain(cy), "home_yard_done"); f["why"] != "bad" {
