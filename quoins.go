@@ -40,7 +40,8 @@ package main
 //
 //	{"t":"quoin_sync","street":"GA5…"}                after the street answer to a join: the quoins there
 //	{"t":"quoin_claim","street":"GA5…","i":3}         touched natural quoin 3 of this street
-//	{"t":"quoin_status","afk":false,"following":false,"mult":1}   for shard eligibility
+//	{"t":"quoin_status","afk":false,"following":false,"mult":1}   for shard eligibility, and who is away
+//	    (away; the Rook asks, rook_away.go): on a change, and every 15 s while the page draws
 //
 // Server to client:
 //
@@ -84,6 +85,10 @@ const (
 	shardFall   = 275.0
 	shardTop    = 0.50
 	shardFloor  = 0.05
+
+	// The page goes AFK after this long without a key or a click (js/avatar-anims.js AFK_TIMEOUT_MS). A
+	// page behind another tab draws nothing, so it never says so: this long without its status is away too.
+	awayAfter = 2 * time.Minute
 
 	claimsPerSec = 8
 	statusPerSec = 4
@@ -215,6 +220,7 @@ type QuoinShard struct {
 type quoinStatus struct {
 	afk, following bool
 	mult           float64
+	heard          time.Time // the last quoin_status; zero: none on this socket
 
 	claimWindow  time.Time
 	claims       int
@@ -283,6 +289,14 @@ func (m *quoinsModule) Register(r *Registry) {
 	r.OnDisconnect(func(cl *Client) { delete(m.status, cl.ID()) })
 	r.Handle("quoin_sync", m.syncReq)
 	r.OnShutdown(func() { m.save() })
+	r.Provide("quoins.away", m.away)
+}
+
+// away is whether a player's page says they are AFK, or stopped saying anything awayAfter ago. A game
+// that has said nothing on this socket is there.
+func (m *quoinsModule) away(cl *Client) bool {
+	st := m.status[cl.ID()]
+	return st != nil && (st.afk || !st.heard.IsZero() && m.h.Now().Sub(st.heard) >= awayAfter)
 }
 
 func (m *quoinsModule) statusOf(cl *Client) *quoinStatus {
@@ -367,8 +381,13 @@ func (m *quoinsModule) setStatus(cl *Client, frame json.RawMessage) {
 	if st.statuses > statusPerSec {
 		return
 	}
-	st.afk, st.following = msg.AFK, msg.Following
+	st.afk, st.following, st.heard = msg.AFK, msg.Following, now
 	st.mult = math.Min(cleanMult(msg.Mult), quoinMultCeiling(cl.Level()))
+	if !st.afk {
+		if fn, ok := m.h.ProvidedLocked("rook.recount").(func(string)); ok {
+			fn(cl.Street()) // they may be back from away
+		}
+	}
 }
 
 // cleanMult keeps a reported quoin multiplier to 1..100 (js/quoins.js normalizeQuoinState).

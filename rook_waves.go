@@ -12,7 +12,7 @@ package main
 //   - knocked down for rookDownFor (catalog_buffs.js "rooked", 10 s) when all of these hold: they were in
 //     an orb that struck the Rook since it was last stunned or last landed a wave (inc_rook.js
 //     doOrbAttack 803-811, the Rook's Wrath: only they were ever rooked), their ledger level is at least
-//     rookDownLevel, someone else is on the street, and their game knows about it (rook_sync "w":1);
+//     rookDownLevel, someone else is there (rook_away.go), and their game knows about it (rook_sync "w":1);
 //   - else dizzy: half speed and half jump for rookDizzyFor (catalog_buffs.js "rooked_recovery").
 //
 // Knocked down, a player can't use the fight's own messages (code "down"); everything else works. It ends
@@ -121,13 +121,14 @@ func (m *rook) strikePlayers(a *rookAttack, chance float64, ev map[string]any) {
 	s := m.streets[a.street]
 	here := m.h.StreetLocked(a.street)
 	sort.Slice(here, func(i, j int) bool { return here[i].ID() < here[j].ID() })
+	alone := m.fighters(a) <= 1 // nobody there to help them up
 	down, dizzy := []int64{}, []int64{}
 	for _, cl := range here {
 		id := cl.ID()
 		if s.down[id] != nil || m.roll() >= chance {
 			continue
 		}
-		if a.marked[id] && m.aware[id] && len(here) > 1 && cl.Level() >= rookDownLevel {
+		if a.marked[id] && m.aware[id] && !alone && cl.Level() >= rookDownLevel {
 			m.knockDown(a.street, s, cl)
 			down = append(down, id)
 		} else {
@@ -244,6 +245,7 @@ func (m *rook) handleHelp(cl *Client, frame json.RawMessage) {
 		m.no(cl, "help", "slow_down", "Slow down a little.")
 		return
 	}
+	m.acted(cl)
 	if m.isDown(cl, "help") {
 		return
 	}
@@ -348,6 +350,7 @@ func (m *rook) handleHug(cl *Client, frame json.RawMessage) {
 		m.no(cl, "hug", "slow_down", "Slow down a little.")
 		return
 	}
+	m.acted(cl)
 	if m.isDown(cl, "hug") {
 		return
 	}

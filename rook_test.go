@@ -20,11 +20,11 @@ type rookRig struct {
 	roll   float64
 }
 
-func newRookRig(t *testing.T, dev bool) *rookRig {
+func newRookRig(t *testing.T, dev bool, with ...moduleFactory) *rookRig {
 	t.Helper()
 	r := &rookRig{t: t, now: time.UnixMilli(1_760_000_000_000), roll: 0.5}
 	saved := modules
-	modules = []moduleFactory{func(h *Hub) Module { r.mod = newRook(h).(*rook); return r.mod }}
+	modules = append([]moduleFactory{func(h *Hub) Module { r.mod = newRook(h).(*rook); return r.mod }}, with...)
 	defer func() { modules = saved }()
 	r.hub = NewHub(func() time.Time { return r.now })
 	r.hub.afterFunc = func(d time.Duration, fn func()) func() bool {

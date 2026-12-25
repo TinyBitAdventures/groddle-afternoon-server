@@ -48,8 +48,9 @@ package main
 // Attack: {"phase":"herald|build_up|angry|stunned|dead|departed","angry":"angry1|angry2|angry3",
 // "health","maxHealth","stun","maxStun","crowd","wingBeats","clock":ms to the phase's next turn,
 // "orbs":[{"by":7,"name":"Ada","joiners":[8],"in":ms}],"primed":{"by":7,"name":"Ada","in":ms}|null,
-// "shrine":{"x":865.6,"y":940.6,"giant":"spriggan"},"window":{"kind":"hug","in":ms}|null,"held":ms}
-// (the hug or kiss window and the stun time hugs have added: rook_waves.go).
+// "shrine":{"x":865.6,"y":940.6,"giant":"spriggan"},"window":{"kind":"hug","in":ms}|null,"held":ms,"away":[8]}
+// (the hug or kiss window and the stun time hugs have added: rook_waves.go; away: the players on the
+// street who do not count, rook_away.go).
 // Rooked: {"class":"npc_piggy","doses":1,"by":[7],"busy":[8]} (busy: doses in progress, G605).
 //
 // ev types: herald_warning{n}, attack_start, angry2, angry3, wing_beat{n,hit:[keys]}, depart,
@@ -82,6 +83,7 @@ package main
 //     (rook_attack.js:15). The source has no such scaling.
 //   - A 30 s herald (the Forehorseman, items/npc_forehorseman.js, and the 2011 "Der Rook iz Coming!"
 //     warning) comes before the Rook, as in solo.
+//   - The crowd is the players who are there: anyone away does not count (rook_away.go, Austin 2026-12-24).
 //   - A player alone on the street (ticket 19, 2026-11-01) fights as in solo: the street's un-rooked
 //     critters and trees and its shrine join their orb (rookStreetJoiners), and the game lets them
 //     start the orb and prime the shrine without Martial Imagination or Piety. With anyone else
@@ -457,6 +459,9 @@ type rookAttack struct {
 	lastStrike map[int64]time.Time
 	rests      bool      // the schedule started it: whoever meets it rests rookPlayerRest (rook_dev starts do not)
 	arrivedAt  time.Time // the Rook arrived (arrive): the alerts' since (rook_alert.go)
+
+	actedAt  map[int64]time.Time // when each player last did something in the fight (rook_away.go)
+	awayTold []int64             // who the street was last told is away
 }
 
 // rookTimer is one named timer of an attack; a fired timer runs only while it is still the one named.
@@ -567,7 +572,8 @@ func (m *rook) Register(r *Registry) {
 	r.Provide("rook.treeRooked", m.treeRooked)
 	r.Provide("rook.thingRooked", m.thingRooked)
 	r.Provide("rook.unrook", m.unrook)
-	r.Provide("rook.self", m) // the console's calls (rook_admin.go)
+	r.Provide("rook.self", m)            // the console's calls (rook_admin.go)
+	r.Provide("rook.recount", m.recount) // rook_away.go
 }
 
 // treeRooked is whether the shared tree id on a street is rooked now (objects.go asks before a harvest).
@@ -717,6 +723,7 @@ func (m *rook) attackState(a *rookAttack) map[string]any {
 		"clock": rookMsLeft(now, a.clockAt), "orbs": orbs, "primed": primed,
 		"shrine": map[string]any{"x": spot.x, "y": spot.y, "giant": spot.giant},
 		"window": a.love.state(now), "held": a.love.held.Milliseconds(),
+		"away": m.away(a),
 	}
 }
 
@@ -745,7 +752,11 @@ func (m *rook) message(tsid string, ev map[string]any) map[string]any {
 }
 
 func (m *rook) broadcast(tsid string, ev map[string]any) {
-	m.h.BroadcastStreetLocked(tsid, m.message(tsid, ev), 0)
+	msg := m.message(tsid, ev)
+	if at, _ := msg["attack"].(map[string]any); at != nil {
+		m.streets[tsid].attack.awayTold = at["away"].([]int64)
+	}
+	m.h.BroadcastStreetLocked(tsid, msg, 0)
 	m.alertChanged() // every change to an attack goes by here: the Butlers' list (rook_alert.go)
 }
 
@@ -911,7 +922,7 @@ func (m *rook) start(tsid string, herald bool) *rookAttack {
 		return nil
 	}
 	a := &rookAttack{street: tsid, timers: map[string]*rookTimer{}, orbs: map[int64]*rookOrb{}, inOrb: map[int64]int64{},
-		attackers: map[int64]int{}, lastStrike: map[int64]time.Time{}, marked: map[int64]bool{}}
+		attackers: map[int64]int{}, lastStrike: map[int64]time.Time{}, marked: map[int64]bool{}, actedAt: map[int64]time.Time{}}
 	s.attack = a
 	if m.dev {
 		log.Printf("rook: attack on %s (herald %v, %d there)", tsid, herald, len(m.h.StreetLocked(tsid)))
@@ -940,24 +951,26 @@ func (m *rook) heraldWarning(a *rookAttack) {
 // arrive is startAttack 99-128: the Rook over the street in build_up, health at full.
 func (m *rook) arrive(a *rookAttack, ev map[string]any) {
 	m.cancel(a, "warn")
-	a.crowd = max(1, len(m.h.StreetLocked(a.street)))
+	a.crowd = m.fighters(a)
 	a.maxHealth, a.maxStun = rookScale(a.crowd)
 	a.health, a.stun, a.phase = a.maxHealth, 0, "build_up"
 	a.arrivedAt = m.h.Now()
 	m.scheduleWingBeat(a, rookWingBeat)
 	a.clockAt = a.wingAt
+	m.keepCount(a)
 	if ev == nil {
 		ev = map[string]any{"type": "attack_start"}
 	}
 	m.broadcast(a.street, ev)
 }
 
-// grow raises the Rook's strength when the crowd on its street grows (ours, header).
+// grow raises the Rook's strength when the crowd on its street grows (ours, header): someone arrives,
+// or comes back from away.
 func (m *rook) grow(a *rookAttack) {
 	if a.phase != "build_up" && a.phase != "angry" && a.phase != "stunned" {
 		return
 	}
-	n := len(m.h.StreetLocked(a.street))
+	n := m.fighters(a)
 	if n <= a.crowd || a.crowd >= rookTunedCrowd {
 		return
 	}
@@ -1143,6 +1156,7 @@ func (m *rook) handleOrb(cl *Client, _ json.RawMessage) {
 		m.no(cl, "orb", "slow_down", "Slow down a little.")
 		return
 	}
+	m.acted(cl)
 	_, a := m.here(cl)
 	if m.isDown(cl, "orb") {
 		return
@@ -1185,6 +1199,7 @@ func (m *rook) handleOrbJoin(cl *Client, frame json.RawMessage) {
 		m.no(cl, "orb_join", "slow_down", "Slow down a little.")
 		return
 	}
+	m.acted(cl)
 	_, a := m.here(cl)
 	if m.isDown(cl, "orb_join") {
 		return
@@ -1255,7 +1270,7 @@ func (m *rook) rookStreetJoiners(a *rookAttack) int {
 
 func (m *rook) fireOrb(a *rookAttack, o *rookOrb) {
 	n := len(o.joiners)
-	if n == 0 && len(m.h.StreetLocked(a.street)) <= 1 {
+	if n == 0 && m.fighters(a) <= 1 {
 		n = m.rookStreetJoiners(a)
 	}
 	first := a.phase == "build_up" // doOrbAttack 691: FIRST STUN ATTEMPT!
@@ -1379,6 +1394,7 @@ func (m *rook) handlePrime(cl *Client, frame json.RawMessage) {
 		m.no(cl, "prime", "slow_down", "Slow down a little.")
 		return
 	}
+	m.acted(cl)
 	if m.isDown(cl, "prime") {
 		return
 	}
@@ -1463,6 +1479,7 @@ func (m *rook) handleStrike(cl *Client, frame json.RawMessage) {
 		m.no(cl, "strike", "slow_down", "Slow down a little.")
 		return
 	}
+	m.acted(cl)
 	if m.isDown(cl, "strike") {
 		return
 	}
@@ -1557,6 +1574,7 @@ func (m *rook) handleRevive(cl *Client, frame json.RawMessage) {
 		m.no(cl, "revive", "slow_down", "Slow down a little.")
 		return
 	}
+	m.acted(cl)
 	if m.isDown(cl, "revive") {
 		return
 	}
@@ -1627,6 +1645,7 @@ func (m *rook) handleReviveStart(cl *Client, frame json.RawMessage) {
 		m.no(cl, "revive_start", "slow_down", "Slow down a little.")
 		return
 	}
+	m.acted(cl)
 	if m.isDown(cl, "revive_start") {
 		return
 	}
@@ -1785,11 +1804,7 @@ func (m *rook) joined(cl *Client) {
 		if s.attack.rests {
 			m.meet(cl) // arriving while the Rook is out is meeting it (header)
 		}
-		before := s.attack.crowd
-		m.grow(s.attack)
-		if s.attack.crowd != before {
-			m.broadcast(tsid, map[string]any{"type": "crowd", "crowd": s.attack.crowd})
-		}
+		m.recount(tsid)
 	}
 }
 
