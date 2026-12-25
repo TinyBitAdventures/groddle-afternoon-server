@@ -55,7 +55,7 @@ func TestAnimalsInEachHomePlaceTakeTheVisitorsVerbs(t *testing.T) {
 			t.Fatalf("the street's animal from %s: %v", tc.street, f)
 		}
 	}
-	// Only animals carry the treehouse's and the apartment's prefixes; doubled prefixes are bad.
+	// Only animals carry the apartment's prefix, and only animals and trees the treehouse's (#1820); doubled prefixes are bad.
 	for _, c := range []map[string]any{
 		{"t": "home_yard", "req": 4, "owner": 7, "kind": "plot", "id": "p:patch:0", "verb": "dig"},
 		{"t": "home_yard", "req": 4, "owner": 7, "kind": "rock", "id": "t:rock:0", "verb": "mine"},
@@ -66,6 +66,74 @@ func TestAnimalsInEachHomePlaceTakeTheVisitorsVerbs(t *testing.T) {
 		if f := only(t, drain(cy), "home_yard_done"); f["why"] != "bad" {
 			t.Fatalf("%v: bad, got %v", c, f)
 		}
+	}
+}
+
+// #1820 (Austin 2026-12-24): the trees in a treehouse's yard take the visitor's verbs the home street's
+// trees take, from whoever stands in that treehouse; its Patches stay the owner's to dig, tend and plant.
+func TestATreehousesTreesTakeTheVisitorsVerbs(t *testing.T) {
+	r := newYardRig(t)
+	ada, cy, dan := r.connect(7, "Ada"), r.connect(11, "Cy"), r.connect(12, "Dan")
+	r.join(ada, "TREE_7")
+	r.placePass(cy, 7, "Ada", true, true)
+	r.join(cy, "TREE_7")
+	r.pass(dan, 7, "Ada", false)
+	r.join(dan, home(7))
+	for _, c := range []*Client{ada, cy, dan} {
+		drain(c)
+	}
+	ask := func(cl *Client, kind, id, verb string) {
+		m := map[string]any{"t": "home_yard", "req": 1, "owner": 7, "kind": kind, "id": id, "verb": verb}
+		if verb == "plant" {
+			m["what"] = "bean_plain"
+		}
+		r.now = r.now.Add(yardEvery)
+		r.do(cl, m)
+		r.settle()
+	}
+	for _, c := range []struct{ kind, id, verb string }{
+		{"tree", "t:patch:0", "pet"}, {"tree", "t:patch:0", "water"}, {"tree", "t:patch_dark:1", "harvest"}, {"plot", "t:patch:1", "pet"},
+	} {
+		n := len(r.site.calls)
+		r.site.answer = yardAnswer{Status: "settled", Added: 3, Act: json.RawMessage(`{"id":"yd-0000000000000001","kind":"` + c.kind + `","target":"` + c.id + `","verb":"` + c.verb + `","took":0,"at":1}`)}
+		ask(cy, c.kind, c.id, c.verb)
+		if len(r.site.calls) != n+1 || r.site.calls[n].ID != c.id || r.site.calls[n].Kind != c.kind || r.site.calls[n].Verb != c.verb {
+			t.Fatalf("the site decides %v: %+v", c, r.site.calls)
+		}
+		if f := only(t, drain(cy), "home_yard_done"); f["status"] != "settled" {
+			t.Fatalf("Cy: %v", f)
+		}
+		if a := only(t, drain(ada), "home_yard_acted"); a["act"].(map[string]any)["target"] != c.id {
+			t.Fatalf("the owner hears it: %v", a)
+		}
+		if got := drain(dan); len(got) != 0 {
+			t.Fatalf("the street hears nothing of it: %v", got)
+		}
+	}
+	n := len(r.site.calls)
+	// From the home street, or another of the owner's treehouses, it is out of reach.
+	for _, id := range []string{"t:patch:0", "t1:patch:0"} {
+		who := dan
+		if id == "t1:patch:0" {
+			who = cy
+		}
+		ask(who, "tree", id, "pet")
+		if f := only(t, drain(who), "home_yard_done"); f["why"] != "away" || f["text"] != yardTextAwayTree {
+			t.Fatalf("%s: %v", id, f)
+		}
+	}
+	// The Patches are the owner's, and nothing in an apartment or its rocks and nodes is named here.
+	for _, c := range [][3]string{
+		{"plot", "t:patch:0", "dig"}, {"plot", "t:patch:0", "tend"}, {"plot", "t:patch:0", "plant"}, {"plot", "t1:patch:0", "dig"},
+		{"tree", "t:patch:0", "poison"}, {"tree", "t:patch:0", "remove"}, {"tree", "p:patch:0", "pet"}, {"node", "t:node:peat_1:0", "harvest"}, {"tree", "t:b:patch:0", "pet"},
+	} {
+		ask(cy, c[0], c[1], c[2])
+		if f := only(t, drain(cy), "home_yard_done"); f["why"] != "bad" {
+			t.Fatalf("%v: bad, got %v", c, f)
+		}
+	}
+	if len(r.site.calls) != n {
+		t.Fatalf("the site is not asked: %+v", r.site.calls[n:])
 	}
 }
 

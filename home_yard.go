@@ -60,6 +60,11 @@ package main
 // standing in that place, answered by the same site route, and told only to the owner and those there.
 // In room n of their treehouses or apartments (R99) the prefix has its number: "t2:a3", "p1:a3".
 //
+// #1820 (Austin 2026-12-24: any visitor allowed inside a treehouse may tend its trees, by the home
+// street's rules): the trees in a treehouse yard's Patches take pet, water and harvest, and a Seedling
+// there its pet, the same way: "t:patch:0", "t2:patch:0". Digging, tending and planting a Patch there
+// stay the owner's (yardOwnersPatch; the site refuses them too).
+//
 // Ours: an act the site has not answered in time is refused to the visitor,
 // and its op is idempotent at the site, so nothing counts twice.
 
@@ -98,7 +103,7 @@ var (
 	yardAnimalRe = regexp.MustCompile(`^(b:|[tp]([1-9][0-9]?)?:)?a[0-9]{1,6}$`)
 	// #1258, R99: a thing in the owner's treehouse ("t:a3", room n's "t<n>:a3") or apartment ("p:a3", "p<n>:a3").
 	yardRoomRe = regexp.MustCompile(`^([tp])([1-9][0-9]?)?:`)
-	yardPlotRe = regexp.MustCompile(`^(b:)?patch(_dark)?:[0-9]{1,2}$`)
+	yardPlotRe = regexp.MustCompile(`^(b:|t([1-9][0-9]?)?:)?patch(_dark)?:[0-9]{1,2}$`)
 	yardVerbRe = regexp.MustCompile(`^(pet|nibble|massage|milk|squeeze|sing_to|dig|tend|water|harvest|mine|scrape|scoop|plant|open)$`)
 	// HOMES2: a planting names the visitor's Seasoned Bean (patch.js verbs.plant 216-310).
 	yardBeanRe = regexp.MustCompile(`^bean_[a-z]{2,12}$`)
@@ -254,13 +259,13 @@ func (m *homeYard) act(cl *Client, frame json.RawMessage) {
 	okID := (msg.Kind == "animal" && yardAnimalRe.MatchString(msg.ID)) || ((msg.Kind == "plot" || msg.Kind == "tree") && yardPlotRe.MatchString(msg.ID)) ||
 		(msg.Kind == "rock" && yardRockRe.MatchString(msg.ID) && msg.Verb == "mine") || (msg.Kind == "node" && yardNodeRe.MatchString(msg.ID) && msg.Verb != "mine")
 	okWhat := (msg.Verb == "plant") == (msg.What != "") && (msg.What == "" || (msg.Kind == "plot" && yardBeanRe.MatchString(msg.What)))
-	if owner <= 0 || owner == visitor || !okID || !yardVerbRe.MatchString(msg.Verb) || !okWhat {
+	if owner <= 0 || owner == visitor || !okID || !yardVerbRe.MatchString(msg.Verb) || !okWhat || yardOwnersPatch(msg.Kind, msg.ID, msg.Verb) {
 		m.refuse(cl, req, owner, "bad", yardTextBad)
 		return
 	}
 	// G1018 (M28): the back yard is the house's (homes.go lets only the owner, a key-holder or someone
 	// let in or summoned in onto HOUSE_<owner>), and in it anyone inside may use the same verbs.
-	// #1258: so are their treehouses (TREE_) and apartments (APT_), for the animals in each.
+	// #1258: so are their treehouses (TREE_) and apartments (APT_), for the animals in each (#1820: and a treehouse's trees).
 	place, away := yardPlaceStreet(msg.ID, owner)
 	if cl.Street() != place {
 		m.refuse(cl, req, owner, "away", away)
@@ -349,6 +354,12 @@ func (m *homeYard) act(cl *Client, frame json.RawMessage) {
 			}
 		})
 	})
+}
+
+// yardOwnersPatch: a Patch in a treehouse's yard is its owner's to dig, tend and plant (#1820); a visitor
+// pets a Seedling in it. Its tree's verbs are kind "tree".
+func yardOwnersPatch(kind, id, verb string) bool {
+	return kind == "plot" && verb != "pet" && yardRoomRe.MatchString(id)
 }
 
 // yardPlaceStreet is the street a visitor stands on for a thing's id, and the line for one who does
