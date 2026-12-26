@@ -524,6 +524,7 @@ func (h *Hub) joinLocked(cl *Client, m *joinAsk) {
 	if len(m.Look) > maxLook || (len(m.Look) > 0 && !json.Valid(m.Look)) {
 		m.Look = nil
 	}
+	m.Look = labCoatLook(cl, m.Look)
 	for _, gate := range h.joinGates {
 		if ok, code, message := gate(cl, m.Street); !ok {
 			h.replyLocked(cl, code, message)
@@ -560,6 +561,7 @@ func (h *Hub) lookLocked(cl *Client, look json.RawMessage) {
 	if len(look) == 0 || len(look) > maxLook || !json.Valid(look) {
 		return
 	}
+	look = labCoatLook(cl, look)
 	if cl.joinNext != nil {
 		cl.joinNext.Look = look
 	}
