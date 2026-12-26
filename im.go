@@ -162,9 +162,17 @@ var imFileFlag = flag.String("im-file", "", "file that keeps players' IMs for of
 // imFileForTest lets a test give the module a state file; under go test the flag is ignored.
 var imFileForTest string
 
-var markupRe = regexp.MustCompile(`<[^<>]*>`)
+// markupRe is a tag: a letter (or !) straight after the < or </, so "<3" and "< 5 >" are words, not markup.
+var markupRe = regexp.MustCompile(`(?i)</?[a-z!][^<>]*>`)
 
-// stripMarkup takes tags out of a line ("<b>hi</b>" is "hi"); a lone < or > stays.
+// markupOpenRe is a < that would still open a tag, one never closed.
+var markupOpenRe = regexp.MustCompile(`(?i)<+([a-z!/?])`)
+
+// untag is stripMarkup for a line kept in a save: an unclosed tag's < goes too (the site's
+// WordFilter::untag, the game's js/html-text.js untag).
+func untag(s string) string { return markupOpenRe.ReplaceAllString(stripMarkup(s), "$1") }
+
+// stripMarkup takes tags out of a line ("<b>hi</b>" is "hi"); any other < or > stays.
 func stripMarkup(s string) string {
 	for i := 0; i < 4; i++ {
 		t := markupRe.ReplaceAllString(s, "")

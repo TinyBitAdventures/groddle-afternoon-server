@@ -41,7 +41,7 @@ func TestANoteDroppedOnAStreetCarriesItsWordsFilteredToEveryoneThere(t *testing.
 		t.Fatalf("one call: %v", r.site.drops)
 	}
 	var claim noteClaim
-	if json.Unmarshal(r.site.drops[0].Item.T, &claim) != nil || claim.Title != "Hello bthere" || claim.Body != "Meet me at the shrine, #!@$ it\nbye" || claim.Author != 0 {
+	if json.Unmarshal(r.site.drops[0].Item.T, &claim) != nil || claim.Title != "Hello <b>there" || claim.Body != "Meet me at the shrine, #!@$ it\nbye" || claim.Author != 0 {
 		t.Fatalf("the site is asked to keep the words, cleaned and filtered: %s", r.site.drops[0].Item.T)
 	}
 	added := noteFrame(drain(bo), "ground_added")
@@ -49,7 +49,7 @@ func TestANoteDroppedOnAStreetCarriesItsWordsFilteredToEveryoneThere(t *testing.
 		t.Fatal("Bo sees the note")
 	}
 	n := stackNote(t, added["stack"])
-	if n.Title != "Hello bthere" || n.Body != "Meet me at the shrine, #!@$ it\nbye" || n.Author == nil || n.Author.ID != 7 || n.Author.Name != "Ada" {
+	if n.Title != "Hello <b>there" || n.Body != "Meet me at the shrine, #!@$ it\nbye" || n.Author == nil || n.Author.ID != 7 || n.Author.Name != "Ada" {
 		t.Fatalf("the note as Bo sees it: %+v", n)
 	}
 	// Someone joining later sees it too, and the server says notes are shared here.

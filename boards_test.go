@@ -378,8 +378,8 @@ func TestAPinGoesThroughTheWordFilterAndTheNoteLimits(t *testing.T) {
 	if strings.Contains(c.Title, "fuck") || strings.Contains(c.Body, "shit") {
 		t.Fatalf("filtered before the site sees it: %+v", c)
 	}
-	if !strings.HasPrefix(c.Title, "What the #!@$ now") || !strings.HasPrefix(c.Body, "you #!@$ bx/b\nhead") {
-		t.Fatalf("a grawlix of the same length, one line for a title, no tags or control characters: %q / %q", c.Title, c.Body[:20])
+	if !strings.HasPrefix(c.Title, "What the #!@$ now") || !strings.HasPrefix(c.Body, "you #!@$ <b>x</b>\nhead") {
+		t.Fatalf("a grawlix of the same length, one line for a title, no control characters: %q / %q", c.Title, c.Body[:20])
 	}
 	if n := len([]rune(c.Title)); n != 150 {
 		t.Fatalf("note.js:246 title 150: %d", n)

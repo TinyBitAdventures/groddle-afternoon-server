@@ -194,6 +194,17 @@ func TestAButlerMessageIsOneLineOf431(t *testing.T) {
 	if got := cleanButlerText("a\tb\n\nc <script>x</script> d"); got != "a b c x d" {
 		t.Fatalf("cleaned: %q", got)
 	}
+	// "<3" opens no tag: the words after it stay (they were cut to the end of the line).
+	for in, want := range map[string]string{
+		"I <3 your garden, come by":  "I <3 your garden, come by",
+		"look here >:) <3 you >":     "look here >:) <3 you >",
+		"5 < 6 > 4":                  "5 < 6 > 4",
+		"x <<b>i>y</i> <img src=x o": "x y img src=x o",
+	} {
+		if got := cleanButlerText(in); got != want {
+			t.Errorf("%q: got %q, want %q", in, got, want)
+		}
+	}
 }
 
 func TestAVisitorLeavingFreesTheButler(t *testing.T) {

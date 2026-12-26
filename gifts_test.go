@@ -212,8 +212,8 @@ func TestANoteTravelsWithItsWriting(t *testing.T) {
 	r.do(ada, map[string]any{"t": "gift_give", "to": 9, "item": map[string]any{"c": "note", "n": 1, "r": 3}, "note": map[string]any{"title": " Hi\n<b>Bo</b> ", "body": "line one\nline\u0000 two\n" + long}})
 	r.settle()
 	c := r.site.calls[0]
-	if c.Gave.Items[0].N != 1 || c.Gave.Items[0].R != nil || c.Note == nil || c.Note.Title != "Hi bBo/b" {
-		t.Fatalf("one note, its title one line with no tags: %+v %+v", c.Gave, c.Note)
+	if c.Gave.Items[0].N != 1 || c.Gave.Items[0].R != nil || c.Note == nil || c.Note.Title != "Hi <b>Bo</b>" {
+		t.Fatalf("one note, its title one line, < and > as written: %+v %+v", c.Gave, c.Note)
 	}
 	if !strings.HasPrefix(c.Note.Body, "line one\nline two\n") || len([]rune(c.Note.Body)) != 1000 {
 		t.Fatalf("the body keeps its lines, at most 1000 characters (note.js:247): %q", c.Note.Body[:30])
@@ -222,7 +222,7 @@ func TestANoteTravelsWithItsWriting(t *testing.T) {
 		t.Fatalf("Ada: %v", g)
 	}
 	got := only(t, drain(bo), "gift_got")
-	if got["note"].(map[string]any)["title"] != "Hi bBo/b" {
+	if got["note"].(map[string]any)["title"] != "Hi <b>Bo</b>" {
 		t.Fatalf("Bo reads it: %v", got)
 	}
 	// A note field on anything but a note is refused.
@@ -360,6 +360,9 @@ func TestBadRefsAreDropped(t *testing.T) {
 func TestCleanNoteText(t *testing.T) {
 	if got := cleanNoteText("a\tb\r\nc\x07d", 100, false); got != "a b  cd" {
 		t.Fatalf("title: %q", got)
+	}
+	if got := cleanNoteText("I <3 visitors >:)", 100, false); got != "I <3 visitors >:)" {
+		t.Fatalf("< and > stay: %q", got)
 	}
 	if got := cleanNoteText("a\nb", 100, true); got != "a\nb" {
 		t.Fatalf("body: %q", got)

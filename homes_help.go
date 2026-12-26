@@ -302,25 +302,17 @@ func (m *homeHelp) blocked(owner, visitor int64) bool {
 	return fn != nil && fn(owner, visitor)
 }
 
-// cleanButlerText is takeMessage's text: no tags or control characters, one line, at most 431 characters.
+// cleanButlerText is takeMessage's text: no tags ("<3" is not one, untag) or control characters, one line, at most 431 characters.
 func cleanButlerText(s string) string {
 	if !utf8.ValidString(s) {
 		s = strings.ToValidUTF8(s, "")
 	}
 	var b strings.Builder
-	inTag := false
-	for _, r := range s {
-		switch {
-		case r == '<':
-			inTag = true
-		case r == '>' && inTag:
-			inTag = false
-		case inTag:
-		case unicode.IsControl(r) || unicode.IsSpace(r):
-			b.WriteRune(' ')
-		default:
-			b.WriteRune(r)
+	for _, r := range untag(s) {
+		if unicode.IsControl(r) || unicode.IsSpace(r) {
+			r = ' '
 		}
+		b.WriteRune(r)
 	}
 	out := strings.Join(strings.Fields(b.String()), " ")
 	if utf8.RuneCountInString(out) > butlerMessageMax {

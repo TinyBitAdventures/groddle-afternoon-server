@@ -755,13 +755,26 @@
   {
    "kind": "note",
    "in": {
+    "title": "I <3 visitors",
+    "body": "Come in >:) <3 & you're <always> welcome",
+    "author": 0
+   },
+   "out": {
+    "title": "I <3 visitors",
+    "body": "Come in >:) <3 & you're <always> welcome",
+    "author": 0
+   }
+  },
+  {
+   "kind": "note",
+   "in": {
     "title": "<b>Bold</b>\ntitle",
     "body": "a<i>b</i>",
     "author": 0
    },
    "out": {
-    "title": "bBold/b title",
-    "body": "aib/i",
+    "title": "<b>Bold</b> title",
+    "body": "a<i>b</i>",
     "author": 0
    }
   },
@@ -1100,6 +1113,169 @@
    "in": [
     3
    ],
+   "out": null
+  },
+  {
+   "kind": "pole",
+   "in": {
+    "size": "Short",
+    "pole": "10",
+    "sign": "9",
+    "flip": true
+   },
+   "out": {
+    "size": "Short",
+    "pole": "10",
+    "sign": "9",
+    "flip": true
+   }
+  },
+  {
+   "kind": "pole",
+   "in": {
+    "size": "Medium",
+    "pole": "2",
+    "sign": "3"
+   },
+   "out": {
+    "size": "Medium",
+    "pole": "2",
+    "sign": "3"
+   }
+  },
+  {
+   "kind": "pole",
+   "in": {
+    "size": "Tall",
+    "pole": "1",
+    "sign": "1",
+    "flip": true
+   },
+   "out": {
+    "size": "Tall",
+    "pole": "1",
+    "sign": "1",
+    "flip": true
+   }
+  },
+  {
+   "kind": "pole",
+   "in": {
+    "size": "Tall",
+    "pole": "1",
+    "sign": "1",
+    "flip": "yes"
+   },
+   "out": null
+  },
+  {
+   "kind": "pole",
+   "in": {
+    "size": "Tall",
+    "pole": "1",
+    "sign": "1",
+    "flip": false
+   },
+   "out": null
+  },
+  {
+   "kind": "pole",
+   "in": {
+    "size": "Tall",
+    "pole": "1",
+    "sign": "1"
+   },
+   "out": null
+  },
+  {
+   "kind": "pole",
+   "in": {},
+   "out": null
+  },
+  {
+   "kind": "pole",
+   "in": {
+    "pole": "11",
+    "sign": "0",
+    "size": "Huge"
+   },
+   "out": null
+  },
+  {
+   "kind": "pole",
+   "in": {
+    "pole": 3,
+    "sign": "4"
+   },
+   "out": {
+    "size": "Tall",
+    "pole": "1",
+    "sign": "4"
+   }
+  },
+  {
+   "kind": "pole",
+   "in": {
+    "size": "short",
+    "pole": " 2",
+    "sign": "09",
+    "flip": 1
+   },
+   "out": null
+  },
+  {
+   "kind": "pole",
+   "in": {
+    "size": "Short",
+    "note": "show",
+    "cls": "pile_of_currants",
+    "count": 9
+   },
+   "out": {
+    "size": "Short",
+    "pole": "1",
+    "sign": "1"
+   }
+  },
+  {
+   "kind": "pole",
+   "in": {
+    "size": null,
+    "pole": [
+     "2"
+    ],
+    "sign": {
+     "a": 1
+    },
+    "flip": true
+   },
+   "out": {
+    "size": "Tall",
+    "pole": "1",
+    "sign": "1",
+    "flip": true
+   }
+  },
+  {
+   "kind": "pole",
+   "in": "Short",
+   "out": null
+  },
+  {
+   "kind": "pole",
+   "in": [
+    "Short"
+   ],
+   "out": null
+  },
+  {
+   "kind": "pole",
+   "in": 7,
+   "out": null
+  },
+  {
+   "kind": "pole",
+   "in": true,
    "out": null
   }
  ]

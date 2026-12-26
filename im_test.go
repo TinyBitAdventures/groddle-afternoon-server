@@ -245,6 +245,9 @@ func TestIMTheWordFilterAndTheLengthCap(t *testing.T) {
 	if got := one(t, drain(bo), "im")["line"].(map[string]any)["text"]; got != "alert(1) hello" {
 		t.Fatalf("markup %q", got)
 	}
+	if got := stripMarkup("I <3 you >:) <b>lots</b>"); got != "I <3 you >:) lots" {
+		t.Fatalf("a tag goes, a heart stays: %q", got)
+	}
 	r.im(ada, 9, "<b></b>")
 	if got := drain(bo); len(got) != 0 {
 		t.Fatalf("an empty line went: %v", got)

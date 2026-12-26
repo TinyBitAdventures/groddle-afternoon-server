@@ -294,7 +294,8 @@ func giftNoteOut(n *giftNote, site json.RawMessage, from int64, fromName string)
 }
 
 // cleanNoteText is a note's title or body: valid text with no control characters but
-// line breaks (a body keeps them; a title is one line), no tags, at most n characters.
+// line breaks (a body keeps them; a title is one line), at most n characters. < and > stay as
+// written ("I <3 visitors"): the game draws a note as text, never HTML, and the site escapes it.
 func cleanNoteText(s string, n int, lines bool) string {
 	s = strings.ToValidUTF8(s, "")
 	var b strings.Builder
@@ -304,7 +305,7 @@ func cleanNoteText(s string, n int, lines bool) string {
 			b.WriteRune('\n')
 		case r == '\r' || r == '\t' || unicode.IsSpace(r):
 			b.WriteRune(' ')
-		case unicode.IsControl(r) || r == '<' || r == '>':
+		case unicode.IsControl(r):
 		default:
 			b.WriteRune(r)
 		}

@@ -288,3 +288,32 @@ func TestGlitchmasCardsTravelAsTheirPoemAndKey(t *testing.T) {
 		t.Fatalf("Bo takes: %v", got)
 	}
 }
+
+// #1861: a Note Pole keeps its look on its own copy (note_pole.js instanceProps 20-38): each slot its own
+// through a trade, one of the known lists only, and a plain pole carries nothing.
+func TestNotePolesKeepTheirLook(t *testing.T) {
+	table := loadTradeTable(t)
+	if table.Items["note_pole"].Tag != "pole" || len(table.Tags.Pole.Sizes) != 3 || len(table.Tags.Pole.Poles) != 10 || len(table.Tags.Pole.Signs) != 9 {
+		t.Fatalf("the trade table's pole: %+v %+v", table.Items["note_pole"], table.Tags.Pole)
+	}
+	r := newTradeRig(t, "")
+	a, b := r.two()
+	id := r.open(a, b)
+	r.do(a, map[string]any{"t": "trade_offer", "trade": id, "v": 1, "items": []map[string]any{
+		{"c": "note_pole", "n": 1, "t": map[string]any{"size": "Short", "pole": "4", "sign": "7", "flip": true}},
+		{"c": "note_pole", "n": 1, "t": map[string]any{"size": "Huge", "pole": "99", "c": "pile_of_currants", "n": 500}},
+		{"c": "note_pole", "n": 1, "t": map[string]any{"size": "Medium"}},
+	}, "currants": 0})
+	drain(a)
+	drain(b)
+	r.do(a, map[string]any{"t": "trade_accept", "trade": id, "mine": 1, "seen": 0})
+	r.do(b, map[string]any{"t": "trade_accept", "trade": id, "mine": 0, "seen": 1})
+	db := kinds(drain(b), "trade_done")
+	if len(db) != 1 {
+		t.Fatalf("done: %v", db)
+	}
+	jb, _ := json.Marshal(db[0]["got"])
+	if string(jb) != `{"currants":0,"items":[{"c":"note_pole","n":1,"t":{"flip":true,"pole":"4","sign":"7","size":"Short"}},{"c":"note_pole","n":1},{"c":"note_pole","n":1,"t":{"pole":"1","sign":"1","size":"Medium"}}]}` {
+		t.Fatalf("Bo gets: %s", jb)
+	}
+}

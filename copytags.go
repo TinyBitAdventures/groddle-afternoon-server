@@ -42,6 +42,9 @@ package main
 //     it is signed ("by") with no key is not ready to travel: no words. No poem is no words.
 //   - line (R63, 2026-12-13): a Glitchmas Cracker joke's or fun fact's place in its fixed list, {"i"}, a
 //     whole number below max (glitchmas_cracker_joke.js onCreate 212-226 choose_one).
+//   - pole (#1861): a Note Pole's look {"size","pole","sign","flip"} (note_pole.js instancePropsChoices
+//     33-38, flip 90-122): each one of its own list (sizes, poles, signs), anything else its first; flip
+//     only when true. The look of a new pole is no words.
 //   - book: a Book's site key and cover colour {"key","cover"} (Austin 2026-12-12: a Book goes
 //     everywhere a normal item goes). The site keeps a Book's words, page writers and all, under its
 //     key (groddle-afternoon-site src/Books.php), so only the key travels: 16 lowercase hex, and a
@@ -107,6 +110,30 @@ type copyTagRules struct {
 	Line struct {
 		Max int64 `json:"max"`
 	} `json:"line"`
+	Pole struct {
+		Sizes []string `json:"sizes"`
+		Poles []string `json:"poles"`
+		Signs []string `json:"signs"`
+	} `json:"pole"`
+}
+
+type poleTag struct {
+	Size string `json:"size"`
+	Pole string `json:"pole"`
+	Sign string `json:"sign"`
+	Flip bool   `json:"flip,omitempty"`
+}
+
+// copyTagChoice is a JSON string that is one of list, else its first ("" for an empty list).
+func copyTagChoice(raw json.RawMessage, list []string) string {
+	if len(list) == 0 {
+		return ""
+	}
+	var s string
+	if json.Unmarshal(raw, &s) != nil || !slices.Contains(list, s) {
+		return list[0]
+	}
+	return s
 }
 
 type cardTag struct {
@@ -335,6 +362,19 @@ func (r *copyTagRules) clean(kind string, raw json.RawMessage, now time.Time) js
 			return nil
 		}
 		out = lineTag{I: i}
+	case "pole":
+		var m map[string]json.RawMessage
+		if json.Unmarshal(raw, &m) != nil || m == nil {
+			return nil
+		}
+		v := poleTag{Size: copyTagChoice(m["size"], r.Pole.Sizes), Pole: copyTagChoice(m["pole"], r.Pole.Poles), Sign: copyTagChoice(m["sign"], r.Pole.Signs)}
+		if json.Unmarshal(m["flip"], &v.Flip) != nil {
+			v.Flip = false
+		}
+		plain := poleTag{Size: copyTagChoice(nil, r.Pole.Sizes), Pole: copyTagChoice(nil, r.Pole.Poles), Sign: copyTagChoice(nil, r.Pole.Signs)}
+		if v != plain {
+			out = v
+		}
 	case "note":
 		var m map[string]json.RawMessage
 		if json.Unmarshal(raw, &m) != nil || m == nil {
