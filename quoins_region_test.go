@@ -7,8 +7,9 @@ import (
 
 // Region quoins (Austin's pick 2026-12-04, the game's js/quoins.js REGION_QUOIN_CLASSES): Baqala's
 // streets carry 'random baqala *' (items/quoin.js 509-554: 6 to 17, favor 1 to 4, every 10 minutes)
-// and the June 2012 quoin platforming hubs Roobrik and Balzare 'quoin hub fast *' (quoin.js 556-573:
-// 1 to 3, currants every 40 s, iMG every 60 s), laid by whole region in data/quoins.json.
+// and the four quoin jumping regions Roobrik, Balzare, Haoma and Kloro (I360) 'quoin hub fast *' (quoin.js
+// 556-573: 1 to 3, currants every 40 s, iMG every 60 s) with one or two 'slow medium-large xp' a street
+// (quoin.js 400: 25 every 30 minutes), laid by whole region in data/quoins.json.
 func TestTheShippedRegionQuoins(t *testing.T) {
 	d, err := parseQuoinData(quoinsJSON)
 	if err != nil {
@@ -54,11 +55,31 @@ func TestTheShippedRegionQuoins(t *testing.T) {
 			return "random baqala " + s.Type, 600, [2]int{6, 17}
 		})
 	}
-	// Flavus Muss (Roobrik) and Omnium Prospice (Balzare): iMG and currants are the quoin hub classes.
-	for _, tsid := range []string{"GDO3CO0RUR0307B", "GA5RFFFCK813Q99"} {
+	// Flavus Muss (Roobrik), Omnium Prospice (Balzare), Mycinna Muscarea (Haoma) and Madhur Hathur (Kloro):
+	// currants are the quoin hub class, and so is iMG but for the better and the big ones.
+	for _, tsid := range []string{"GDO3CO0RUR0307B", "GA5RFFFCK813Q99", "GIFL56303J33S8H", "GIFJISNAO743CK0"} {
+		big := 0
+		for i, s := range d.streets[tsid] {
+			if s.Class != "slow medium-large xp" {
+				continue
+			}
+			big++
+			if got, pay := mod.respawnSec(s), mod.benefit(mod.resolve(s)); s.Type != "xp" || got != 1800 || pay != 25 {
+				t.Fatalf("%s #%d: %s pays %d every %d s, want 25 iMG every 1800", tsid, i, s.Type, pay, got)
+			}
+		}
+		if big != 1 && big != 2 {
+			t.Fatalf("%s: %d big iMG quoins, want 1 or 2", tsid, big)
+		}
 		fast := check(tsid, func(s quoinSpot) (string, int, [2]int) {
 			switch s.Type {
 			case "xp":
+				if s.Class == "small random xp" {
+					return s.Class, 300, [2]int{2, 6}
+				}
+				if s.Class == "slow medium-large xp" {
+					return "", 0, [2]int{}
+				}
 				return "quoin hub fast iMG", 60, [2]int{1, 3}
 			case "currants":
 				return "quoin hub fast currants", 40, [2]int{1, 3}
@@ -69,7 +90,7 @@ func TestTheShippedRegionQuoins(t *testing.T) {
 			t.Fatalf("%s: only %d quoin hub quoins", tsid, fast)
 		}
 	}
-	// Only their regions carry them: Baqala's 41 streets, Roobrik's and Balzare's 42.
+	// Only their regions carry them: Baqala's 41 streets, the four jumping regions' 82.
 	baqala, hubs := 0, 0
 	for _, spots := range d.streets {
 		var b, h bool
@@ -84,7 +105,7 @@ func TestTheShippedRegionQuoins(t *testing.T) {
 			hubs++
 		}
 	}
-	if baqala != 41 || hubs != 42 {
+	if baqala != 41 || hubs != 82 {
 		t.Fatalf("Baqala classes on %d streets, quoin hub classes on %d", baqala, hubs)
 	}
 }
