@@ -35,6 +35,9 @@ import (
 
 const (
 	testerLabStreet = "LAB_TESTERS"
+	// labHomeClass is data/streets.json's word for a home only the Lab leads to (the game's js/model-home.js
+	// LAB_HOMES, the arcade cottages): streetgate.go lets in whoever may enter the Lab, of any tier, and nobody else.
+	labHomeClass = "lab_home"
 
 	labButtonEvery = 2 * time.Second
 	labRebootEvery = 3 * time.Second
@@ -129,17 +132,23 @@ func (m *testerLab) Register(r *Registry) {
 	r.Handle("lab_radio_lock", m.radioLock)
 }
 
-func (m *testerLab) allowed(cl *Client) bool {
+// testerLabMay is whether cl may enter the Lab, and so its arcade cottages.
+func testerLabMay(cl *Client) bool {
 	return cl.labTier >= 1 || cl.lab || cl.adm
+}
+
+func (m *testerLab) allowed(cl *Client) bool {
+	return testerLabMay(cl)
 }
 
 func (m *testerLab) mayLock(cl *Client) bool {
 	return cl.labTier >= 5 || cl.adm
 }
 
-// gate enforces that only testers with Claims.Lab or administrators (Claims.Adm) may enter LAB_TESTERS.
+// gate enforces that only testers with Claims.Lab or administrators (Claims.Adm) may enter LAB_TESTERS and the
+// arcade cottages, an administrator's teleport of somebody else included (streetgate.go lets that one through).
 func (m *testerLab) gate(cl *Client, street string) (bool, string, string) {
-	if street != testerLabStreet {
+	if street != testerLabStreet && streetRefused[gStreet(street)] != labHomeClass {
 		return true, "", ""
 	}
 	if m.allowed(cl) {

@@ -8,7 +8,8 @@ package main
 //   - a street of the game's street index (data/streets.json, written by the game repo's
 //     tools/build-realtime-streets.mjs), less the ones the game never shares: an instance's
 //     template ("template": Glitch's one-player instances, js/private-streets.js, and the location
-//     events held as instances), a quest room's street ("quest": the server has no part in a quest
+//     events held as instances), the Testers' Lab's Weird Door rooms ("lab": tester_lab.go) and its
+//     arcade cottages ("lab_home": in only for a tester), a quest room's street ("quest": the server has no part in a quest
 //     run, and the game holds the room as its own instance) and a Level Builder zone's ("held":
 //     solo only);
 //   - a Party Space template (party_spaces.go partyTemplates) only for a player whose party has that
@@ -133,7 +134,7 @@ func (g *streetGate) gate(cl *Client, street string) (bool, string, string) {
 	return false, streetGateCode, streetGateText
 }
 
-// refusal is why cl may not join street ("" when they may): unknown, template, quest, held or party.
+// refusal is why cl may not join street ("" when they may): unknown, template, quest, held, lab, lab_home or party.
 func (g *streetGate) refusal(cl *Client, street string) string {
 	if moduleInstance(street) {
 		return ""
@@ -144,6 +145,9 @@ func (g *streetGate) refusal(cl *Client, street string) string {
 	}
 	if why := streetRefused[key]; why != "" {
 		if labWeirdDoorStreets[key] && (cl.labTier >= 4 || cl.adm) {
+			return ""
+		}
+		if why == labHomeClass && testerLabMay(cl) {
 			return ""
 		}
 		return why

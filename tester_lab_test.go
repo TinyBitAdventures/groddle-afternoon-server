@@ -557,3 +557,39 @@ func TestTesterLabWeirdDoorStreets(t *testing.T) {
 		}
 	}
 }
+
+// The arcade cottages (data/streets.json class lab_home): in for any tester and an administrator, out for everyone else,
+// even beside a tester already standing there.
+func TestTesterLabHomes(t *testing.T) {
+	const home = "GLABHOMEFORTEST"
+	streetIndex[home], streetRefused[home] = true, labHomeClass
+	t.Cleanup(func() { delete(streetIndex, home); delete(streetRefused, home) })
+	r := newLabRig(t, "")
+	plain := r.hub.Connect(Claims{Sub: 1, Name: "Ada"})
+	r.join(plain, gateNormal)
+	for i, c := range []Claims{{LabTier: 1}, {LabTier: 4}, {Lab: true}, {Adm: true}} {
+		c.Sub, c.Name = int64(i+2), "In"
+		in := r.hub.Connect(c)
+		if gateRefused(t, r.spaceRig, in, home) {
+			t.Fatalf("%+v should be let into an arcade cottage", c)
+		}
+		if !gateRefused(t, r.spaceRig, plain, home) {
+			t.Fatalf("a player who is no tester got into an arcade cottage")
+		}
+		if plain.Street() == home {
+			t.Fatalf("the refused player stands in the cottage")
+		}
+	}
+	// Not even by an administrator's teleport, which opens every other street once.
+	plain.tpTo = home
+	if !gateRefused(t, r.spaceRig, plain, home) {
+		t.Fatalf("an administrator's teleport put a player who is no tester in an arcade cottage")
+	}
+	plain.tpTo = ""
+	// The game's own table never lists one as an ordinary street.
+	for _, s := range []string{"GLI10NU4CT71617", "GLI11DPLDT71MD4"} {
+		if streetIndex[s] && streetRefused[s] != labHomeClass {
+			t.Fatalf("%s is in data/streets.json without the class %s", s, labHomeClass)
+		}
+	}
+}
