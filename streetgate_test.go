@@ -109,8 +109,8 @@ func TestStreetGateCountsFromTheGamesData(t *testing.T) {
 	for _, why := range streetRefused {
 		n[why]++
 	}
-	// tools/build-realtime-streets.mjs: 1527 streets (adding the Large Alakol Model Home, Amerran, Oulanka & Coci Villa Bog Apartments plus Vuos Bosca Treehouses, and Tii Street Treehouses' 1200 and 1300 blocks), 34 one-player instances and 10 held events, 5 quest rooms, 3 Tier-4 Weird Door lab rooms, no zone.
-	if len(streetIndex) != 1527 || n["template"] != 44 || n["quest"] != 5 || n["held"] != 0 || n["lab"] != 3 || len(partyTemplates) != 8 {
+	// tools/build-realtime-streets.mjs: 1528 streets (adding the model homes (js/model-home.js, 2), Amerran, Oulanka & Coci Villa Bog Apartments plus Vuos Bosca Treehouses, and Tii Street Treehouses' 1200 and 1300 blocks), 34 one-player instances and 10 held events, 5 quest rooms, 3 Tier-4 Weird Door lab rooms, no zone.
+	if len(streetIndex) != 1528 || n["template"] != 44 || n["quest"] != 5 || n["held"] != 0 || n["lab"] != 3 || len(partyTemplates) != 8 {
 		t.Fatalf("index %d, refused %v, party templates %d", len(streetIndex), n, len(partyTemplates))
 	}
 	for _, tpl := range partyTemplates {
