@@ -8,7 +8,7 @@ import (
 )
 
 const (
-	visStreet   = "GA510OD56BH2CBJ" // 4000 x 1000, the Rube, the Frog and the Smuggler
+	visStreet   = "GA510OD56BH2CBJ" // 4000 x 1000, the Rube and the Frog
 	visSavanna  = "GA5101HF7F429V5" // Empty Via 5, Baqala: 6000 x 1000, a Juju Bandit too
 	visNoStreet = "GNOWHERE"
 )
@@ -37,7 +37,7 @@ func TestEverybodyOnTheStreetSeesAVisitorAndLaterArrivalsToo(t *testing.T) {
 	r := newVisitorRig(t)
 	ada := joinAt(r.hub, 1, "Ada", visStreet, 100, 500)
 	hello := lastOf(t, ada, "visitors")
-	if fmt.Sprint(hello["kinds"]) != "[frog rube smuggler]" || len(hello["list"].([]any)) != 0 || hello["street"] != visStreet {
+	if fmt.Sprint(hello["kinds"]) != "[frog rube]" || len(hello["list"].([]any)) != 0 || hello["street"] != visStreet {
 		t.Fatalf("on arrival: %v", hello)
 	}
 	bo := joinAt(r.hub, 2, "Bo", visStreet, 200, 500)
@@ -111,7 +111,7 @@ func TestOnlyTheTablesWordsPlacesAndStreets(t *testing.T) {
 	bo := joinAt(r.hub, 2, "Bo", visStreet, 200, 500)
 	drain(bo)
 	bad := []map[string]any{
-		{"kind": "npc_piggy"}, {"kind": "deimaginator"}, {"kind": ""},
+		{"kind": "npc_piggy"}, {"kind": "deimaginator"}, {"kind": "smuggler", "look": "red_1", "clip": "idleWithBox"}, {"kind": ""},
 		{"kind": "juju", "look": "red_blue", "clip": "walk"}, // no Savanna street
 		{"look": "gold"}, {"clip": "dance"}, {"clip": "idleWithBox"},
 		{"x": nil}, {"y": nil}, {"x": -1.0}, {"x": 4001.0}, {"y": -1.0}, {"y": 1001.0}, {"x": "12"},
@@ -148,7 +148,7 @@ func TestOnlyTheTablesWordsPlacesAndStreets(t *testing.T) {
 func TestAVisitorsLineIsAWordNeverText(t *testing.T) {
 	r := newVisitorRig(t)
 	ada := joinAt(r.hub, 1, "Ada", visSavanna, 100, 500)
-	if k := fmt.Sprint(lastOf(t, ada, "visitors")["kinds"]); k != "[frog juju rube smuggler]" {
+	if k := fmt.Sprint(lastOf(t, ada, "visitors")["kinds"]); k != "[frog juju rube]" {
 		t.Fatalf("the Savanna: %s", k)
 	}
 	bo := joinAt(r.hub, 2, "Bo", visSavanna, 200, 500)

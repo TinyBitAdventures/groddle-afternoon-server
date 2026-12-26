@@ -1,19 +1,17 @@
 package main
 
-// Visitors (I829, Austin 2026-12-26): the Rube, a Juju Bandit, the AFLC mail Frog and the Smuggler come
+// Visitors (I829, Austin 2026-12-26): the Rube, a Juju Bandit and the AFLC mail Frog come
 // to one player, and everybody on the street sees them.
 //
 // In Glitch each was an item stack on the location (GameServerJS locations/inc_npcs.js spawn_rube
-// 76-93, players/inc_special_locations.js 291, players/inc_mail.js answer_mail_prompt 328-343,
-// locations/inc_smuggling.js 43), and every player there was told of it. Here the visited player's game
-// runs the visitor (its walk, its deal, its rewards), so that game says where it stands and what it is
+// 76-93, players/inc_special_locations.js 291, players/inc_mail.js answer_mail_prompt 328-343)
+// and every player there was told of it. Here the visited player's game runs the visitor (its walk, its deal, its rewards), so that game says where it stands and what it is
 // doing, and this module passes it on to the others, keeps it for whoever arrives later, and says when
 // it is gone. Nothing here gives, takes or trades anything: a visitor is a picture with a name on it.
 //
-// One of them Glitch kept from the others' eyes: npc_smuggler.js buildState 236-248 answers
-// 'visible:false' to everybody but the player he came for, as npc_deimaginator.js 373 sets
-// only_visible_to. Everyone seeing the Smuggler is ours (Austin, I829); the Deimaginator stays hidden.
-// Taking "smuggler" out of visitorKinds hides him again: the games are told the kinds and send no other.
+// Two are never told of here, as Glitch kept them from the others' eyes: the Smuggler (npc_smuggler.js
+// buildState 236-248 answers 'visible:false' to everybody but the player he came for; Austin 2026-12-26)
+// and the Deimaginator (npc_deimaginator.js 373 only_visible_to).
 //
 // Client to server (the visited player's game; at most a few a second, only on a change):
 //
@@ -23,7 +21,7 @@ package main
 //
 // Server to client:
 //
-//	{"t":"visitors","street":"G…","kinds":["rube","frog","smuggler"],"list":[Visitor…]}   after each join of a street
+//	{"t":"visitors","street":"G…","kinds":["frog","rube"],"list":[Visitor…]}   after each join of a street
 //	                             visitors may come to: the kinds it takes there, and who is there now. A server
 //	                             without this module never sends it, so a game that has not heard it says nothing.
 //	{"t":"visitor","street":"G…","id":7,"name":"Ada","kind":"rube","look":"","clip":"walk","x":812,"y":640,"dir":1}
@@ -96,8 +94,6 @@ var visitorKinds = map[string]*visitorKind{
 		says:  wordSet("offer0 offer1 offer2 offer3 offer4 offer5 offer6 steal0 steal1 steal2 steal3 steal4 steal5 steal6 steal7 quit got")},
 	"frog": {letter: 'f', margin: frogMargin, looks: wordSet("blue_box blue_none red_box red_none"),
 		clips: wordSet("idle moveStart move moveEnd talk treePoseIn treePose treePoseOut dancerPoseIn dancerPose dancerPoseOut warriorPoseIn warriorPose warriorPoseOut")},
-	"smuggler": {letter: 's', looks: wordSet("red_1 red_2 green_1 green_2"),
-		clips: wordSet("arriveWithBox arriveNoBox idleWithBox idleNoBox talkWithBox talkNoBox giveBox takeBox exitWithBox exitNoBox")},
 }
 
 var visitorItemRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,47}$`)

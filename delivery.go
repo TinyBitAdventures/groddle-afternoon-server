@@ -473,7 +473,7 @@ var deliveries = map[string]delivery{
 	"thread_said":            {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"toy_played":             {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"toy_state":              {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
-	"visitor":                {deliverStreet, "where somebody's visitor (the Rube, a Juju Bandit, the mail Frog, the Smuggler) stands; the list on the next join (visitors) draws it again", ""},
+	"visitor":                {deliverStreet, "where somebody's visitor (the Rube, a Juju Bandit, the mail Frog) stands; the list on the next join (visitors) draws it again", ""},
 	"visitor_gone":           {deliverStreet, "a visitor that went; the list on the next join (visitors) no longer has it", ""},
 	"visitors":               {deliverStreet, "who visits whom on the street, sent on every join", ""},
 	"trade_activity":         {deliverGame, "a step of a game under way, to those in it; a racer who drops has the module's grace to come back, and the end is owed (race_end) or acked (crown_reward, mayhem_reward)", ""},
