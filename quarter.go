@@ -678,6 +678,14 @@ func (m *quarter) answer(cl *Client, kind, op string, lot int, status, why, text
 	m.h.SendLocked(cl, msg)
 }
 
+// sitesToJudge: a claim on a lot the table here says owner holds is put to the site all the same. Only a model
+// home's (ours, Austin 2026-12-26: a deleted character's goes back on sale after 30 days): the site gives it back
+// when it is next asked and tells nobody, so this table may be behind. The site's transaction decides, and its
+// answer's table replaces this one (settle). Never while its owner is online: a character in use is not deleted.
+func (m *quarter) sitesToJudge(street string, owner int64) bool {
+	return m.kindOf(street) == quarterKindModel && m.h.ClientLocked(owner) == nil
+}
+
 // judgeClaim checks block/lot validity, closed blocks, and whether someone else owns or is claiming
 // the lot. Slot ownership limits (base 1+1+1 plus hard-earned bonus abode slots, I502) are enforced
 // authoritatively by the site's Quarter::claim so unlocked players are never blocked here.
@@ -688,7 +696,7 @@ func (m *quarter) judgeClaim(id int64, street string, lot int) string {
 	if m.closedBlock(street) {
 		return "closed"
 	}
-	if h := m.lots[street][lot]; h != nil && h.owner != id {
+	if h := m.lots[street][lot]; h != nil && h.owner != id && !m.sitesToJudge(street, h.owner) {
 		return "taken" // inc_pols.js 24-29 'owned'
 	}
 	if by, ok := m.claiming[fmt.Sprintf("%s#%d", street, lot)]; ok && by != id {

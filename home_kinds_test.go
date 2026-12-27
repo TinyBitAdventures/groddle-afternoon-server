@@ -741,3 +741,65 @@ func ownerOfKind(street, kind string) int64 {
 func treehouseStreet(owner int64, room int) string {
 	return homeRoomStreet(placeTreehouse, owner, room)
 }
+
+// A model home the site put back on sale without telling this server (its character deleted 30 days ago:
+// Quarter.php does it when next asked) is still held in the table here. A claim on it is put to the site, whose
+// answer corrects the table; never one held by a player who is online, and no other kind's.
+func TestAClaimOnAHeldModelHomeIsTheSitesToJudge(t *testing.T) {
+	theirs := func(street string, lot, room int) quarterRow {
+		return quarterRow{Street: street, Lot: lot, Owner: 9, Name: "Bo", Room: room}
+	}
+	r := newRoomsRig(t, theirs(modelLarge, 1116, 1), theirs(modelLarge, 1138, 2), theirs(aptFloor, 210, 1), theirs(treeBlock, 1105, 1))
+	street, lot := aLot(t, r)
+	r.site.rows[street+"#"+strconv.Itoa(lot)] = theirs(street, lot, 0)
+	r.q.setTable(r.site.table(), true)
+	ada := r.connect(7, "Ada")
+	owner := func(street string, lot int) int64 {
+		if h := r.q.lots[street][lot]; h != nil {
+			return h.owner
+		}
+		return 0
+	}
+	claim := func(street string, lot int) map[string]any {
+		t.Helper()
+		if ada.Street() != street {
+			r.in(ada, street)
+		}
+		r.ask(ada, map[string]any{"t": "quarter_claim", "lot": lot})
+		return pick(t, drain(ada), "quarter_claimed")
+	}
+	// Still Bo's at the site: asked, and refused as taken.
+	if f := claim(modelLarge, 1116); f["status"] != "refused" || f["why"] != "taken" || f["text"] != quarterTextTaken || len(r.site.claims) != 1 || owner(modelLarge, 1116) != 9 {
+		t.Fatalf("held at the site: %v, asked %d times", f, len(r.site.claims))
+	}
+	// Both back on sale there. Bo online, his are his: the site is not asked.
+	delete(r.site.rows, modelLarge+"#1116")
+	delete(r.site.rows, modelLarge+"#1138")
+	bo := r.connect(9, "Bo")
+	if f := claim(modelLarge, 1116); f["why"] != "taken" || len(r.site.claims) != 1 {
+		t.Fatalf("its owner is online: %v, asked %d times", f, len(r.site.claims))
+	}
+	r.hub.Disconnect(bo)
+	if f := claim(modelLarge, 1116); f["status"] != "settled" || f["room"] != float64(1) || owner(modelLarge, 1116) != 7 || owner(modelLarge, 1138) != 0 {
+		t.Fatalf("back on sale: %v, held by %d and %d", f, owner(modelLarge, 1116), owner(modelLarge, 1138))
+	}
+	// Every other kind is judged here, as before.
+	asked := len(r.site.claims)
+	for s, n := range map[string]int{aptFloor: 210, treeBlock: 1105, street: lot} {
+		delete(r.site.rows, s+"#"+strconv.Itoa(n))
+		if f := claim(s, n); f["why"] != "taken" || len(r.site.claims) != asked {
+			t.Fatalf("%s: %v, asked %d times", s, f, len(r.site.claims)-asked)
+		}
+	}
+	// As many asks as any claims may be: past the burst the site hears no more.
+	r.q.setTable(append(r.site.table(), theirs(modelLarge, 1138, 2)), true)
+	r.site.rows[modelLarge+"#1138"] = theirs(modelLarge, 1138, 2)
+	r.in(ada, modelLarge)
+	for i := 0; i < quarterBurst*3; i++ {
+		r.do(ada, map[string]any{"t": "quarter_claim", "lot": 1138})
+		r.settle()
+	}
+	if n := len(r.site.claims) - asked; n < 1 || n > quarterBurst {
+		t.Fatalf("asked %d times at once", n)
+	}
+}
