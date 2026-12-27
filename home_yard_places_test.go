@@ -55,10 +55,10 @@ func TestAnimalsInEachHomePlaceTakeTheVisitorsVerbs(t *testing.T) {
 			t.Fatalf("the street's animal from %s: %v", tc.street, f)
 		}
 	}
-	// Only animals carry the apartment's prefix, and only animals and trees the treehouse's (#1820); doubled prefixes are bad.
+	// Patches stay owner-only in apartments/treehouses; doubled or unknown prefixes are bad (#1820, #1851).
 	for _, c := range []map[string]any{
 		{"t": "home_yard", "req": 4, "owner": 7, "kind": "plot", "id": "p:patch:0", "verb": "dig"},
-		{"t": "home_yard", "req": 4, "owner": 7, "kind": "rock", "id": "t:rock:0", "verb": "mine"},
+		{"t": "home_yard", "req": 4, "owner": 7, "kind": "rock", "id": "p:b:rock:0", "verb": "mine"},
 		{"t": "home_yard", "req": 4, "owner": 7, "kind": "animal", "id": "p:b:a3", "verb": "pet"},
 		{"t": "home_yard", "req": 4, "owner": 7, "kind": "animal", "id": "x:a3", "verb": "pet"},
 	} {
@@ -102,6 +102,7 @@ func placeTreesTakeTheVisitorsVerbs(t *testing.T, street, p, awayText string) {
 	}
 	for _, c := range []struct{ kind, id, verb string }{
 		{"tree", p + ":patch:0", "pet"}, {"tree", p + ":patch:0", "water"}, {"tree", p + ":patch_dark:1", "harvest"}, {"plot", p + ":patch:1", "pet"},
+		{"node", p + ":node:dirt_pile:0", "dig"}, {"rock", p + ":rock:0", "mine"},
 	} {
 		n := len(r.site.calls)
 		r.site.answer = yardAnswer{Status: "settled", Added: 3, Act: json.RawMessage(`{"id":"yd-0000000000000001","kind":"` + c.kind + `","target":"` + c.id + `","verb":"` + c.verb + `","took":0,"at":1}`)}
@@ -131,10 +132,10 @@ func placeTreesTakeTheVisitorsVerbs(t *testing.T, street, p, awayText string) {
 			t.Fatalf("%s: %v", id, f)
 		}
 	}
-	// The Patches are the owner's, and none of its rocks and nodes is named here.
+	// The Patches are the owner's, and doubled prefixes are rejected (#1851 allows room rocks and nodes).
 	for _, c := range [][3]string{
 		{"plot", p + ":patch:0", "dig"}, {"plot", p + ":patch:0", "tend"}, {"plot", p + ":patch:0", "plant"}, {"plot", p + "1:patch:0", "dig"},
-		{"tree", p + ":patch:0", "poison"}, {"tree", p + ":patch:0", "remove"}, {"node", p + ":node:peat_1:0", "harvest"}, {"tree", p + ":b:patch:0", "pet"},
+		{"tree", p + ":patch:0", "poison"}, {"tree", p + ":patch:0", "remove"}, {"node", p + ":b:node:peat_1:0", "harvest"}, {"tree", p + ":b:patch:0", "pet"},
 	} {
 		ask(cy, c[0], c[1], c[2])
 		if f := only(t, drain(cy), "home_yard_done"); f["why"] != "bad" {

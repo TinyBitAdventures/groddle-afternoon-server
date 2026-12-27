@@ -637,7 +637,7 @@ func TestWhatIsInAModelHomeStaysInIt(t *testing.T) {
 		drain(cl)
 	}
 	drain(ada)
-	for i, c := range []struct{ kind, id, verb string }{{"animal", "m1:a3", "pet"}, {"tree", "m1:patch:0", "water"}} {
+	for i, c := range []struct{ kind, id, verb string }{{"animal", "m1:a3", "pet"}, {"tree", "m1:patch:0", "water"}, {"rock", "m1:rock:0", "mine"}} {
 		y.site.answer = yardAnswer{Status: "settled", Added: 4, Act: json.RawMessage(fmt.Sprintf(`{"id":"yd-%d","kind":"%s","target":"%s","verb":"%s"}`, i, c.kind, c.id, c.verb))}
 		msg := map[string]any{"t": "home_yard", "req": 1, "owner": 7, "kind": c.kind, "id": c.id, "verb": c.verb}
 		y.do(in2, msg)
@@ -654,7 +654,7 @@ func TestWhatIsInAModelHomeStaysInIt(t *testing.T) {
 			t.Fatalf("the other hears nothing: %v", f)
 		}
 	}
-	for _, c := range []struct{ kind, id, verb string }{{"animal", "m:a3", "pet"}, {"plot", "m1:patch:0", "dig"}, {"rock", "m1:rock:0", "mine"}} {
+	for _, c := range []struct{ kind, id, verb string }{{"animal", "m:a3", "pet"}, {"plot", "m1:patch:0", "dig"}} {
 		y.do(in1, map[string]any{"t": "home_yard", "req": 1, "owner": 7, "kind": c.kind, "id": c.id, "verb": c.verb})
 		if f := only(t, drain(in1), "home_yard_done"); f["why"] != "bad" {
 			t.Fatalf("%v: %v", c, f)

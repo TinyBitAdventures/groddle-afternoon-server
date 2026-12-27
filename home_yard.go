@@ -112,8 +112,8 @@ var (
 	yardVerbRe   = regexp.MustCompile(`^(pet|nibble|massage|milk|squeeze|sing_to|dig|tend|water|harvest|mine|scrape|scoop|plant|open)$`)
 	// HOMES2: a planting names the visitor's Seasoned Bean (patch.js verbs.plant 216-310).
 	yardBeanRe = regexp.MustCompile(`^bean_[a-z]{2,12}$`)
-	yardRockRe = regexp.MustCompile(`^(b:)?rock:[0-9]{1,2}$`)
-	yardNodeRe = regexp.MustCompile(`^(b:)?node:[a-z][a-z0-9_]{2,19}:[0-9]{1,2}$`)
+	yardRockRe = regexp.MustCompile(`^` + homeThingPrefix + `?rock:[0-9]{1,2}$`)
+	yardNodeRe = regexp.MustCompile(`^` + homeThingPrefix + `?node:[a-z][a-z0-9_]{2,19}:[0-9]{1,2}$`)
 )
 
 func init() { modules = append(modules, newHomeYard) }
