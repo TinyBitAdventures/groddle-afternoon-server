@@ -26,7 +26,7 @@ package main
 //
 // Server to client:
 //
-//	{"t":"gardens","street":"GCR…","snap":true,"now":ms,"lock":60000,"water":4320000,
+//	{"t":"gardens","street":"GCR…","snap":true,"now":ms,"lock":60000,"water":5040000,
 //	 "beds":{"default":[4,2],"herb":[3,2]},"plots":{"default:1-2":Plot}}   the answer to garden_sync
 //	                                                    ("none":true: nothing is shared on this street)
 //	{"t":"gardens","street":"GCR…","now":ms,"plots":{…}}                    a change, a stage, a drying
@@ -48,7 +48,8 @@ package main
 //     rules.waterMs; seeds -> shoots -> crop take the seed's grow1Ms and grow2Ms times its grow
 //     modifier (the Growth Spurt and Speedy Herbs cards, the planter's). The times are the source's
 //     hours at rules.pace times Glitch's speed (Austin 2026-11-10: about 10, so a source hour is 6
-//     minutes and a watering 72; js/garden.js GARDEN_SPEEDUP is the one number, and
+//     minutes; a watering is 14 of them, 84 minutes, where Glitch had 12, #1904; js/garden.js
+//     GARDEN_SPEEDUP and GARDEN_WATER_HOURS are the two numbers, and
 //     tools/build-realtime-gardens.mjs writes it here). Growth goes on while the server is down, as
 //     the game's does on a closed page; every stage a long gap passed is taken.
 //   - A crop keeps the clock it was planted on, and a watering the clock it was poured on: a plot

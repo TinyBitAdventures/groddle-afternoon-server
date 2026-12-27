@@ -548,14 +548,14 @@ func TestGardenDevSkipLetsGardenTimePass(t *testing.T) {
 	if f := r.frames(b, "gardens"); len(f) != 1 || plotOf(t, f[0], "default:1-1")["state"] != "shoots" {
 		t.Fatalf("the other gardener heard %v", f)
 	}
-	// 33 more: a crop at 69 minutes, still wet; 3 more and the watering is over.
+	// 33 more: a crop at 69 minutes, still wet; 15 more and the watering is over.
 	r.send(a, map[string]any{"t": "garden_dev", "skip": 33 * 60_000})
 	if p.state != "crop" || !p.wet || p.planter != 1 {
 		t.Fatalf("69 minutes on: %+v", p)
 	}
-	r.send(a, map[string]any{"t": "garden_dev", "skip": 3 * 60_000})
+	r.send(a, map[string]any{"t": "garden_dev", "skip": 15 * 60_000})
 	if p.state != "crop" || p.wet || p.planter != 0 {
-		t.Fatalf("72 minutes on: %+v", p)
+		t.Fatalf("84 minutes on: %+v", p)
 	}
 }
 
@@ -646,8 +646,8 @@ func TestGardenTimesAreTheSourcesHoursAtThePace(t *testing.T) {
 			t.Errorf("%s old times %d + %d", seed, s.l1, s.l2)
 		}
 	}
-	// include/garden.js timings.water 12 hours, at the same pace; before it, 12 real hours.
-	if w.waterMs != 12*hour || w.legacyWaterMs != 12*3_600_000 {
+	// 14 hours at the same pace (#1904; include/garden.js timings.water had 12); before it, 12 real hours.
+	if w.waterMs != 14*hour || w.legacyWaterMs != 12*3_600_000 {
 		t.Errorf("a watering lasts %d ms (old %d)", w.waterMs, w.legacyWaterMs)
 	}
 	// The planter's lock is the source's own real 60 seconds (pushEvent 0.0167 h), not scaled.
@@ -736,8 +736,8 @@ func TestGardenFileFromBeforeThePaceFinishesOnItsOldClock(t *testing.T) {
 	}
 }
 
-// One watering covers about one long crop, as in Glitch: potato (69 min) planted on a fresh watering
-// (72 min) ripens wet; planted late it dries, keeps its growth, and goes on when watered.
+// One watering covers one long crop and 15 minutes to plant it (#1904): potato (69 min) planted on a fresh watering
+// (84 min) ripens wet; planted later still it dries, keeps its growth, and goes on when watered.
 func TestGardenAWateringCoversOneLongCrop(t *testing.T) {
 	r := newGardenRig(t, false)
 	a := r.gardener(1, "Ada")
@@ -749,21 +749,21 @@ func TestGardenAWateringCoversOneLongCrop(t *testing.T) {
 	if p.state != "crop" || !p.wet {
 		t.Fatalf("potato after 69 minutes: %+v", p)
 	}
-	r.advance(3 * time.Minute)
+	r.advance(15 * time.Minute)
 	if p.wet {
-		t.Fatalf("the watering outlasted 72 minutes: %+v", p)
+		t.Fatalf("the watering outlasted 84 minutes: %+v", p)
 	}
-	// A second potato in the same plot, watered again: dry at 72 minutes only if planted late.
+	// A second potato in the same plot, watered again: dry at 84 minutes only if planted late.
 	r.gact(a, 3, "default:1-1", "harvest", nil)
 	r.gact(a, 4, "default:1-1", "clear", nil)
 	r.gact(a, 5, "default:1-1", "water", nil)
-	r.advance(10 * time.Minute)
+	r.advance(22 * time.Minute)
 	r.gact(a, 6, "default:1-1", "plant", map[string]any{"seed": "seed_potato"})
 	r.drain(a)
 	r.advance(62 * time.Minute)
 	p = r.g.plots[gardenStreet]["default:1-1"] // hoed dry it was forgotten: the watering made it anew
 	if p.wet || p.state != "shoots" || p.banked != 26*60*1000 {
-		t.Fatalf("potato planted 10 minutes late, at the drying: %+v", p)
+		t.Fatalf("potato planted 22 minutes late, at the drying: %+v", p)
 	}
 	r.advance(5 * time.Hour)
 	if p.state != "shoots" || p.banked != 26*60*1000 {
@@ -862,10 +862,10 @@ func TestGardenPumpkinSeedsPlantInEitherBed(t *testing.T) {
 
 // #1093: a wet plot on every public garden takes water again once an hour (rules.rewaterMs) of its
 // watering is gone, as a home bed does and Glitch did (GardenView.as 540-543); before that it is
-// "already wet", and a second watering starts the 72 minutes over.
+// "already wet", and a second watering starts the 84 minutes over.
 func TestGardenWetPlotTakesWaterAgainAfterAnHourOnEveryPublicGarden(t *testing.T) {
-	if gardenWorldData.rewaterMs != gardenWorldData.waterMs/12 {
-		t.Fatalf("rewaterMs %d, want a twelfth of the watering %d", gardenWorldData.rewaterMs, gardenWorldData.waterMs)
+	if hour := int64(3_600_000 / gardenWorldData.pace); gardenWorldData.rewaterMs != hour {
+		t.Fatalf("rewaterMs %d, want one source hour %d", gardenWorldData.rewaterMs, hour)
 	}
 	r := newGardenRig(t, false)
 	n := 0
