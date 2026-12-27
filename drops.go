@@ -233,9 +233,14 @@ const (
 	dropRefreshEvery = time.Minute
 	dropKeep         = 7 * 24 * time.Hour
 	dropSweepEvery   = 10 * time.Minute
-	dropLoadRetry    = 15 * time.Second
-	dropBurst        = 6
-	dropEvery        = time.Second
+	// Stacks sent back to their droppers (sendBack): well under the calls to the site everyone shares
+	// (ledgerMaxInFlight) at once, with time between for the save to go up (45 seconds at most,
+	// js/save-store.js maxWaitMs), so a save's list of what it applied (APPLIED_KEEP 24) holds each few.
+	dropReturnBatch = 20
+	dropReturnGap   = time.Minute
+	dropLoadRetry   = 15 * time.Second
+	dropBurst       = 6
+	dropEvery       = time.Second
 
 	dropTextSoulbound   = "This item is locked to you and can't be dropped."                                 // takeable.js:118
 	dropTextCant        = "That can't be dropped for others to find."                                        // ours: the ledger does not carry it
@@ -579,19 +584,22 @@ func (l *httpLedger) dropsOnGround() ([]dropRow, error) {
 }
 
 type drops struct {
-	h        *Hub
-	table    tradeTable
-	site     dropSite // nil: nothing is shared (no -ledger-url, or -trade-ledger off)
-	spawn    func(func())
-	newID    func() string
-	loaded   bool
-	loading  bool
-	stacks   map[string]*groundStack
-	byStreet map[string]map[string]*groundStack
-	dropping map[int64]string // dropper -> the op the site is weighing
-	picking  map[int64]string // picker -> the stack the site is weighing
-	rates    map[int64]*bucket
-	sweeping bool
+	h         *Hub
+	table     tradeTable
+	site      dropSite // nil: nothing is shared (no -ledger-url, or -trade-ledger off)
+	spawn     func(func())
+	newID     func() string
+	loaded    bool
+	loading   bool
+	stacks    map[string]*groundStack
+	byStreet  map[string]map[string]*groundStack
+	dropping  map[int64]string // dropper -> the op the site is weighing
+	picking   map[int64]string // picker -> the stack the site is weighing
+	rates     map[int64]*bucket
+	sweeping  bool
+	back      []*groundStack // on their way back to their droppers, asked a few at a time (sendBack)
+	returning int            // of those, asked and not answered
+	backWait  bool           // the next few wait their turn
 	// G1224: when each house or Tower floor last asked the site for stacks this server has not heard of.
 	refreshed map[string]time.Time
 	// G1327 (drops_shift.go): the shift each floor waits on, and the drops and moves on their way to the site per floor.
@@ -1569,12 +1577,17 @@ func (m *drops) take(s *groundStack, id int64, name, why string) {
 	s.picking = id
 	if why == "pickup" {
 		m.picking[id] = s.ID
+	} else if why == "return" {
+		m.returning++
 	}
 	site := m.site
 	m.spawn(func() {
 		a := site.dropTake(s.ID, id, why, 0, 0)
 		m.h.After(0, func() {
 			s.picking = 0
+			if why == "return" {
+				m.returning--
+			}
 			if m.picking[id] == s.ID {
 				delete(m.picking, id)
 			}
@@ -1666,8 +1679,8 @@ func (m *drops) takenItem(s *groundStack, site *tradeItem) tradeItem {
 }
 
 // homeGone: the home behind street was given up (homes.go homeGone, after the site's release). Everything on its
-// floor goes back to whoever dropped it, once each through the site's take; one someone is taking, or that the
-// site does not answer for, is asked again by the sweep.
+// floor goes back to whoever dropped it, once each through the site's take, a few at a time (sendBack); one someone is
+// taking, or that the site does not answer for, is asked again by the sweep.
 func (m *drops) homeGone(street string) {
 	if owner, _, _ := homeRoomOf(street); owner == 0 {
 		return
@@ -1675,15 +1688,57 @@ func (m *drops) homeGone(street string) {
 	back := []*groundStack{}
 	for _, s := range m.byStreet[street] {
 		s.homeless = true
-		if s.picking == 0 && !s.eating && !s.melting {
-			back = append(back, s)
+		back = append(back, s)
+	}
+	m.sendBack(back)
+	m.sweepSoon()
+}
+
+// sendBack sends stacks back to their droppers, dropReturnBatch every dropReturnGap: what other players left at
+// someone's home first, then the owner's own there. The site keeps each on the ground until it settles, so what a
+// restart leaves waiting is found again by the sweep.
+func (m *drops) sendBack(list []*groundStack) {
+	waits := map[*groundStack]bool{}
+	for _, s := range m.back {
+		waits[s] = true
+	}
+	for _, s := range list {
+		if !waits[s] {
+			m.back = append(m.back, s)
 		}
 	}
-	sort.Slice(back, func(i, j int) bool { return back[i].ID < back[j].ID })
-	for _, s := range back {
-		m.take(s, s.By, s.ByName, "return")
+	own := func(s *groundStack) bool { return dropHomeOwner(s.Street) == s.By }
+	sort.Slice(m.back, func(i, j int) bool {
+		if a, b := own(m.back[i]), own(m.back[j]); a != b {
+			return b
+		}
+		return m.back[i].ID < m.back[j].ID
+	})
+	m.nextBack()
+}
+
+// nextBack asks for the next few of those waiting, unless the last few were asked just now or are still unanswered.
+func (m *drops) nextBack() {
+	if m.backWait || len(m.back) == 0 {
+		return
 	}
-	m.sweepSoon()
+	m.backWait = true
+	m.h.After(dropReturnGap, func() {
+		m.backWait = false
+		m.nextBack()
+	})
+	if m.returning > 0 {
+		return
+	}
+	for n := 0; n < dropReturnBatch && len(m.back) > 0; {
+		s := m.back[0]
+		m.back = m.back[1:]
+		// Gone, joined by a new drop or in someone's hand since: the sweep looks again.
+		if m.stacks[s.ID] == s && s.picking == 0 && !s.eating && !s.melting && m.goesBack(s, m.h.Now()) {
+			m.take(s, s.By, s.ByName, "return")
+			n++
+		}
+	}
 }
 
 // roomSold: street is a home with a room number that nobody holds, by the quarter's table (false until it is in).
@@ -1712,30 +1767,30 @@ func (m *drops) sweep() {
 	old := []*groundStack{}
 	for _, s := range m.stacks {
 		// A home given up keeps nothing on its floor (homeGone; a return the site did not answer, a restart since).
-		if s.homeless || m.roomSold(s.Street) {
-			if s.picking == 0 && !s.eating && !s.melting {
-				s.homeless = true
-				old = append(old, s)
-			}
-			continue
+		if m.roomSold(s.Street) {
+			s.homeless = true
 		}
-		// An owner's own stack at their own home stays (the header, "A home street" and "The house"), and
-		// #891 (Austin 2026-12-02): a note left at someone's home stays there for visitors until someone,
-		// the owner most likely, picks it up (Glitch never cleared a location: the header).
-		if s.C == noteClass && dropHomeOwner(s.Street) > 0 {
-			continue
-		}
-		// #1194: a Cup of Water never goes back to a pack; its own timer takes it (drops_cups.go).
-		if s.C == cupOfWaterClass {
-			continue
-		}
-		if s.picking == 0 && !s.melting && now.Sub(s.At) >= dropKeep && dropHomeOwner(s.Street) != s.By {
+		if m.goesBack(s, now) {
 			old = append(old, s)
 		}
 	}
-	sort.Slice(old, func(i, j int) bool { return old[i].ID < old[j].ID })
-	for _, s := range old {
-		m.take(s, s.By, s.ByName, "return")
-	}
+	m.sendBack(old)
 	m.sweepSoon()
+}
+
+// goesBack: whether a stack on the ground goes back to its dropper now.
+func (m *drops) goesBack(s *groundStack, now time.Time) bool {
+	switch {
+	case s.homeless:
+		return true
+	case s.C == noteClass && dropHomeOwner(s.Street) > 0:
+		// #891 (Austin 2026-12-02): a note left at someone's home stays there for visitors until someone, the
+		// owner most likely, picks it up (Glitch never cleared a location: the header).
+		return false
+	case s.C == cupOfWaterClass:
+		// #1194: a Cup of Water never goes back to a pack; its own timer takes it (drops_cups.go).
+		return false
+	}
+	// An owner's own stack at their own home stays (the header, "A home street" and "The house").
+	return now.Sub(s.At) >= dropKeep && dropHomeOwner(s.Street) != s.By
 }

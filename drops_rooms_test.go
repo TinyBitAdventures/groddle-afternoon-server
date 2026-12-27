@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -79,6 +81,7 @@ func TestAHomeGivenUpSendsItsFloorBackToItsDroppers(t *testing.T) {
 		t.Fatal("not lost while the site is away")
 	}
 	r.site.silent = false
+	r.fire(dropReturnGap)
 	r.fire(dropSweepEvery)
 	r.settle()
 	if len(r.m.byStreet["APT_7_1"]) != 0 || len(r.m.byStreet["APT_7"]) != 1 || len(r.m.byStreet["TREE_7_1"]) != 1 {
@@ -106,5 +109,129 @@ func TestTheSweepClearsAFloorNobodysHomeHas(t *testing.T) {
 	r.settle()
 	if len(r.site.takes) != 1 || r.site.takes[0] != "drop-00000000000000a0:7:return" {
 		t.Fatalf("takes: %v", r.site.takes)
+	}
+}
+
+// returned is how many stacks the site was asked to send back, and whose came first.
+func returned(r *dropRig) (n int, by []string) {
+	for _, s := range r.site.takes {
+		if strings.HasSuffix(s, ":return") {
+			n++
+			by = append(by, strings.Split(s, ":")[1])
+		}
+	}
+	return n, by
+}
+
+// The exploit review of 2026-12-26: a floor with no limit on its stacks sent every one back at once, through the 64
+// calls to the site everyone shares. Twenty at a time now, a minute apart: fewer than the 24 a save remembers as
+// applied, with time for the save between. What other players dropped goes first.
+func TestAFullFloorGoesBackAFewAtATimeOtherPlayersFirst(t *testing.T) {
+	r := newDropRig(t)
+	row := func(i int, by int64) dropRow {
+		return dropRow{ID: fmt.Sprintf("drop-%016x", i), Street: "APT_7_1", C: "plank", N: 2, X: 300, Y: 620, By: by, Name: "x", At: r.now.Unix()}
+	}
+	for i := 0; i < 50; i++ {
+		by := int64(7)
+		if i >= 40 {
+			by = 9
+		}
+		r.m.addRow(row(i, by))
+	}
+	r.m.homeGone("APT_7_1")
+	r.m.homeGone("APT_7_1") // heard twice: nothing is asked twice
+	if len(r.pending) != 20 {
+		t.Fatalf("%d calls to the site at once", len(r.pending))
+	}
+	if r.fire(dropReturnGap); len(r.pending) != 20 {
+		t.Fatalf("a slow site gets no second round: %d", len(r.pending))
+	}
+	r.settle()
+	n, by := returned(r)
+	if n != 20 || strings.Join(by[:10], "") != "9999999999" || by[10] != "7" {
+		t.Fatalf("%d back, by %v", n, by)
+	}
+	for i := 0; i < 5; i++ {
+		r.fire(dropReturnGap)
+		r.settle()
+	}
+	if n, _ = returned(r); n != 50 || len(r.m.byStreet["APT_7_1"]) != 0 || len(r.m.stacks) != 0 {
+		t.Fatalf("%d back, %d left", n, len(r.m.stacks))
+	}
+	seen := map[string]bool{}
+	for _, s := range r.site.takes {
+		if seen[s] {
+			t.Fatalf("%s asked twice", s)
+		}
+		seen[s] = true
+	}
+}
+
+// A restart in the middle: the site still has the rest on the ground, and the new server's sweep sends it back.
+func TestARestartInTheMiddleOfAReturnLosesNothing(t *testing.T) {
+	old := newDropRig(t)
+	rows := []dropRow{}
+	for i := 0; i < 50; i++ {
+		rows = append(rows, dropRow{ID: fmt.Sprintf("drop-%016x", i), Street: "TREE-7-1", C: "plank", N: 2, By: 9, Name: "Bo", At: old.now.Unix()})
+	}
+	for _, d := range rows {
+		old.m.addRow(d)
+	}
+	old.m.homeGone("TREE_7_1")
+	old.settle()
+	back := map[string]bool{}
+	for _, s := range old.site.takes {
+		back[strings.Split(s, ":")[0]] = true
+	}
+	if len(back) != 20 {
+		t.Fatalf("%d before the restart", len(back))
+	}
+	r := newDropRig(t)
+	r.hub.provided["quarter.roomSold"] = func(owner int64, kind string, room int) bool {
+		return owner == 7 && kind == placeTreehouse && room == 1
+	}
+	for _, d := range rows {
+		if !back[d.ID] {
+			r.m.addRow(d) // LedgerDrop::ground: the rows still on the ground
+		}
+	}
+	r.m.sweepSoon()
+	r.fire(dropSweepEvery)
+	for i := 0; i < 3; i++ {
+		r.settle()
+		r.fire(dropReturnGap)
+	}
+	for _, s := range r.site.takes {
+		back[strings.Split(s, ":")[0]] = true
+	}
+	if len(r.site.takes) != 30 || len(back) != 50 || len(r.m.stacks) != 0 {
+		t.Fatalf("%d after it, %d in all, %d left", len(r.site.takes), len(back), len(r.m.stacks))
+	}
+}
+
+// A site that answers nothing: each stack is asked once a sweep, so one that cannot settle never holds up the rest.
+func TestAReturnTheSiteDoesNotAnswerWaitsForTheSweep(t *testing.T) {
+	r := newDropRig(t)
+	for i := 0; i < 30; i++ {
+		r.m.addRow(dropRow{ID: fmt.Sprintf("drop-%016x", i), Street: "PDOB1", C: "plank", N: 2, By: 9, Name: "Bo", At: r.now.Add(-dropKeep).Unix()})
+	}
+	r.site.silent = true
+	r.m.sweepSoon()
+	r.fire(dropSweepEvery)
+	for i := 0; i < 5; i++ {
+		r.settle()
+		r.fire(dropReturnGap)
+	}
+	if n, _ := returned(r); n != 30 || len(r.m.stacks) != 30 {
+		t.Fatalf("%d asked, %d on the ground", n, len(r.m.stacks))
+	}
+	r.site.silent = false
+	r.fire(dropSweepEvery)
+	for i := 0; i < 5; i++ {
+		r.settle()
+		r.fire(dropReturnGap)
+	}
+	if len(r.m.stacks) != 0 {
+		t.Fatalf("%d left", len(r.m.stacks))
 	}
 }
