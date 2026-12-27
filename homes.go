@@ -394,6 +394,7 @@ type homeClaims struct {
 	K   string            `json:"k"`
 	V   string            `json:"v"`   // a door setting proof's setting (accessOpen, accessKnock, accessLocked)
 	Acc map[string]string `json:"acc"` // a home pass: the owner's places not set to knock (the site's PlaceAccess::passClaim)
+	Acx string            `json:"acx"` // the settings the visitor is not told, sealed (home_access_seal.go)
 	Sub int64             `json:"sub"`
 	O   int64             `json:"o"`
 	Nm  string            `json:"name"`
@@ -837,7 +838,14 @@ func (m *homes) passMsg(cl *Client, frame json.RawMessage) {
 	}
 	// A pass says "key" as the site saw it when it signed it, good for up to homePassLife: a key taken
 	// back since (keyTell) is gone at once, whatever an older pass says.
-	p := &homePass{name: cleanName(c.Nm), acc: cleanAccess(c.Acc), iat: c.Iat, exp: exp}
+	acc := homeAccessSealed(m.secret, c.Acx)
+	for place, setting := range c.Acc {
+		if acc == nil {
+			acc = map[string]string{}
+		}
+		acc[place] = setting
+	}
+	p := &homePass{name: cleanName(c.Nm), acc: cleanAccess(acc), iat: c.Iat, exp: exp}
 	m.passes[cl.ID()][c.O] = p
 	key := c.Key == 1 && !m.keyTakenBack(c.O, cl.ID(), placeHouse, c.Iat)
 	aptKey := c.Apt == 1 && !m.keyTakenBack(c.O, cl.ID(), placeApartment, c.Iat)
@@ -1292,6 +1300,10 @@ func (m *homes) homeGone(owner int64, place string, last bool) {
 			continue
 		}
 		m.out(o, owner, "gone")
+	}
+	// What lies on its floor goes back to whoever dropped it (drops.go homeGone).
+	if back, ok := m.h.ProvidedLocked("drops.homeGone").(func(string)); ok {
+		back(homeRoomStreet(kind, owner, room))
 	}
 }
 

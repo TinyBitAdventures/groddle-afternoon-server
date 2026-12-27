@@ -339,6 +339,19 @@ func (m *quarter) Register(r *Registry) {
 		}
 		return room > 0 || len(held) > 0
 	})
+	// drops.go: nobody's home is behind that room, by the table once it is in, room 0 of a player with no home of
+	// the kind too (roomGone leaves that one open).
+	r.Provide("quarter.roomSold", func(owner int64, kind string, room int) bool {
+		if !m.loaded {
+			return false
+		}
+		for _, h := range m.holdingsOf(owner, kind) {
+			if h.Room == room {
+				return false
+			}
+		}
+		return true
+	})
 }
 
 // homeRoom is a row's room: only a kind with rooms (home_kinds.go) has one past 0. A model home's is never 0: a

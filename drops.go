@@ -135,6 +135,14 @@ package main
 // homes.go houseFloorOwner): an upper floor, HOUSE_<owner>_<floor> (site HOUSE-<owner>-<floor>), is
 // shared as the ground floor is, its x its own (an upper floor starts at 0 and never moves).
 //
+// The homes with a room number (home_kinds.go: an apartment, a treehouse, a model home; Austin 2026-12-26, "Every
+// house needs a unique key and spaces"): each room's floor is shared as the house's is, APT_<owner>_<n> (site
+// APT-<owner>-<n>) and so on, for whoever homes.go lets into that very room, its x its own. Before, a drop there
+// stayed in the dropper's own save: a key holder's was seen by nobody else and out of their reach once the key
+// was taken back. Ours: a home given up (homes.go homeGone) sends what still lies on its floor back to whoever
+// dropped it, the owner's own and notes too (homeGone, roomSold), so the next home with that room number starts
+// bare; the dropper hears ground_back with "why":"home".
+//
 // Merging (house and Tower floors only, Austin 2026-11-24 for #655: "the house floor is shared, as
 // Glitch"): takeable_drop put a stack in with apiPutItemIntoPosition, which merged it into a like stack
 // there below its stackmax (takeable.js 202-207; Eleven's rebuild, Location.addItem 475-503: within
@@ -259,17 +267,14 @@ var dropOpRe = regexp.MustCompile(`^drop-[0-9a-f]{16}$`)
 
 // A home place as this server names it and as the site keeps it (the header, "A home street" and
 // "The house"): the site's street names take letters, digits and "-" only.
-var (
-	dropHomeSiteRe  = regexp.MustCompile(`^(HOME|HOUSE)-([1-9][0-9]{0,17})$`)
-	dropTowerSiteRe = regexp.MustCompile(`^TOWER-([1-9][0-9]{0,17})-([0-9])$`)
-	// R5 (G1313): an upper floor of the house, HOUSE_<owner>_<floor> (homes.go houseFloorOwner).
-	dropFloorSiteRe = regexp.MustCompile(`^HOUSE-([1-9][0-9]{0,17})-([12])$`)
-)
 
-// dropHomeOwner is whose home this place is (their home street, house or a Tower floor), or 0 for
-// any other place.
+// dropHomeOwner is whose home this place is (their home street, house, a Tower floor, or a home of theirs with a
+// room number: homeRoomOf), or 0 for any other place.
 func dropHomeOwner(street string) int64 {
 	if id, _ := homeOwner(street); id > 0 {
+		return id
+	}
+	if id, _, _ := homeRoomOf(street); id > 0 {
 		return id
 	}
 	return towerOwner(street)
@@ -279,13 +284,7 @@ func dropHomeOwner(street string) int64 {
 // (HOME_<id>, HOUSE_<id>, HOUSE_<id>_1, HOUSE_<id>_2, TOWER_<id>_<f>, APT_<id>, TREE_<id>, and their other
 // rooms' APT_<id>_<n>, TREE_<id>_<n>, MODEL_<id>_<n>),
 // or 0 for public streets, Group Halls, party spaces, and quest rooms.
-func dropFloatHomeOwner(street string) int64 {
-	if id := dropHomeOwner(street); id > 0 {
-		return id
-	}
-	id, _, _ := homeRoomOf(street)
-	return id
-}
+func dropFloatHomeOwner(street string) int64 { return dropHomeOwner(street) }
 
 // nudgeryFloatCount returns how many non-physics-exempt stacks on street are currently floated
 // via Nudgery III (subject to dropNudgeryFloatMax).
@@ -308,9 +307,13 @@ func (m *drops) dropFull(street string) bool {
 	return len(m.byStreet[street]) >= dropStreetMax
 }
 
-// dropIndoors is whether a place is someone's house (with its back yard) or a floor of their Tower.
+// dropIndoors is whether a place is someone's house (with its back yard), a floor of their Tower, or a home of
+// theirs with a room number.
 func dropIndoors(street string) bool {
 	if id, house := homeOwner(street); id > 0 && house {
+		return true
+	}
+	if id, _, _ := homeRoomOf(street); id > 0 {
 		return true
 	}
 	return towerOwner(street) > 0
@@ -340,8 +343,8 @@ func dropSiteStreet(street string) string {
 
 // dropStreetFromSite is a street the site names, as players join it.
 func dropStreetFromSite(street string) string {
-	if dropHomeSiteRe.MatchString(street) || dropTowerSiteRe.MatchString(street) || dropFloorSiteRe.MatchString(street) {
-		return strings.ReplaceAll(street, "-", "_")
+	if home := strings.ReplaceAll(street, "-", "_"); home != street && dropHomeOwner(home) > 0 {
+		return home
 	}
 	return street
 }
@@ -379,6 +382,7 @@ type groundStack struct {
 	picking  int64 // a pickup the site is weighing
 	eating   bool  // a Piggy's bite the site is weighing
 	melting  bool  // #1023: a Sno Cone's bemoan or melt the site is weighing (drops_cones.go)
+	homeless bool  // its home was given up: on its way back to its dropper (homeGone)
 }
 
 func (s *groundStack) view() map[string]any {
@@ -638,6 +642,7 @@ func (m *drops) Register(r *Registry) {
 	// G605: a stack the street makes (objects_pigs_gone.go: a Plop, a Piglet).
 	r.Provide("drops.place", m.place)
 	r.Provide("drops.self", m) // the console's drop_remove (drops_notes.go)
+	r.Provide("drops.homeGone", m.homeGone)
 }
 
 // place puts a stack the street made on the ground for everyone (see the header, "Placed by the
@@ -1142,6 +1147,9 @@ func (m *drops) dropFrame(cl *Client, frame json.RawMessage) {
 				return
 			}
 			log.Printf("drops: %d dropped %d %s on %s (%s)", from, s.N, s.C, s.Street, s.ID)
+			if m.roomSold(s.Street) { // given up while the site weighed the drop
+				defer m.homeGone(s.Street)
+			}
 			m.h.BroadcastStreetLocked(s.Street, map[string]any{"t": "ground_added", "stack": s.view()}, 0)
 			m.sweepSoon()
 			// onContainerItemAdded: a hungry street Piggy goes for dropped food.
@@ -1610,6 +1618,9 @@ func (m *drops) take(s *groundStack, id int64, name, why string) {
 				if c := m.h.ClientLocked(id); c != nil {
 					it := m.takenItem(s, a.Item)
 					back := map[string]any{"t": "ground_back", "op": a.Op, "id": s.ID, "item": it}
+					if s.homeless {
+						back["why"] = "home"
+					}
 					if len(a.Box) > 0 {
 						back["box"] = a.Box
 					}
@@ -1654,6 +1665,37 @@ func (m *drops) takenItem(s *groundStack, site *tradeItem) tradeItem {
 	return it
 }
 
+// homeGone: the home behind street was given up (homes.go homeGone, after the site's release). Everything on its
+// floor goes back to whoever dropped it, once each through the site's take; one someone is taking, or that the
+// site does not answer for, is asked again by the sweep.
+func (m *drops) homeGone(street string) {
+	if owner, _, _ := homeRoomOf(street); owner == 0 {
+		return
+	}
+	back := []*groundStack{}
+	for _, s := range m.byStreet[street] {
+		s.homeless = true
+		if s.picking == 0 && !s.eating && !s.melting {
+			back = append(back, s)
+		}
+	}
+	sort.Slice(back, func(i, j int) bool { return back[i].ID < back[j].ID })
+	for _, s := range back {
+		m.take(s, s.By, s.ByName, "return")
+	}
+	m.sweepSoon()
+}
+
+// roomSold: street is a home with a room number that nobody holds, by the quarter's table (false until it is in).
+func (m *drops) roomSold(street string) bool {
+	owner, kind, room := homeRoomOf(street)
+	if owner == 0 {
+		return false
+	}
+	sold, _ := m.h.ProvidedLocked("quarter.roomSold").(func(int64, string, int) bool)
+	return sold != nil && sold(owner, kind, room)
+}
+
 // sweepSoon starts the hourly-ish look for stacks left too long, while any lie on the ground.
 func (m *drops) sweepSoon() {
 	if m.sweeping || len(m.stacks) == 0 {
@@ -1669,6 +1711,14 @@ func (m *drops) sweep() {
 	now := m.h.Now()
 	old := []*groundStack{}
 	for _, s := range m.stacks {
+		// A home given up keeps nothing on its floor (homeGone; a return the site did not answer, a restart since).
+		if s.homeless || m.roomSold(s.Street) {
+			if s.picking == 0 && !s.eating && !s.melting {
+				s.homeless = true
+				old = append(old, s)
+			}
+			continue
+		}
 		// An owner's own stack at their own home stays (the header, "A home street" and "The house"), and
 		// #891 (Austin 2026-12-02): a note left at someone's home stays there for visitors until someone,
 		// the owner most likely, picks it up (Glitch never cleared a location: the header).

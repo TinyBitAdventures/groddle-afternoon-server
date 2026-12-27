@@ -1502,9 +1502,9 @@ func TestNudgeryFloatDropOwnHomeAllowedAndNonHomeRefused(t *testing.T) {
 		}
 	}
 
-	// Owned APT_7 and TREE_7 are recognized as owned homes for float ownership (not float_place),
-	// and stay private (owner save) as drops.go does not share them in groddle_drops.
-	for _, street := range []string{"APT_7", "TREE_7"} {
+	// The owner's own apartment, treehouse and model home too, whichever room: shared floors since 2026-12-26
+	// (drops_rooms_test.go), so a stack set in mid-air there goes to the site as in the house.
+	for _, street := range []string{"APT_7", "TREE_7", "APT_7_1", "MODEL_7_2"} {
 		if dropFloatHomeOwner(street) != 7 {
 			t.Fatalf("%s: expected dropFloatHomeOwner=7, got %d", street, dropFloatHomeOwner(street))
 		}
@@ -1515,8 +1515,8 @@ func TestNudgeryFloatDropOwnHomeAllowedAndNonHomeRefused(t *testing.T) {
 		r.do(ada, map[string]any{"t": "ground_drop", "ref": "fown", "item": map[string]any{"c": "apple", "n": 1}, "x": 500, "y": 440, "float": true})
 		r.settle()
 		got := pick(t, drain(ada), "ground_dropped")
-		if got["status"] != "refused" || got["why"] != "private" {
-			t.Fatalf("%s: expected private fallback for owner apartment/treehouse, got %v", street, got)
+		if got["status"] != "settled" || len(r.site.drops) != 1 || !r.site.drops[0].Float {
+			t.Fatalf("%s: %v %+v", street, got, r.site.drops)
 		}
 	}
 }
