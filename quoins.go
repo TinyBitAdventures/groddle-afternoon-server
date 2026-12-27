@@ -76,7 +76,7 @@ const (
 	// middle (feet minus 28). Moves arrive at most every 100 ms and a claim
 	// can beat the last one, so the server allows some travel on top.
 	quoinTouch      = 44.0
-	quoinTouchSlack = 120.0
+	quoinTouchSlack = 160.0
 	quoinFeetLift   = 28.0
 
 	// items/quoin.js 86 and 107-111.
@@ -287,6 +287,7 @@ func (m *quoinsModule) Register(r *Registry) {
 	r.Handle("quoin_status", m.setStatus)
 	r.OnConnect(func(cl *Client) { m.resume(); m.status[cl.ID()] = &quoinStatus{mult: 1} })
 	r.OnDisconnect(func(cl *Client) { delete(m.status, cl.ID()) })
+	r.OnJoin(m.joined)
 	r.Handle("quoin_sync", m.syncReq)
 	r.OnShutdown(func() { m.save() })
 	r.Provide("quoins.away", m.away)
@@ -327,6 +328,14 @@ func (m *quoinsModule) syncReq(cl *Client, frame json.RawMessage) {
 		return
 	}
 	m.sync(cl)
+}
+
+// joined pushes initial street quoins immediately on join (1 RTT instead of 2) when the street has shared quoins.
+// Streets without shared quoins stay silent on join and still answer shared:false to quoin_sync.
+func (m *quoinsModule) joined(cl *Client) {
+	if len(m.spotsOf(cl.Street())) > 0 {
+		m.sync(cl)
+	}
 }
 
 // sync tells a Glitch on a street its quoins and which are gone.

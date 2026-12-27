@@ -122,6 +122,11 @@ const touchY = 900 + quoinFeetLift
 func TestQuoinSyncListsTheStreetAndWhatIsGone(t *testing.T) {
 	hub, _, _ := quoinHub(t, testQuoinData())
 	ada := joinAt(hub, 1, "Ada", "GQTEST", 1000, touchY)
+	// #1910: server pushes initial street quoins immediately on join (1 RTT instead of 2).
+	pushed := lastOf(t, ada, "quoins")
+	if pushed["shared"] != true || len(pushed["quoins"].([]any)) != 5 || len(pushed["gone"].([]any)) != 0 {
+		t.Fatalf("pushed on join %v", pushed)
+	}
 	send(hub, ada, map[string]any{"t": "quoin_sync", "street": "GQTEST"})
 	got := lastOf(t, ada, "quoins")
 	if got["shared"] != true || len(got["quoins"].([]any)) != 5 || len(got["gone"].([]any)) != 0 {
