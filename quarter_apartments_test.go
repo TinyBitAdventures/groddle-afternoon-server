@@ -199,10 +199,15 @@ func TestTwoPlayersAtOneApartmentDoor(t *testing.T) {
 // while the other floors sell as before. A release is never refused: a holder there (nobody on live) gives it up.
 func TestAFloorKeptForSomethingNewSellsNothing(t *testing.T) {
 	const aptSabudana1 = "GNV6EBBIS2V2JB8"
+	soonStreets := map[string]bool{
+		aptSabudana1:      true, // Sabudana Drama Towers, floor 1 (coffee shop)
+		"GQRAM1100BLOCK1": true, // Alakol Estates, 1100 block (coming soon)
+		"GQRAM2100BLOCK1": true, // Alakol Estates, 2100 block (coming soon)
+	}
 	d := parseQuarterData(quartersJSON)
 	for street, b := range d.Streets {
-		if b.Soon != (street == aptSabudana1) {
-			t.Fatalf("%s %q: soon %v (only Sabudana Drama Towers' floor 1 is kept)", street, b.Label, b.Soon)
+		if b.Soon != soonStreets[street] {
+			t.Fatalf("%s %q: soon %v (expected %v)", street, b.Label, b.Soon, soonStreets[street])
 		}
 	}
 	if b := d.Streets[aptSabudana1]; b.Label != "Sabudana Drama Towers, floor 1" || b.Kind != "apartment" || len(b.Lots) != 8 {
