@@ -214,9 +214,19 @@ func openUseVoids(path string, call func(route string, payload any) ledgerAnswer
 			}
 		}
 	}
+	type pendingVoid struct {
+		op string
+		id int64
+	}
+	v.mu.Lock()
+	pending := make([]pendingVoid, 0, len(v.ops))
 	for op, id := range v.ops {
-		log.Printf("uses: %s for %d had no answer before the restart: giving it back", op, id)
-		go v.giveBack(op, id)
+		pending = append(pending, pendingVoid{op: op, id: id})
+	}
+	v.mu.Unlock()
+	for _, p := range pending {
+		log.Printf("uses: %s for %d had no answer before the restart: giving it back", p.op, p.id)
+		go v.giveBack(p.op, p.id)
 	}
 	return v
 }
