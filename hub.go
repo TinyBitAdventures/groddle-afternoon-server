@@ -144,9 +144,6 @@ type Player struct {
 	Dir  int             `json:"dir"`
 	Anim string          `json:"anim"`
 	Look json.RawMessage `json:"look,omitempty"`
-	// Hood: the Patch Hoodie (Claims.Hood, the site's word). The game draws it over the look; a look
-	// frame cannot ask for it, so no one else can copy it.
-	Hood bool `json:"hood,omitempty"`
 }
 
 // posSample is one position a client held on its current street (#1367).
@@ -165,7 +162,6 @@ type Client struct {
 	team   bool // Claims.Team: on the site's team (seats.go: the /code seat)
 	lab     bool // labTier >= 1: Testers' Lab access (tester_lab.go, seats.go: /code)
 	labTier int  // 1..5 Testers' Lab progression tier (Claims.Adm -> 5, Claims.LabTier clamped 1..5, legacy Claims.Lab -> 1)
-	hood   bool // Claims.Hood: wears the Patch Hoodie (Player.Hood)
 	send   chan []byte
 	done   chan struct{}
 	closed bool
@@ -322,7 +318,7 @@ func (h *Hub) Connect(c Claims) *Client {
 	case c.Lab:
 		labTier = 1
 	}
-	cl := &Client{id: c.Sub, acct: c.login(), name: c.Name, lvl: c.Lvl, adm: c.Adm, team: c.Team, lab: labTier >= 1, labTier: labTier, hood: c.Hood, send: make(chan []byte, sendBuffer), done: make(chan struct{}), chatTokens: chatBurst, chatAt: h.now(), at: h.now()}
+	cl := &Client{id: c.Sub, acct: c.login(), name: c.Name, lvl: c.Lvl, adm: c.Adm, team: c.Team, lab: labTier >= 1, labTier: labTier, send: make(chan []byte, sendBuffer), done: make(chan struct{}), chatTokens: chatBurst, chatAt: h.now(), at: h.now()}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.noteConnectLocked(cl)
@@ -533,7 +529,7 @@ func (h *Hub) joinLocked(cl *Client, m *joinAsk) {
 	}
 	h.leaveLocked(cl)
 	cl.street = m.Street
-	cl.player = Player{ID: cl.id, Name: cl.name, X: coord(m.X), Y: coord(m.Y), Dir: sign(m.Dir), Anim: word(m.Anim, "idle"), Look: m.Look, Hood: cl.hood}
+	cl.player = Player{ID: cl.id, Name: cl.name, X: coord(m.X), Y: coord(m.Y), Dir: sign(m.Dir), Anim: word(m.Anim, "idle"), Look: m.Look}
 	cl.clearPosHist()
 	cl.recordPos(h.now(), cl.player.X, cl.player.Y)
 	h.watchJoinLocked(cl) // movewatch.go: a log, never a refusal

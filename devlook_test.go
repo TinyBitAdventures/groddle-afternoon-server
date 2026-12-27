@@ -2,13 +2,12 @@ package main
 
 import "testing"
 
-// Lane devlook (Austin 2026-12-12): the administrator's own look. The Patch Hoodie rides on the player as
-// the street sees them (Player.Hood, from the site's ticket claim), and only a team socket may sit down
-// with the laptop out (/code: a ground sit whose f is codeSeat). Both are the site's word, never a client's.
+// Lane devlook (Austin 2026-12-12): only a team or Lab socket may sit down with the laptop out
+// (/code: a ground sit whose f is codeSeat). Decided by the site's ticket claim, never a client's.
 
-// teamOnStreet connects a team member (wearing the hoodie when hood) and a player, both on seatStreet.
-func (r *seatRig) teamOnStreet(hood bool) (team, player *Client) {
-	team = r.hub.Connect(Claims{Sub: 1, Name: "Austin", Team: true, Hood: hood})
+// teamOnStreet connects a team member and a player, both on seatStreet.
+func (r *seatRig) teamOnStreet() (team, player *Client) {
+	team = r.hub.Connect(Claims{Sub: 1, Name: "Austin", Team: true})
 	player = r.hub.Connect(Claims{Sub: 9, Name: "Ada"})
 	r.join(team, seatStreet, 0)
 	r.join(player, seatStreet, 0)
@@ -19,7 +18,7 @@ func (r *seatRig) teamOnStreet(hood bool) (team, player *Client) {
 
 func TestCodeSeatGoesToTheStreetFromTheTeam(t *testing.T) {
 	r := newSeatRig(t)
-	team, player := r.teamOnStreet(true)
+	team, player := r.teamOnStreet()
 	r.sit(team, codeSeat, "sit_ground", -1)
 	got := kinds(drain(player), "seated")
 	if len(got) != 1 {
@@ -45,7 +44,7 @@ func TestCodeSeatGoesToTheStreetFromTheTeam(t *testing.T) {
 
 func TestCodeSeatIsRefusedToAPlayer(t *testing.T) {
 	r := newSeatRig(t)
-	team, player := r.teamOnStreet(false)
+	team, player := r.teamOnStreet()
 	r.sit(player, codeSeat, "sit_ground", 1)
 	if errs := kinds(drain(player), "error"); len(errs) != 1 || errs[0]["code"] != "bad_seat" {
 		t.Fatalf("a player's /code seat should be refused bad_seat, got %v", errs)
@@ -90,43 +89,5 @@ func TestCodeSeatAllowedForLabTestersAndRefusedForPlainPlayers(t *testing.T) {
 	}
 	if seen := kinds(drain(tester), "seated"); len(seen) != 0 {
 		t.Fatalf("the lab tester should not see a plain player take /code, got %v", seen)
-	}
-}
-
-func TestHoodRidesOnTheTeamPlayerOnly(t *testing.T) {
-	r := newSeatRig(t)
-	team := r.hub.Connect(Claims{Sub: 1, Name: "Austin", Team: true, Hood: true})
-	r.join(team, seatStreet, 0)
-	drain(team)
-	// A player who sends a look asking for the hoodie does not get it: only the claim makes it.
-	player := r.hub.Connect(Claims{Sub: 9, Name: "Ada"})
-	r.hub.Handle(player, []byte(`{"t":"join","street":"`+seatStreet+`","x":0,"y":0,"look":{"v":1,"hood":true,"vector":{"outfit":{"coat":"patch_hoodie"}}}}`))
-	st := kinds(drain(player), "street")
-	if len(st) != 1 {
-		t.Fatalf("no street frame for the player")
-	}
-	var saw bool
-	for _, p := range st[0]["players"].([]any) {
-		pl := p.(map[string]any)
-		if pl["id"].(float64) == 1 {
-			saw = pl["hood"] == true
-		}
-	}
-	if !saw {
-		t.Fatalf("the player should see the team member's hoodie in the street's roster: %v", st[0]["players"])
-	}
-	joined := kinds(drain(team), "joined")
-	if len(joined) != 1 {
-		t.Fatalf("the team member should hear the player arrive")
-	}
-	if _, has := joined[0]["player"].(map[string]any)["hood"]; has {
-		t.Fatalf("a player's own look cannot ask for the hoodie: %v", joined[0]["player"])
-	}
-	// The team member arriving again is heard with it.
-	r.join(team, "GA5101HF7F429V6", 0)
-	r.join(team, seatStreet, 0)
-	again := kinds(drain(player), "joined")
-	if len(again) != 1 || again[0]["player"].(map[string]any)["hood"] != true {
-		t.Fatalf("the team member's arrival should carry the hoodie, got %v", again)
 	}
 }
