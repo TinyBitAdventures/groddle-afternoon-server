@@ -1213,6 +1213,8 @@ func (m *homes) keyTell(cl *Client, frame json.RawMessage) {
 			maps.DeleteFunc(p.keys, func(place string, _ bool) bool { return about(place) })
 		case on && one:
 			// A pass that knows kinds only would open every home of this one's: the holder's next pass says which.
+		case !on && one && at != placeHouse && at != placeApartment:
+			// #1939: revoking a single treehouse/estate key must not clear p.key on a legacy pass that only tracks kind.
 		case keyPlace(at) == placeApartment:
 			p.aptKey = on
 		case keyPlace(at) == placeHouse:
