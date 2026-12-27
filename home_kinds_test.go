@@ -275,8 +275,8 @@ func TestHomeKindsTableIsRefusedWhenTwoHomesWouldShareAName(t *testing.T) {
 // street of a kind nobody knows.
 func modelFixture() quarterData {
 	return quarterData{Streets: map[string]quarterBlockData{
-		modelLarge:  {Label: "Test Model Homes, 1100", Kind: "model", Lots: []int{1116, 1138}, ParentLabel: "Test Cleft", QuarterLabel: "Test Model Homes"},
-		modelMedium: {Label: "Test Model Homes, 2100", Kind: "model", Lots: []int{2112, 2125}},
+		modelLarge:  {Label: "Test Estates, 1100", Kind: "model", Lots: []int{1116, 1138}, ParentLabel: "Test Cleft", QuarterLabel: "Test Estates"},
+		modelMedium: {Label: "Test Estates, 2100", Kind: "model", Lots: []int{2112, 2125}},
 		boatStreet:  {Label: "Test Boats", Kind: "boat", Lots: []int{5}},
 	}}
 }
@@ -285,7 +285,7 @@ const (
 	modelLarge  = "GTESTMODEL1100"
 	modelMedium = "GTESTMODEL2100"
 	boatStreet  = "GTESTBOATS"
-	modelLocked = "That model home is locked."
+	modelLocked = "That estate is locked."
 )
 
 func modelRow(street string, lot, room int) quarterRow {
@@ -332,11 +332,11 @@ func TestAModelHomesDoorIsItsOwn(t *testing.T) {
 	r.in(bo, modelMedium)
 	r.ask(bo, map[string]any{"t": "home_knock", "owner": 7, "lot": 2112})
 	only(t, drain(bo), "home_knock_sent")
-	if f := only(t, drain(ada), "home_knocked"); f["at"] != "model:2" || f["text"] != "Bo is knocking on your door and would like to enter your model home..." {
+	if f := only(t, drain(ada), "home_knocked"); f["at"] != "model:2" || f["text"] != "Bo is knocking on your door and would like to enter your estate..." {
 		t.Fatalf("the knock: %v", f)
 	}
 	r.do(ada, map[string]any{"t": "home_answer", "id": 9, "allow": true})
-	if f := only(t, drain(bo), "home_let_in"); f["at"] != "model:2" || f["text"] != "Ada has let you into their model home." || insideClaims(t, f["inside"].(string)).At != "model:2" {
+	if f := only(t, drain(bo), "home_let_in"); f["at"] != "model:2" || f["text"] != "Ada has let you into their estate." || insideClaims(t, f["inside"].(string)).At != "model:2" {
 		t.Fatalf("let in: %v", f)
 	}
 	r.in(bo, "MODEL_7_2")
@@ -370,12 +370,12 @@ func TestAModelHomesKeyIsItsOwn(t *testing.T) {
 	r.shut(bo, "MODEL_7_1", modelLocked)
 	// Given.
 	r.tellKey(ada, r.keyProofOne(9, "model:1", true))
-	if f := only(t, drain(bo), "home_key"); f["at"] != "model" || f["place"] != "model:1" || f["on"] != true || f["text"] != "Ada sent you a key to their model home! (Keys can be found at your Magic Rock.)" {
+	if f := only(t, drain(bo), "home_key"); f["at"] != "model" || f["place"] != "model:1" || f["on"] != true || f["text"] != "Ada sent you a key to their estate! (Keys can be found at your Magic Rock.)" {
 		t.Fatalf("given: %v", f)
 	}
 	drain(ada)
 	r.in(bo, "MODEL_7_1")
-	if f := only(t, drain(ada), "home_entered"); f["text"] != "Bo just entered your model home." {
+	if f := only(t, drain(ada), "home_entered"); f["text"] != "Bo just entered your estate." {
 		t.Fatalf("Ada hears it: %v", f)
 	}
 	r.shut(bo, "MODEL_7_2", modelLocked)
@@ -621,7 +621,7 @@ func TestABlockOfAnUnknownKindIsNobodysLot(t *testing.T) {
 	}
 	b.Soon = false
 	r.q.data.Streets[modelLarge] = b
-	if got := r.q.closedText(modelLarge); got != "The road to Test Cleft is still under construction, so Test Model Homes are not open yet. They open when the road is built." {
+	if got := r.q.closedText(modelLarge); got != "The road to Test Cleft is still under construction, so Test Estates are not open yet. They open when the road is built." {
 		t.Errorf("closed: %q", got)
 	}
 }

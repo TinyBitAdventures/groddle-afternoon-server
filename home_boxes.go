@@ -82,7 +82,7 @@ const (
 	cabTextAway      = "You need to be in their house to do that."                // ours
 	cabTextAwayApt   = "You need to be in their apartment to do that."            // ours
 	cabTextAwayTree  = "You need to be in their treehouse to do that."            // ours
-	cabTextAwayModel = "You need to be in their model home to do that."           // ours
+	cabTextAwayModel = "You need to be in their estate to do that."           // ours
 	cabTextOwn       = "Your own cabinet is yours to open."                       // ours: the owner's moves are their save's
 	cabTextBad       = "That did not work. Try again in a moment."                // ours
 )

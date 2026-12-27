@@ -98,7 +98,7 @@ const (
 	yardTextAwayHouse = "You need to be in their house to do that." // the remake's line: the back yard is the house's (G1018)
 	yardTextAwayTree  = "You need to be in their treehouse to do that."
 	yardTextAwayApt   = "You need to be in their apartment to do that."
-	yardTextAwayModel = "You need to be in their model home to do that."
+	yardTextAwayModel = "You need to be in their estate to do that."
 	// yardBackPrefix names a thing in the owner's back yard (G1018): "b:rock:0", "b:node:dirt_pile:0", "b:patch:1".
 	yardBackPrefix = "b:"
 	yardTextOff    = "That can't be done right now."
