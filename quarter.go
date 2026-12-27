@@ -105,6 +105,7 @@ const (
 	quarterTextHaveApartment = "This location is for sale. You already own an apartment, which you'll need to sell before you can buy a new one."  // inc_houses.js:344, the kind named
 	quarterTextHaveTreehouse = "This location is for sale. You already own a treehouse, which you'll need to sell before you can buy a new one."   // inc_houses.js:344, the kind named
 	quarterTextHaveModel     = "This location is for sale. You already own an estate, which you'll need to sell before you can buy a new one."  // inc_houses.js:344, the kind named
+	quarterTextNeedSlotModel = "This location is for sale. You already have a house, so you'll need an extra abode slot before you can buy an estate." // ours (Austin 2026-12-27)
 	quarterTextWhich         = "Say which home to give up: your Quarter lot, your apartment or your treehouse."                                    // ours
 	quarterTextWhichModel    = "Say which home to give up: your Quarter lot, your apartment, your treehouse or your estate."                   // ours
 	quarterTextCurrants      = "Not enough currants!"                                                                                              // inc_pols.js:83 (the site's refusal; the site sends its own words)
@@ -430,20 +431,17 @@ func quarterHaveText(kind string) string {
 	return quarterTextHave
 }
 
-// haveText is quarterHaveText for what a player holds in the slot a home of `kind` would take: a lot refused
-// because of a model home says so, and the other way round.
+// haveText is quarterHaveText for what a player holds of `kind`: everyone starts with 1 house (their home
+// street), so an estate refused when none is held asks for an extra abode slot; a Quarter lot and an estate
+// never block each other's base slot.
 func (m *quarter) haveText(id int64, kind string) string {
-	held := ""
 	for _, h := range m.byOwner[id] {
 		if h.Kind == kind {
 			return quarterHaveText(kind)
 		}
-		if held == "" && quarterSlot(h.Kind) == quarterSlot(kind) {
-			held = h.Kind
-		}
 	}
-	if held != "" {
-		kind = held
+	if kind == quarterKindModel {
+		return quarterTextNeedSlotModel
 	}
 	return quarterHaveText(kind)
 }

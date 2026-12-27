@@ -505,16 +505,17 @@ func TestSellingAModelHomeWithPeopleInside(t *testing.T) {
 	r.in(key, "MODEL_7_2")
 }
 
-// A lot and a model home share a slot, so a refusal names the one held; a give-up names its home or gives up none.
+// Every player starts with 1 house, so a 2nd estate without a free extra slot is refused with its own words,
+// while a 1st Quarter lot still places that starter house; a give-up names its home or gives up none.
 func TestAModelHomeAndALotAreNeverTakenForEachOther(t *testing.T) {
 	r := newRoomsRig(t, modelRow(modelLarge, 1116, 1))
-	r.site.bonus[7] = 0
+	r.site.bonus[7] = 1 // 1 estate uses the 1 bonus slot; 0 free left
 	ada := r.connect(7, "Ada")
-	street, lot := aLot(t, r)
-	r.in(ada, street)
-	r.ask(ada, map[string]any{"t": "quarter_claim", "lot": lot})
+	// A 2nd estate is refused "have" with quarterTextHaveModel.
+	r.in(ada, modelMedium)
+	r.ask(ada, map[string]any{"t": "quarter_claim", "lot": 2112})
 	if f := pick(t, drain(ada), "quarter_claimed"); f["why"] != "have" || f["text"] != quarterTextHaveModel {
-		t.Fatalf("a lot beside a model home: %v", f)
+		t.Fatalf("second estate with no free extra slot: %v", f)
 	}
 	r.in(ada, aptFloor)
 	r.ask(ada, map[string]any{"t": "quarter_claim", "lot": 210})
@@ -550,7 +551,15 @@ func TestAModelHomeAndALotAreNeverTakenForEachOther(t *testing.T) {
 	if f := pick(t, drain(ada), "quarter_moved"); f["why"] != "shape" || f["text"] != quarterTextNoMove || len(r.site.moves) != 0 {
 		t.Fatalf("moved: %v", f)
 	}
-	// By its kind alone, the one held.
+	// A 1st Quarter lot still settles while holding an estate (places starter house in a Quarter, still 2 houses).
+	street, lot := aLot(t, r)
+	r.in(ada, street)
+	r.ask(ada, map[string]any{"t": "quarter_claim", "lot": lot})
+	if f := pick(t, drain(ada), "quarter_claimed"); f["status"] != "settled" {
+		t.Fatalf("first Quarter lot beside an estate: %v", f)
+	}
+	// By its kind alone, the one estate held.
+	r.in(ada, modelLarge)
 	r.ask(ada, map[string]any{"t": "quarter_release", "kind": "model"})
 	if f := pick(t, drain(ada), "quarter_released"); f["status"] != "settled" || held() != 0 || r.site.frees[0].Kind != "model" {
 		t.Fatalf("given up: %v", f)
@@ -559,14 +568,24 @@ func TestAModelHomeAndALotAreNeverTakenForEachOther(t *testing.T) {
 	if f := pick(t, drain(ada), "quarter_released"); f["why"] != "none" || f["text"] != quarterTextNoneModel {
 		t.Fatalf("none left: %v", f)
 	}
-	// Two and one of them a lot: the lot's claim refused by a lot says a lot.
-	r.in(ada, street)
-	r.ask(ada, map[string]any{"t": "quarter_claim", "lot": lot})
-	drain(ada)
+	// With 0 bonus slots and 0 estates, buying an estate asks for an extra abode slot.
+	r.site.bonus[7] = 0
+	r.ask(ada, map[string]any{"t": "quarter_claim", "lot": 1116})
+	if f := pick(t, drain(ada), "quarter_claimed"); f["why"] != "have" || f["text"] != quarterTextNeedSlotModel {
+		t.Fatalf("estate without extra slot: %v", f)
+	}
+	// With 1 Quarter lot and 0 bonus slots, buying an estate still asks for an extra abode slot,
+	// while a 2nd Quarter lot says you already own a Quarter lot.
 	r.in(ada, modelLarge)
 	r.ask(ada, map[string]any{"t": "quarter_claim", "lot": 1116})
-	if f := pick(t, drain(ada), "quarter_claimed"); f["why"] != "have" || f["text"] != quarterTextHave {
+	if f := pick(t, drain(ada), "quarter_claimed"); f["why"] != "have" || f["text"] != quarterTextNeedSlotModel {
 		t.Fatalf("a model home beside a lot: %v", f)
+	}
+	r.in(ada, street)
+	otherLot := r.q.data.Streets[street].Lots[1]
+	r.ask(ada, map[string]any{"t": "quarter_claim", "lot": otherLot})
+	if f := pick(t, drain(ada), "quarter_claimed"); f["why"] != "have" || f["text"] != quarterTextHave {
+		t.Fatalf("a second Quarter lot without extra slot: %v", f)
 	}
 }
 

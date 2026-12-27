@@ -81,16 +81,30 @@ func (f *fakeQuarterSite) quarterClaim(c quarterCall) quarterAnswer {
 		}
 		return quarterAnswer{Status: "refused", Why: "taken", Lots: f.table()}
 	}
-	// Base 1+1+1 plus hard-earned bonus slots (I502): every 1st holding of a kind uses its base slot;
-	// every 2nd+ holding of any kind consumes 1 bonus slot.
+	// Base 1+1+1 (house, apartment, treehouse) plus hard-earned bonus slots (I502, simplified 2026-12-27):
+	// everyone starts with 1 house (their home street, placed on 0 or 1 Quarter lot). Each estate and each
+	// extra Quarter lot past the first adds another house and consumes 1 bonus slot.
+	lotRows, modelRows := 0, 0
 	counts := map[string]int{}
 	for _, r := range f.rows {
 		if r.Owner == c.ID {
-			counts[quarterSlot(fakeKind(r.Street))]++
+			k := fakeKind(r.Street)
+			switch k {
+			case quarterKindLot:
+				lotRows++
+			case quarterKindModel:
+				modelRows++
+			default:
+				counts[k]++
+			}
 		}
 	}
+	houses := lotRows
+	if houses < 1 {
+		houses = 1
+	}
+	counts[quarterKindLot] = houses + modelRows
 	wantKind := fakeKind(c.Street)
-	wantSlot := quarterSlot(wantKind) // a lot and a model home take one slot
 	bonusUsed := 0
 	for _, n := range counts {
 		if n > 1 {
@@ -98,7 +112,10 @@ func (f *fakeQuarterSite) quarterClaim(c quarterCall) quarterAnswer {
 		}
 	}
 	bonusRemaining := f.bonus[c.ID] - bonusUsed
-	if counts[wantSlot] > 0 && bonusRemaining <= 0 {
+	needsBonus := wantKind == quarterKindModel ||
+		(wantKind == quarterKindLot && lotRows > 0) ||
+		(wantKind != quarterKindLot && counts[wantKind] > 0)
+	if needsBonus && bonusRemaining <= 0 {
 		return quarterAnswer{Status: "refused", Why: "have", Lots: f.table()}
 	}
 	if f.price > 0 && f.purses[c.ID] < f.price {
