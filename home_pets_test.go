@@ -358,3 +358,28 @@ func TestPetsAcceptUnifiedUnicodeNamesAndRejectInvalid(t *testing.T) {
 		}
 	}
 }
+
+// Which blocks keep released animals: the outside street of a Quarter's lots, of treehouses and of model homes
+// (as the lots'); no apartment floor, no block of an unknown kind, and never the inside of a home, whose animals
+// are its owner's save's.
+func TestPetsBlocksByKind(t *testing.T) {
+	d := modelFixture()
+	d.Streets["GTESTAPARTMENT"] = quarterBlockData{Kind: "apartment", Lots: []int{110}}
+	d.Streets["GTESTTREES"] = quarterBlockData{Kind: "treehouse", Lots: []int{1105}}
+	d.Streets["GTESTLOTS"] = quarterBlockData{Kind: "lot", Lots: []int{1105}}
+	m := &homePets{blocks: petBlocks(d)}
+	for street, want := range map[string]bool{"GTESTLOTS": true, "GTESTTREES": true, modelLarge: true, "GTESTAPARTMENT": false, boatStreet: false,
+		"MODEL_7_1": false, "MODEL_7": false, "TREE_7": false, "APT_7": false, "HOUSE_7": false, "HOME_7": false, "GA1": false} {
+		if got := m.blockOf(street) != ""; got != want {
+			t.Errorf("%s keeps animals: %v, want %v", street, got, want)
+		}
+	}
+	// The shipped blocks keep them where they did: every one but an apartment floor.
+	shipped := parseQuarterData(quartersJSON)
+	blocks := petBlocks(shipped)
+	for street, b := range shipped.Streets {
+		if blocks[street[1:]] != (b.Kind != "apartment") {
+			t.Errorf("%s (%s) changed", street, b.Kind)
+		}
+	}
+}

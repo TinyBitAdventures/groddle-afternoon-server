@@ -241,3 +241,30 @@ func TestListenTrackCheckAndRate(t *testing.T) {
 		t.Fatalf("pushes in a burst = %d, want %d", got, listenBurst)
 	}
 }
+
+// Own a model home, section K row 20: the treehouses' visitors were left out. Every home a radio stands in hears
+// its owner's: on joining, on a change, on asking; the Tower has none.
+func TestListenReachesEveryKindOfHome(t *testing.T) {
+	for i, street := range []string{"TREE_7", "TREE_7_2", "APT_7", "APT_7_1", "HOUSE_7_1"} {
+		r := newListenRig(t)
+		ada, bo := r.connect(7, "Ada", false), r.connect(int64(20+i), "Bo", false)
+		r.join(ada, "GA5SOMEWHEREFAR")
+		r.do(ada, map[string]any{"t": "listen_set", "track": listenTrackA, "pos": 0})
+		r.join(bo, street)
+		if m := lastNow(t, bo); m == nil || m["track"] != listenTrackA {
+			t.Errorf("%s on joining: %v", street, m)
+		}
+		r.now = r.now.Add(10 * time.Second)
+		r.do(ada, map[string]any{"t": "listen_set", "track": listenTrackB, "pos": 0})
+		if m := lastNow(t, bo); m == nil || m["track"] != listenTrackB {
+			t.Errorf("%s on a change: %v", street, m)
+		}
+		r.do(bo, map[string]any{"t": "listen_ask", "owner": 7})
+		if m := lastNow(t, bo); m == nil || m["track"] != listenTrackB {
+			t.Errorf("%s asking: %v", street, m)
+		}
+	}
+	if listenHomeOwner("TOWER_7_1") != 0 {
+		t.Error("the Tower has no radio")
+	}
+}

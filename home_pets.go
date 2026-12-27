@@ -92,7 +92,7 @@ type petOwner struct {
 
 type homePets struct {
 	h      *Hub
-	blocks map[string]bool                // lot block streets (data/quarters.json kind "lot"), by their tsid without its first letter
+	blocks map[string]bool                // petBlocks
 	kept   map[string]map[int64]*petOwner // block (G tsid) -> owner -> animals
 	putAt  map[petPutKey]time.Time
 	actAt  map[int64]time.Time
@@ -113,13 +113,26 @@ type petsFile struct {
 
 func init() { modules = append(modules, newHomePets) }
 
-func newHomePets(h *Hub) Module {
-	m := &homePets{h: h, blocks: map[string]bool{}, kept: map[string]map[int64]*petOwner{}, putAt: map[petPutKey]time.Time{}, actAt: map[int64]time.Time{}}
-	for street, s := range parseQuarterData(quartersJSON).Streets {
-		if s.Kind != "apartment" && len(street) > 1 {
-			m.blocks[street[1:]] = true
+// petBlocks is the blocks that keep released animals, by their tsid without its first letter: the outside street
+// of a Quarter's lots, where any player's animals stay for everyone, of treehouses (#1258) and of model homes (as
+// the lots'). Never an apartment floor or a block of a kind this server does not know; and the inside of a home is
+// no block, its animals being in its owner's save.
+func petBlocks(d quarterData) map[string]bool {
+	out := map[string]bool{}
+	for street, b := range d.Streets {
+		if len(street) < 2 {
+			continue
+		}
+		switch b.Kind {
+		case "", quarterKindLot, quarterKindTreehouse, quarterKindModel:
+			out[street[1:]] = true
 		}
 	}
+	return out
+}
+
+func newHomePets(h *Hub) Module {
+	m := &homePets{h: h, blocks: petBlocks(parseQuarterData(quartersJSON)), kept: map[string]map[int64]*petOwner{}, putAt: map[petPutKey]time.Time{}, actAt: map[int64]time.Time{}}
 	if m.path = statePath(petsFileForTest, petsFileFlag, "realtime-pets.json"); m.path != "" {
 		if err := m.load(); err != nil {
 			log.Printf("pets %s: %v (released animals are kept in memory only)", m.path, err)

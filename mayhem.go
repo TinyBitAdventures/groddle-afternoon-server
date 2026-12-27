@@ -141,8 +141,8 @@ var mayhemFileForTest string
 var (
 	mayhemRoomRe = regexp.MustCompile(`^[0-9a-f]{16}$`)
 	mayhemIDRe   = regexp.MustCompile(`^mayhem-[0-9a-f]{16}-[0-9]{1,3}-[0-9]{1,12}$`)
-	// Streets nobody joins from: instances and homes (the Game Pig stands on public streets).
-	mayhemPrivatePrefix = []string{"MAYHEM_", "CROWNS_", "RACE_", "PARTY_", "HOME_", "HOUSE_"}
+	// Streets nobody joins from: instances, and every home (homePrivate; the Game Pig stands on public streets).
+	mayhemPrivatePrefix = []string{"MAYHEM_", "CROWNS_", "RACE_", "PARTY_"}
 )
 
 type mayhemRules struct {
@@ -358,7 +358,7 @@ func mayhemPrivate(street string) bool {
 			return true
 		}
 	}
-	return false
+	return homePrivate(street)
 }
 
 func (rm *mayhemRoom) member(id int64) *mayhemMember {

@@ -495,8 +495,15 @@ func (m *homeHelp) tendTell(cl *Client, frame json.RawMessage) {
 	streets := []string{homeStreetPrefix + id, houseStreetPrefix + id, apartmentStreet(c.O, 0)}
 	home, rooms := []map[string]any{}, map[string][]map[string]any{}
 	for _, act := range acts {
-		// R99: what is tended in another room is for those in it, and nobody outside hears there is one.
-		if street := tendRoomStreet(c.O, act["y"]); street != "" {
+		// What is tended in a treehouse, or in a room past the first (R99), is for those in it, and nobody outside
+		// hears there is one. A yard that is no home's here (a newer site's) is told to the owner alone.
+		street := tendRoomStreet(c.O, act["y"])
+		if y, _ := act["y"].(string); y != "" && y != "street" {
+			if kind, _ := homeYardOf(y); kind == "" {
+				continue
+			}
+		}
+		if street != "" {
 			if rooms[street] == nil {
 				streets = append(streets, street)
 			}
@@ -522,18 +529,13 @@ func (m *homeHelp) tendTell(cl *Client, frame json.RawMessage) {
 	}
 }
 
-// tendRoomStreet is the street of the room past room 0 a tended yard is in: "balcony:<n>" or
-// "bog_cellar:<n>" an apartment's, "tree:<n>" a treehouse's (src/HomeTending.php); "" for every other yard.
+// tendRoomStreet is the street of the home a tended yard is told in alone: "balcony:<n>" or "bog_cellar:<n>" an
+// apartment's past room 0, "tree", "tree:<n>" a treehouse's, "model:<n>" a model home's (homeYardOf;
+// src/HomeTending.php); "" for every other yard, told where the home street's are.
 func tendRoomStreet(owner int64, yard any) string {
 	s, _ := yard.(string)
-	kind, n, _ := strings.Cut(s, ":")
-	room := homeRoomNumber(n)
-	switch {
-	case room == 0:
-	case kind == "balcony" || kind == "bog_cellar":
-		return apartmentStreet(owner, room)
-	case kind == "tree":
-		return treehouseStreet(owner, room)
+	if kind, room := homeYardOf(s); room > 0 || kind == placeTreehouse {
+		return homeRoomStreet(kind, owner, room)
 	}
 	return ""
 }

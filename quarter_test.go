@@ -58,6 +58,9 @@ func (f *fakeQuarterSite) freeRoom(id int64, kind string) int {
 		}
 	}
 	n := 0
+	if k := homeKindOf(kind); k != nil {
+		n = k.FirstRoom // a model home's is 1
+	}
 	for used[n] {
 		n++
 	}
@@ -83,10 +86,11 @@ func (f *fakeQuarterSite) quarterClaim(c quarterCall) quarterAnswer {
 	counts := map[string]int{}
 	for _, r := range f.rows {
 		if r.Owner == c.ID {
-			counts[fakeKind(r.Street)]++
+			counts[quarterSlot(fakeKind(r.Street))]++
 		}
 	}
 	wantKind := fakeKind(c.Street)
+	wantSlot := quarterSlot(wantKind) // a lot and a model home take one slot
 	bonusUsed := 0
 	for _, n := range counts {
 		if n > 1 {
@@ -94,7 +98,7 @@ func (f *fakeQuarterSite) quarterClaim(c quarterCall) quarterAnswer {
 		}
 	}
 	bonusRemaining := f.bonus[c.ID] - bonusUsed
-	if counts[wantKind] > 0 && bonusRemaining <= 0 {
+	if counts[wantSlot] > 0 && bonusRemaining <= 0 {
 		return quarterAnswer{Status: "refused", Why: "have", Lots: f.table()}
 	}
 	if f.price > 0 && f.purses[c.ID] < f.price {
@@ -193,6 +197,9 @@ func (f *fakeQuarterSite) quarterMove(c quarterCall) quarterAnswer {
 // fakeKind is a street's kind as the site reads it from the game's street JSON (quarter.style).
 func fakeKind(street string) string {
 	if k := treehouseFixture().Streets[street].Kind; k != "" {
+		return k
+	}
+	if k := modelFixture().Streets[street].Kind; k != "" {
 		return k
 	}
 	// Lane treeq: the embedded data's own kind (Pasha's Place, Fairgower Lane and Tii Street Treehouses are treehouses).

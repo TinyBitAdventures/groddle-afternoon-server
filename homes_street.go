@@ -45,7 +45,7 @@ package main
 //	{"t":"furn_bought","owner":7,"op":"furn-…","status":"settled|refused","why":"gone|price|short|blocked|own|busy|away|off","text":"…","class":"furniture_bed","uid":4,"price":1200}
 //	{"t":"furn_sold","op":"furn-…","buyer":{"id":9,"name":"Bo"},"class":"furniture_bed","uid":4,"price":1200,"x":610}   to the owner
 //	{"t":"furn_gone","owner":7,"op":"furn-…","uid":4}                                                                    to everyone else in the house
-//	{"t":"home_refresh","owner":7,"what":"poles"}                                                                       to everyone on the owner's street and in their house (and "home"/"boxes" on their Tower floors, treehouse and apartment; "yard" in their treehouse and apartment too)
+//	{"t":"home_refresh","owner":7,"what":"poles"}                                                                       to everyone on the owner's street and in their house (and "home"/"boxes" on their Tower floors and in their other homes; "yard" in those homes too)
 //
 // Ours: one buyer at a time for a piece ("Someone is buying that right
 // now."); a purchase the site has not answered is refused here (the site's
@@ -306,9 +306,8 @@ func (m *homeStreet) refresh(cl *Client, frame json.RawMessage) {
 	// R5 (G1313): every floor of the house, where its visitors may stand now.
 	streets := append([]string{homeStreetPrefix + id}, houseStreets(cl.ID())...)
 	if msg.What == "yard" || msg.What == "home" || msg.What == "boxes" {
-		// #1258, #1314: the owner's treehouses and apartments share yard animals, home decor, and cabinets.
-		streets = append(streets, homeRoomStreets(m.h, treehouseStreetPrefix, cl.ID())...)
-		streets = append(streets, homeRoomStreets(m.h, apartmentStreetPrefix, cl.ID())...)
+		// #1258, #1314: the owner's treehouses, apartments and model homes have yard animals, decor and cabinets too.
+		streets = append(streets, homeRoomStreets(m.h, cl.ID())...)
 	}
 	if msg.What == "home" || msg.What == "boxes" || msg.What == "tags" {
 		// The Tower's furniture is part of the home's look (Neighbours.php homesSlice towerDecor), its

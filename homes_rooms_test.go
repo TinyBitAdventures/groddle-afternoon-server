@@ -34,8 +34,10 @@ func newRoomsRig(t *testing.T, rows ...quarterRow) *roomsRig {
 		func(h *Hub) Module { return r.ign },
 		func(h *Hub) Module {
 			r.q = newQuarter(h).(*quarter)
-			for street, b := range treehouseFixture().Streets {
-				r.q.data.Streets[street] = b
+			for _, d := range []quarterData{treehouseFixture(), modelFixture()} {
+				for street, b := range d.Streets {
+					r.q.data.Streets[street] = b
+				}
 			}
 			return r.q
 		},

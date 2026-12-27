@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -587,4 +588,35 @@ func TestTendingReachesTheApartment(t *testing.T) {
 	r.do(bo, map[string]any{"t": "home_tend_tell", "token": r.tendToken(9, 7, "apt1", time.Minute)})
 	only(t, drain(ada), "home_tended")
 	only(t, drain(di), "home_tended")
+}
+
+// Tending in a treehouse's garden is told to those in that very treehouse, the first ("tree") as any other, and
+// to nobody on the home street, in the house or in the apartment.
+func TestTendingReachesTheTreehouse(t *testing.T) {
+	r := newHelpRig(t)
+	ada, bo := r.visiting()
+	in := map[string]*Client{}
+	for i, street := range []string{"TREE_7", "TREE_7_1", "APT_7", "HOUSE_7", "HOME_7"} {
+		cl := r.connect(int64(12+i), "V"+strconv.Itoa(i))
+		r.do(cl, map[string]any{"t": "home_pass", "token": signBuddy(homesTestSecret, map[string]any{"k": "home", "sub": cl.ID(), "o": 7, "name": "Ada", "key": 1, "aptKey": 1, "iat": r.now.Unix(), "exp": r.now.Add(30 * time.Minute).Unix()})})
+		r.join(cl, street)
+		if cl.Street() != street {
+			t.Fatalf("into %s: %q", street, cl.Street())
+		}
+		in[street] = cl
+	}
+	for i, c := range []struct{ yard, heard string }{{"tree", "TREE_7"}, {"tree:1", "TREE_7_1"}} {
+		drain(ada)
+		for _, cl := range in {
+			drain(cl)
+		}
+		acts := []map[string]any{{"y": c.yard, "g": "c1", "p": "1-1", "a": "water", "s": "", "at": 5}}
+		r.do(bo, map[string]any{"t": "home_tend_tell", "token": signBuddy(homesTestSecret, map[string]any{"k": "home_tend", "sub": 9, "o": 7, "acts": acts, "iat": r.now.Unix(), "exp": r.now.Add(time.Minute).Unix(), "n": "tree" + strconv.Itoa(i)})})
+		only(t, drain(ada), "home_tended")
+		for street, cl := range in {
+			if got := len(kinds(drain(cl), "home_tended")); (got == 1) != (street == c.heard) || got > 1 {
+				t.Errorf("%s: %s hears it %d times", c.yard, street, got)
+			}
+		}
+	}
 }

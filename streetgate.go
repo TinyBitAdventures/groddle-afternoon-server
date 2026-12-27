@@ -16,7 +16,7 @@ package main
 //     space running ("party");
 //   - a home scene key the game moves through between homes (RH_HOME_INT, RH_HOME_EXT, RH_HOME_TREE ...);
 //   - an instance a module names and gates itself: a home (homes.go HOME_, HOUSE_, TOWER_, APT_,
-//     TREE_), a Party Space or the birthday room (PARTY_), a race (RACE_), a Game of Crowns
+//     TREE_, MODEL_: home_kinds.go), a Party Space or the birthday room (PARTY_), a race (RACE_), a Game of Crowns
 //     (CROWNS_), Math Mayhem (MAYHEM_), a train (TRAIN_), a hall's club room (HALLCLUB_), its Library (HALLLIB_),
 //     the Testers' Lab (LAB_TESTERS) and a Bureaucratic Hall's scene (data/halls.json).
 //
@@ -79,7 +79,7 @@ var instanceIDRe = regexp.MustCompile(`^[0-9A-Z]{1,24}$`)
 var (
 	hallClubIDRe = regexp.MustCompile(`^[0-9]{1,12}$`)
 	// homeSceneRe is the game's own home scene keys (js/features/homes-feature.js and home-tower-feature.js:
-	// RH_HOME_INT, RH_HOME_EXT, RH_HOME_APT, RH_HOME_TREE, RH_HOME_TOWER, RH_HOME_TOWER_<n>, RH_HOME_FLOOR_<n>),
+	// RH_HOME_INT, RH_HOME_EXT, RH_HOME_APT, RH_HOME_TREE, RH_HOME_MODEL_<n>, RH_HOME_TOWER, RH_HOME_TOWER_<n>, RH_HOME_FLOOR_<n>),
 	// which a player passes through between homes. They hold no one else's home, so they were never gated.
 	homeSceneRe         = regexp.MustCompile(`^RH_HOME_[0-9A-Z_]{1,24}$`)
 	gatedInstancePrefix = []string{eventStreetPrefix, partySpaceStreet, "RACE_", "CROWNS_", "MAYHEM_", "TRAIN_"}

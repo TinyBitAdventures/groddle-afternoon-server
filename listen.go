@@ -12,7 +12,7 @@ package main
 //	{"t":"listen_set","track":""}                                         the owner: silent, at home, or no radio on it
 //	{"t":"listen_ask","owner":7}                                          a visitor standing on owner's home asks again
 //
-// Server to client (a visitor on the owner's home street, any floor of the house, or the apartment):
+// Server to client (a visitor on the owner's home street, any floor of the house, or another home of theirs):
 //
 //	{"t":"listen_now","owner":7,"track":"…","at":1730000000000,"now":1730000000500}
 //	{"t":"listen_now","owner":7,"track":""}                                nothing to follow: the radio's own music
@@ -85,19 +85,17 @@ func listenTrack(s string) string {
 }
 
 // listenHomeOwner is whose home a street is (the home street, any floor of the house, any
-// apartment), or 0. The Tower has no radio.
+// apartment, treehouse or model home), or 0. The Tower has no radio.
 func listenHomeOwner(street string) int64 {
-	if o, _ := homeOwner(street); o > 0 {
-		return o
-	}
-	return apartmentOwner(street)
+	o, _ := doorOwner(street)
+	return o
 }
 
 // listenStreets are the streets of owner's home a radio plays on.
 func listenStreets(h *Hub, owner int64) []string {
 	out := []string{homeStreetPrefix + strconv.FormatInt(owner, 10)}
 	out = append(out, houseStreets(owner)...)
-	return append(out, homeRoomStreets(h, apartmentStreetPrefix, owner)...)
+	return append(out, homeRoomStreets(h, owner)...)
 }
 
 // message is what a visitor is told about owner now.

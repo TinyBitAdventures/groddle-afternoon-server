@@ -66,6 +66,10 @@ package main
 // stay the owner's (yardOwnersPatch; the site refuses them too).
 // W148 (Austin 2026-12-25): so do an apartment's, from whoever stands in it: "p:patch:0", "p1:patch:0".
 //
+// A model home of the owner's (ours, Austin 2026-12-26, own-a-model-home) has animals and trees of its own by
+// the same rules, told only there: "m1:a3", "m1:patch:0", MODEL_<owner>_1. Its number is always said ("m:a3" is
+// nothing). The letters are home_kinds.go's (homeThingPrefix).
+//
 // Ours: an act the site has not answered in time is refused to the visitor,
 // and its op is idempotent at the site, so nothing counts twice.
 
@@ -94,6 +98,7 @@ const (
 	yardTextAwayHouse = "You need to be in their house to do that." // the remake's line: the back yard is the house's (G1018)
 	yardTextAwayTree  = "You need to be in their treehouse to do that."
 	yardTextAwayApt   = "You need to be in their apartment to do that."
+	yardTextAwayModel = "You need to be in their model home to do that."
 	// yardBackPrefix names a thing in the owner's back yard (G1018): "b:rock:0", "b:node:dirt_pile:0", "b:patch:1".
 	yardBackPrefix = "b:"
 	yardTextOff    = "That can't be done right now."
@@ -101,11 +106,10 @@ const (
 )
 
 var (
-	yardAnimalRe = regexp.MustCompile(`^(b:|[tp]([1-9][0-9]?)?:)?a[0-9]{1,6}$`)
-	// #1258, R99: a thing in the owner's treehouse ("t:a3", room n's "t<n>:a3") or apartment ("p:a3", "p<n>:a3").
-	yardRoomRe = regexp.MustCompile(`^([tp])([1-9][0-9]?)?:`)
-	yardPlotRe = regexp.MustCompile(`^(b:|[tp]([1-9][0-9]?)?:)?patch(_dark)?:[0-9]{1,2}$`)
-	yardVerbRe = regexp.MustCompile(`^(pet|nibble|massage|milk|squeeze|sing_to|dig|tend|water|harvest|mine|scrape|scoop|plant|open)$`)
+	// #1258, R99: a thing in one of the owner's homes starts with its letter and number (home_kinds.go homeThing).
+	yardAnimalRe = regexp.MustCompile(`^` + homeThingPrefix + `?a[0-9]{1,6}$`)
+	yardPlotRe   = regexp.MustCompile(`^` + homeThingPrefix + `?patch(_dark)?:[0-9]{1,2}$`)
+	yardVerbRe   = regexp.MustCompile(`^(pet|nibble|massage|milk|squeeze|sing_to|dig|tend|water|harvest|mine|scrape|scoop|plant|open)$`)
 	// HOMES2: a planting names the visitor's Seasoned Bean (patch.js verbs.plant 216-310).
 	yardBeanRe = regexp.MustCompile(`^bean_[a-z]{2,12}$`)
 	yardRockRe = regexp.MustCompile(`^(b:)?rock:[0-9]{1,2}$`)
@@ -266,7 +270,8 @@ func (m *homeYard) act(cl *Client, frame json.RawMessage) {
 	}
 	// G1018 (M28): the back yard is the house's (homes.go lets only the owner, a key-holder or someone
 	// let in or summoned in onto HOUSE_<owner>), and in it anyone inside may use the same verbs.
-	// #1258: so are their treehouses (TREE_) and apartments (APT_), for the animals in each (#1820, W148: and their trees).
+	// #1258: so are their treehouses (TREE_), apartments (APT_) and model homes (MODEL_), for the animals in each
+	// (#1820, W148: and their trees).
 	place, away := yardPlaceStreet(msg.ID, owner)
 	if cl.Street() != place {
 		m.refuse(cl, req, owner, "away", away)
@@ -342,7 +347,7 @@ func (m *homeYard) act(cl *Client, frame json.RawMessage) {
 				// G1018: what happens in the back yard is for those inside, not the street.
 				streets = streets[1:]
 			} else if p, _ := yardPlaceStreet(a.ID, owner); p != streets[0] {
-				// #1258: in the treehouse or the apartment, for those there.
+				// #1258: in the treehouse, the apartment or the model home, for those there.
 				streets = []string{p}
 			}
 			for _, street := range streets {
@@ -357,25 +362,31 @@ func (m *homeYard) act(cl *Client, frame json.RawMessage) {
 	})
 }
 
-// yardOwnersPatch: a Patch in a treehouse's yard or an apartment (W148) is its owner's to dig, tend and plant (#1820); a visitor
-// pets a Seedling in it. Its tree's verbs are kind "tree".
+// yardOwnersPatch: a Patch in a treehouse's yard, an apartment (W148) or a model home is its owner's to dig,
+// tend and plant (#1820); a visitor pets a Seedling in it. Its tree's verbs are kind "tree".
 func yardOwnersPatch(kind, id, verb string) bool {
-	return kind == "plot" && verb != "pet" && yardRoomRe.MatchString(id)
+	in, _ := homeThing(id)
+	return kind == "plot" && verb != "pet" && in != "" && in != placeHouse
 }
 
 // yardPlaceStreet is the street a visitor stands on for a thing's id, and the line for one who does
-// not: the home street, the house (the back yard's "b:"), a treehouse ("t:", "t<n>:") or an apartment
-// ("p:", "p<n>:").
+// not: the home street, the house (the back yard's "b:"), a treehouse ("t:", "t<n>:"), an apartment
+// ("p:", "p<n>:") or a model home ("m<n>:").
 func yardPlaceStreet(id string, owner int64) (street, away string) {
-	if strings.HasPrefix(id, yardBackPrefix) {
-		return houseStreetPrefix + strconv.FormatInt(owner, 10), yardTextAwayHouse
+	kind, room := homeThing(id)
+	switch kind {
+	case "":
+		return homeStreetPrefix + strconv.FormatInt(owner, 10), yardTextAway
+	case placeHouse:
+		away = yardTextAwayHouse
+	case placeTreehouse:
+		away = yardTextAwayTree
+	case placeApartment:
+		away = yardTextAwayApt
+	case placeModel:
+		away = yardTextAwayModel
+	default:
+		away = yardTextBad
 	}
-	if at := yardRoomRe.FindStringSubmatch(id); at != nil {
-		room := homeRoomNumber(at[2]) // 0 with no number
-		if at[1] == "t" {
-			return treehouseStreet(owner, room), yardTextAwayTree
-		}
-		return apartmentStreet(owner, room), yardTextAwayApt
-	}
-	return homeStreetPrefix + strconv.FormatInt(owner, 10), yardTextAway
+	return homeRoomStreet(kind, owner, room), away
 }

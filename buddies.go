@@ -363,17 +363,14 @@ func (m *buddies) aloud(msg map[string]any, loud bool) map[string]any {
 }
 
 // shownStreet is where others are told a player is: "" in a private place (a race is one). Any of a
-// player's apartments or treehouses is told as room 0's street (homes.go, R99): the same words for a friend,
-// and nothing of which rooms there are.
+// player's apartments, treehouses or model homes is told as the first one's street (homes.go, R99; a model
+// home's is room 1): the same words for a friend, and nothing of which rooms there are.
 func shownStreet(cl *Client) string {
 	if cl == nil || strings.HasPrefix(cl.Street(), "RACE_") {
 		return ""
 	}
-	if o, room := homeRoomOf(cl.Street(), apartmentStreetPrefix); room > 0 {
-		return apartmentStreet(o, 0)
-	}
-	if o, room := homeRoomOf(cl.Street(), treehouseStreetPrefix); room > 0 {
-		return treehouseStreet(o, 0)
+	if o, kind, _ := homeRoomOf(cl.Street()); o > 0 {
+		return homeRoomStreet(kind, o, homeKindOf(kind).FirstRoom)
 	}
 	return cl.Street()
 }

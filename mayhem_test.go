@@ -461,3 +461,20 @@ func TestMayhemRewardSurvivesARestart(t *testing.T) {
 		t.Fatalf("after a restart %v", rew)
 	}
 }
+
+// Own a model home, section K row 40: no Math Mayhem game is joined from inside any home.
+func TestMayhemNotFromAnyHome(t *testing.T) {
+	for _, street := range []string{"HOME_9", "HOUSE_9", "HOUSE_9_1", "APT_9", "APT_9_1", "TREE_9", "TREE_9_2", "TOWER_9_1"} {
+		r := newMayhemRig(t, false)
+		ada := r.hub.Connect(Claims{Sub: 1, Name: "Ada"})
+		r.at(ada, street, 0, 0)
+		drain(ada)
+		r.do(ada, map[string]any{"t": "mayhem_join"})
+		if f := kinds(drain(ada), "mayhem_refused"); len(f) != 1 || f[0]["text"] != "You cannot start a game from here." {
+			t.Errorf("%s: %v", street, f)
+		}
+	}
+	if mayhemPrivate("GA1") {
+		t.Error("an ordinary street is no home")
+	}
+}

@@ -198,8 +198,9 @@ var (
 	crownsIDRe    = regexp.MustCompile(`^crowns-[0-9a-f]{16}-[0-9]{1,3}-[0-9]{1,12}$`)
 	// What else is owed until acked: the teleporter's spend (crown_paid) and its refund (crown_paid_back), crowns_teleporter.go.
 	crownsOwedRe = regexp.MustCompile(`^(crowns-[0-9a-f]{16}-[0-9]{1,3}-[0-9]{1,12}|gtele-[0-9a-f]{16}(-r)?)$`)
-	// Streets a challenge can't start from: instances and homes (race_ticket.js activate is a street verb).
-	crownsPrivatePrefix = []string{"CROWNS_", "MAYHEM_", "RACE_", "PARTY_", "HOME_", "HOUSE_"}
+	// Streets a challenge can't start from: instances, and every home (homePrivate; race_ticket.js activate is a
+	// street verb).
+	crownsPrivatePrefix = []string{"CROWNS_", "MAYHEM_", "RACE_", "PARTY_"}
 )
 
 type crownsArena struct {
@@ -518,7 +519,7 @@ func crownsPrivate(street string) bool {
 			return true
 		}
 	}
-	return false
+	return homePrivate(street)
 }
 
 // —— Challenges ——

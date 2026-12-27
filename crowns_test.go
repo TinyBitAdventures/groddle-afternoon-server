@@ -609,3 +609,26 @@ func TestAChallengeCountsWhoJoinedForTheWholeStreet(t *testing.T) {
 		t.Fatalf("ed hears 1/3: %v", ch)
 	}
 }
+
+// Own a model home, section K row 40: an apartment, a treehouse and a Tower floor are homes too, so no
+// challenge starts there; an ordinary street's does.
+func TestCrownsNoChallengeFromAnyHome(t *testing.T) {
+	for _, street := range []string{"HOME_9", "HOUSE_9", "HOUSE_9_1", "APT_9", "APT_9_1", "TREE_9", "TREE_9_2", "TOWER_9_1"} {
+		r := newCrownRig(t)
+		ada, bo := r.hub.Connect(Claims{Sub: 1, Name: "Ada"}), r.hub.Connect(Claims{Sub: 2, Name: "Bo"})
+		r.at(ada, street, 0, 0)
+		r.at(bo, street, 0, 0)
+		drain(ada)
+		drain(bo)
+		r.do(ada, map[string]any{"t": "crown_challenge"})
+		if f := drain(ada); len(kinds(f, "crown_refused")) != 1 || kinds(f, "crown_refused")[0]["text"] != "You cannot start a race from here." {
+			t.Errorf("%s: %v", street, f)
+		}
+		if f := kinds(drain(bo), "crown_challenged"); len(f) != 0 {
+			t.Errorf("%s: a visitor was challenged: %v", street, f)
+		}
+	}
+	if crownsPrivate("GA1") || crownsPrivate("LAPT_9") {
+		t.Error("an ordinary street is no home")
+	}
+}
