@@ -193,10 +193,12 @@ func TestHomeRefreshReachesEveryoneAtTheOwnersHome(t *testing.T) {
 	owner := r.at(7, "Ada", "HOME_7")
 	street := r.at(9, "Bo", "HOME_7")
 	house := r.at(10, "Cy", "HOUSE_7")
+	// Note Poles stand on the Tower's floors too.
+	tower := r.at(12, "Ed", "TOWER_7_1")
 	elsewhere := r.at(11, "Di", "HOME_9")
 	r.do(owner, map[string]any{"t": "home_refresh", "what": "poles"})
 	r.do(owner, map[string]any{"t": "home_refresh", "what": "everything"})
-	for _, cl := range []*Client{street, house} {
+	for _, cl := range []*Client{street, house, tower} {
 		got := kinds(drain(cl), "home_refresh")
 		if len(got) != 1 || got[0]["owner"].(float64) != 7 || got[0]["what"] != "poles" {
 			t.Fatalf("%d: %v", cl.ID(), got)
