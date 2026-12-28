@@ -24,37 +24,37 @@
   },
   {
    "kind": "name",
-   "in": "Ünïcödé Nämé",
-   "out": "Ünïcödé Nämé"
+   "in": "\u00dcn\u00efc\u00f6d\u00e9 N\u00e4m\u00e9",
+   "out": "\u00dcn\u00efc\u00f6d\u00e9 N\u00e4m\u00e9"
   },
   {
    "kind": "name",
-   "in": "El Jalapeño",
-   "out": "El Jalapeño"
+   "in": "El Jalape\u00f1o",
+   "out": "El Jalape\u00f1o"
   },
   {
    "kind": "name",
-   "in": "¡Hola, Señor Piña!",
-   "out": "¡Hola, Señor Piña!"
+   "in": "\u00a1Hola, Se\u00f1or Pi\u00f1a!",
+   "out": "\u00a1Hola, Se\u00f1or Pi\u00f1a!"
   },
   {
    "kind": "name",
-   "in": "¿Qué tal?",
-   "out": "¿Qué tal?"
+   "in": "\u00bfQu\u00e9 tal?",
+   "out": "\u00bfQu\u00e9 tal?"
   },
   {
    "kind": "name",
-   "in": "Café-au-Lait",
-   "out": "Café-au-Lait"
+   "in": "Caf\u00e9-au-Lait",
+   "out": "Caf\u00e9-au-Lait"
   },
   {
    "kind": "name",
-   "in": "Mr. O’Malley",
+   "in": "Mr. O\u2019Malley",
    "out": "Mr. O'Malley"
   },
   {
    "kind": "name",
-   "in": "¡!?",
+   "in": "\u00a1!?",
    "out": null
   },
   {
@@ -272,25 +272,25 @@
   {
    "kind": "phrases",
    "in": [
-    "üüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüü"
+    "\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc"
    ],
    "out": [
-    "üüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüü"
+    "\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc\u00fc"
    ]
   },
   {
    "kind": "phrases",
    "in": [
-    "emoji 🎃 ok"
+    "emoji \ud83c\udf83 ok"
    ],
    "out": [
-    "emoji 🎃 ok"
+    "emoji \ud83c\udf83 ok"
    ]
   },
   {
    "kind": "phrases",
    "in": [
-    "ctl\u0001 end"
+    "ctl\u0001\u007f\u0085\u2028end"
    ],
    "out": [
     "ctlend"
@@ -299,7 +299,7 @@
   {
    "kind": "phrases",
    "in": [
-    "rep�lace"
+    "rep\ufffdlace"
    ],
    "out": [
     "replace"
@@ -664,6 +664,96 @@
    "kind": "script",
    "in": {},
    "out": null
+  },
+  {
+   "kind": "script",
+   "in": {
+    "tsid": "GA5101HF7F429V5",
+    "x": -120,
+    "y": -68,
+    "label": "Hechey Track",
+    "hubId": "58",
+    "hubName": "Groddle Forest",
+    "imbued": false,
+    "note": "  Meet here for the\nSunday <b>piggy walk</b>.  "
+   },
+   "out": {
+    "tsid": "GA5101HF7F429V5",
+    "x": -120,
+    "y": -68,
+    "label": "Hechey Track",
+    "hubId": "58",
+    "hubName": "Groddle Forest",
+    "imbued": false,
+    "note": "Meet here for the Sunday bpiggy walk/b."
+   }
+  },
+  {
+   "kind": "script",
+   "in": {
+    "tsid": "GA5101HF7F429V5",
+    "x": -120,
+    "y": -68,
+    "label": "Hechey Track",
+    "hubId": "58",
+    "hubName": "Groddle Forest",
+    "imbued": false,
+    "note": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9"
+   },
+   "out": {
+    "tsid": "GA5101HF7F429V5",
+    "x": -120,
+    "y": -68,
+    "label": "Hechey Track",
+    "hubId": "58",
+    "hubName": "Groddle Forest",
+    "imbued": false,
+    "note": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9"
+   }
+  },
+  {
+   "kind": "script",
+   "in": {
+    "tsid": "GA5101HF7F429V5",
+    "x": -120,
+    "y": -68,
+    "label": "Hechey Track",
+    "hubId": "58",
+    "hubName": "Groddle Forest",
+    "imbued": false,
+    "note": "   "
+   },
+   "out": {
+    "tsid": "GA5101HF7F429V5",
+    "x": -120,
+    "y": -68,
+    "label": "Hechey Track",
+    "hubId": "58",
+    "hubName": "Groddle Forest",
+    "imbued": false
+   }
+  },
+  {
+   "kind": "script",
+   "in": {
+    "tsid": "GA5101HF7F429V5",
+    "x": -120,
+    "y": -68,
+    "label": "Hechey Track",
+    "hubId": "58",
+    "hubName": "Groddle Forest",
+    "imbued": false,
+    "note": 7
+   },
+   "out": {
+    "tsid": "GA5101HF7F429V5",
+    "x": -120,
+    "y": -68,
+    "label": "Hechey Track",
+    "hubId": "58",
+    "hubName": "Groddle Forest",
+    "imbued": false
+   }
   },
   {
    "kind": "plop",

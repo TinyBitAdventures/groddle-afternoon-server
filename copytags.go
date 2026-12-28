@@ -21,7 +21,7 @@ package main
 //   - giant: one of the giants (potion_favor.js config.giants).
 //   - still: {"hopper","hooch","workingSince"} whole numbers, at most hopper and hooch, and a start
 //     no later than now (still.js 30-31).
-//   - script: a Teleportation Script's {"tsid","x","y","label","hubId","hubName","imbued"}
+//   - script: a Teleportation Script's {"tsid","x","y","label","hubId","hubName","imbued","note"}
 //     (teleportation_script.js 298-319): tsid and hubId letters, digits, _ and -, at most id; x and y
 //     whole numbers within coord (null when not known); label and hubName as one phrase of len. No
 //     tsid is no words.
@@ -91,6 +91,7 @@ type copyTagRules struct {
 		ID    int   `json:"id"`
 		Len   int   `json:"len"`
 		Coord int64 `json:"coord"`
+		Note  int   `json:"note"`
 	} `json:"script"`
 	Plop struct {
 		Seeds []string `json:"seeds"`
@@ -198,6 +199,7 @@ type scriptTag struct {
 	HubID   string `json:"hubId"`
 	HubName string `json:"hubName"`
 	Imbued  bool   `json:"imbued"`
+	Note    string `json:"note,omitempty"`
 }
 
 // cleanTag checks an item's words in place: kept in their checked form, or dropped.
@@ -317,6 +319,7 @@ func (r *copyTagRules) clean(kind string, raw json.RawMessage, now time.Time) js
 			HubID:   scriptID(m["hubId"], r.Script.ID),
 			HubName: scriptText(m["hubName"], r.Script.Len),
 			Imbued:  imbued,
+			Note:    scriptText(m["note"], r.Script.Note),
 		}
 	case "book":
 		var m map[string]json.RawMessage
