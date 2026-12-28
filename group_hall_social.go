@@ -105,6 +105,7 @@ type hallStoreAnswer struct {
 	Kind     string          `json:"kind,omitempty"`
 	Slot     *int64          `json:"slot,omitempty"`
 	Contents json.RawMessage `json:"contents,omitempty"`
+	Tags     json.RawMessage `json:"tags,omitempty"`
 	Note     string          `json:"note,omitempty"` // the Activity line for the group's chat
 }
 
@@ -770,6 +771,9 @@ func (m *hallSocial) bought(c hallSdbCall, job string, def projJob, a hallStoreA
 		out := map[string]any{"t": "hall_sdb_bought", "group": c.Group, "op": c.Op, "uid": c.UID, "status": a.Status, "why": a.Why, "text": a.Text}
 		if a.Status == "settled" {
 			out["class"], out["n"], out["price"], out["total"], out["stock"] = a.Class, a.N, a.Price, a.Total, a.Stock
+			if len(a.Tags) > 0 && string(a.Tags) != "null" {
+				out["tags"] = a.Tags
+			}
 			if a.Free {
 				out["free"], out["today"] = true, a.Today
 			}
