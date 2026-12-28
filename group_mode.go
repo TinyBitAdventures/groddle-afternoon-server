@@ -8,11 +8,12 @@ package main
 //	site -> server (signed, teleport.go serviceHandlers):
 //	  POST ?call=group_mode {"group":12,"name":"Zebra Club","private":true,"by":"Ada"}
 //	        200 {"status":"ok"} | 400 {"status":"bad"}. "quiet":true: told again after a call that got no
-//	        answer, so the copies are set and nothing is said twice
+//	        answer, so the copies are set and nothing is said twice. "request":true (with private false):
+//	        found by everyone, joined by asking (I804, group_request.go)
 //
 //	server -> the group's members:
 //	  {"t":"channel_note","channel":"group:12","text":"Ada made the group private.","at":…}
-//	  {"t":"group_mode","group":12,"private":true}   chat open or not: the game's groups list takes it
+//	  {"t":"group_mode","group":12,"private":true}   (and "request":true) chat open or not: the game's groups list takes it
 //
 //	server -> everyone: project_state for the group's hall (its "hall":{"group":{"name":…}} reads "A Private
 //	  Group" or the name), and hall_open again when its open house shows the group's name
@@ -29,7 +30,10 @@ import (
 func init() { serviceHandlers["group_mode"] = groupModeService }
 
 // groupModeText is the line the group's chat shows (ours).
-func groupModeText(by string, private bool) string {
+func groupModeText(by string, private, request bool) string {
+	if request && !private {
+		return by + " made the group by request. New members ask to join."
+	}
 	if private {
 		return by + " made the group private. New members need an invitation."
 	}
@@ -41,6 +45,7 @@ func groupModeService(h *Hub, body []byte) (int, any) {
 		Group   int64  `json:"group"`
 		Name    string `json:"name"`
 		Private *bool  `json:"private"`
+		Request bool   `json:"request"`
 		By      string `json:"by"`
 		Quiet   bool   `json:"quiet"`
 	}
@@ -65,9 +70,13 @@ func groupModeService(h *Hub, body []byte) (int, any) {
 	// The copies first: nobody reads the line while the sign still says the name.
 	h.hallGroupChanged(c.Group, name, c.Private)
 	if !c.Quiet {
-		m.groupNote(c.Group, groupModeText(by, *c.Private))
+		m.groupNote(c.Group, groupModeText(by, *c.Private, c.Request))
 	}
-	m.toGroup(c.Group, map[string]any{"t": "group_mode", "group": c.Group, "private": *c.Private})
+	msg := map[string]any{"t": "group_mode", "group": c.Group, "private": *c.Private}
+	if c.Request && !*c.Private {
+		msg["request"] = true
+	}
+	m.toGroup(c.Group, msg)
 	return http.StatusOK, map[string]string{"status": "ok"}
 }
 

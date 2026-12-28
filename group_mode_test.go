@@ -127,7 +127,7 @@ func TestGroupModeIsKeptAndRefusesWhatItCannotRead(t *testing.T) {
 	if code, _ := groupModeService(c.hub, []byte(`{"group":12,"name":"Zebra Club","private":true}`)); code != http.StatusOK {
 		t.Fatalf("a group with no hall: %d", code)
 	}
-	if strings.ContainsAny(groupModeText("Ada", true)+groupModeText("Ada", false), "—–") {
+	if strings.ContainsAny(groupModeText("Ada", true, false)+groupModeText("Ada", false, false)+groupModeText("Ada", false, true), "—–") {
 		t.Fatal("no long dashes in what players read")
 	}
 }
