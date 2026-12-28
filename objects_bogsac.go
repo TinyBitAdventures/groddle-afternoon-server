@@ -9,8 +9,8 @@ import (
 // Bog Sac Powder (I554): a Fertilidust-style powder that triples Mortar Barnacle and Jellisac
 // harvest yields on the current street for 15 minutes, limited to once per street per UTC day.
 // Server-authoritative: validates at least one target node on the street, enforces the daily
-// per-street lock (with an in-flight guard against concurrent uses), consumes 1 bog_sac_powder
-// through the site's ledger before activating, broadcasts the buff to the street, persists the
+// per-street lock (with an in-flight guard against concurrent uses), consumes 1 charge of
+// bog_sac_powder (5/5 like other Beaker powders) through the site's ledger before activating, broadcasts the buff to the street, persists the
 // daily lock and active window across restarts, and credits 3x yields on node harvests during
 // the active window.
 
@@ -121,6 +121,7 @@ func (o *objects) countBogSacTargets(street string) int {
 func (o *objects) handleBogSac(cl *Client, frame json.RawMessage) {
 	var m struct {
 		Req int64 `json:"req"`
+		K   *int  `json:"k"` // the jar used: its place among the class's jars in the pack (objects_uses.go copyOf)
 	}
 	if json.Unmarshal(frame, &m) != nil || m.Req < 1 || m.Req > 1<<31 {
 		o.h.ErrorLocked(cl, "bad_obj", "That object message did not check out.")
@@ -149,7 +150,7 @@ func (o *objects) handleBogSac(cl *Client, frame json.RawMessage) {
 		return
 	}
 	o.bogSacAsking[street] = true
-	o.uses.ask(cl, useBogSacPowder, 1, func(use map[string]any, code, message string) {
+	o.askUseCopy(cl, useBogSacPowder, copyOf(m.K), func(use map[string]any, code, message string) {
 		delete(o.bogSacAsking, street)
 		if code != "" {
 			if cl.Online() {

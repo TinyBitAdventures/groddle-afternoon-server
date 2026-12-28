@@ -12,12 +12,12 @@ type fakeBogSacLedger struct {
 
 func (l *fakeBogSacLedger) use(op string, id int64, class string, n int) ledgerAnswer {
 	l.calls = append(l.calls, class)
-	if class != useBogSacPowder || n != 1 || l.held[id] < 1 {
+	if class != useBogSacPowder || n != 0 || l.held[id] < 1 {
 		return ledgerAnswer{Status: "refused"}
 	}
 	l.held[id]--
-	zero := 0
-	return ledgerAnswer{Status: "settled", Left: &zero, Spent: true}
+	left := l.held[id]
+	return ledgerAnswer{Status: "settled", Left: &left, Spent: left == 0}
 }
 
 func (l *fakeBogSacLedger) has(id int64, classes []string) (map[string]bool, bool) {
