@@ -388,6 +388,7 @@ type groundStack struct {
 	eating   bool  // a Piggy's bite the site is weighing
 	melting  bool  // #1023: a Sno Cone's bemoan or melt the site is weighing (drops_cones.go)
 	homeless bool  // its home was given up: on its way back to its dropper (homeGone)
+	fed      int   // #1986: feeds given to a baby critter lying on the ground (drops_babies.go)
 }
 
 func (s *groundStack) view() map[string]any {
@@ -403,6 +404,9 @@ func (s *groundStack) view() map[string]any {
 	}
 	if s.Float {
 		out["float"] = true
+	}
+	if s.fed > 0 {
+		out["fed"] = s.fed
 	}
 	return out
 }
@@ -638,7 +642,8 @@ func (m *drops) Register(r *Registry) {
 	r.Handle("ground_carry", m.carryFrame)   // lane roofkeep (drops_carry.go)
 	r.Handle("ground_write", m.writeFrame)   // #891 (drops_notes.go)
 	r.Handle("ground_wear", m.wearFrame)     // #964 (drops_wear.go)
-	r.Handle("ground_bemoan", m.bemoanFrame) // #1023 (drops_cones.go)
+	r.Handle("ground_bemoan", m.bemoanFrame)     // #1023 (drops_cones.go)
+	r.Handle("ground_feed_baby", m.feedBabyFrame) // #1986 (drops_babies.go)
 	r.Handle("ground_eat", m.eatFrame)       // Austin 2026-12-21: owner's home-street Piggy eats a shared food stack
 	r.OnJoin(m.sendState)
 	r.OnDisconnect(func(cl *Client) { delete(m.rates, cl.ID()) })
@@ -953,9 +958,6 @@ func (m *drops) refuseDrop(cl *Client, ref, why, text string) {
 
 // dropFrame is takeable_drop on a public street: one stack, through the site's ledger.
 func (m *drops) dropFrame(cl *Client, frame json.RawMessage) {
-	if !m.allow(cl) {
-		return
-	}
 	var msg struct {
 		Ref   string     `json:"ref"`
 		Item  *tradeItem `json:"item"`
@@ -970,12 +972,19 @@ func (m *drops) dropFrame(cl *Client, frame json.RawMessage) {
 		BoxRef string      `json:"boxRef"`
 	}
 	if json.Unmarshal(frame, &msg) != nil || msg.Item == nil {
-		m.refuseDrop(cl, "", "bad", dropTextBad)
+		if m.allow(cl) {
+			m.refuseDrop(cl, "", "bad", dropTextBad)
+		}
 		return
 	}
 	ref := ""
 	if giftRefRe.MatchString(msg.Ref) {
 		ref = msg.Ref
+	}
+	if !m.allow(cl) {
+		// #1985: always answer a rate-limited drop with its ref so the client does not stall for WAIT_MS and snap back silently.
+		m.refuseDrop(cl, ref, "slow", "Slow down a little.")
+		return
 	}
 	street := cl.Street()
 	if msg.Float && dropFloatHomeOwner(street) != cl.ID() {
@@ -1289,9 +1298,6 @@ func (m *drops) refuseMove(cl *Client, id, why, text string) {
 // doModifyItem 4852-4890: at home only, any stack in the house, merged into a like stack it is set on).
 // It stays on the floor for everyone, with its own dropper; the site moves it once per move op.
 func (m *drops) moveFrame(cl *Client, frame json.RawMessage) {
-	if !m.allow(cl) {
-		return
-	}
 	var msg struct {
 		ID   string   `json:"id"`
 		X    *float64 `json:"x"`
@@ -1300,7 +1306,13 @@ func (m *drops) moveFrame(cl *Client, frame json.RawMessage) {
 		Into string   `json:"into"`
 	}
 	if json.Unmarshal(frame, &msg) != nil || !dropOpRe.MatchString(msg.ID) || msg.X == nil || msg.Y == nil || math.IsNaN(*msg.X) || math.IsNaN(*msg.Y) || math.Abs(*msg.X) > 1e6 || math.Abs(*msg.Y) > 1e6 {
-		m.refuseMove(cl, msg.ID, "bad", pickTextGone)
+		if m.allow(cl) {
+			m.refuseMove(cl, msg.ID, "bad", pickTextGone)
+		}
+		return
+	}
+	if !m.allow(cl) {
+		m.refuseMove(cl, msg.ID, "slow", "Slow down a little.")
 		return
 	}
 	street := cl.Street()
@@ -1406,9 +1418,6 @@ func (m *drops) refusePick(cl *Client, id, why, text string) {
 
 // pickupFrame is takeable_pickup of a shared stack: the first to ask has it.
 func (m *drops) pickupFrame(cl *Client, frame json.RawMessage) {
-	if !m.allow(cl) {
-		return
-	}
 	var msg struct {
 		ID  string   `json:"id"`
 		N   *int     `json:"n"`
@@ -1416,7 +1425,13 @@ func (m *drops) pickupFrame(cl *Client, frame json.RawMessage) {
 		Box bool     `json:"box"` // this game takes a wrapped Gift Box with what is in it
 	}
 	if json.Unmarshal(frame, &msg) != nil || !dropOpRe.MatchString(msg.ID) || (msg.N != nil && *msg.N < 1) {
-		m.refusePick(cl, msg.ID, "bad", pickTextGone)
+		if m.allow(cl) {
+			m.refusePick(cl, msg.ID, "bad", pickTextGone)
+		}
+		return
+	}
+	if !m.allow(cl) {
+		m.refusePick(cl, msg.ID, "slow", "Slow down a little.")
 		return
 	}
 	s := m.stacks[msg.ID]

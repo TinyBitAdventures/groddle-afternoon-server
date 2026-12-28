@@ -211,6 +211,7 @@ var deliveries = map[string]delivery{
 	"greeter_summon_status":  {deliverAnswer, "the answer to this socket's own request, decided in the same moment in the hub: a page that lost its socket asks again (or the act did nothing)", ""},
 	"ground_added":           {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"ground_back":            {deliverSite, "settled in the site's ledger under its op; the page applies it once by op, and what the save has not applied comes back from the site (Ledger.php pending, catchUp on load)", ""},
+	"ground_baby_fed":        {deliverSite, "settled on the server (and consumed in the site's ledger on growth) so two players cannot double-grow a shared ground baby critter (#1986)", ""},
 	"ground_bemoaned":        {deliverSite, "settled in the site's ledger under its op; the page applies it once by op, and what the save has not applied comes back from the site (Ledger.php pending, catchUp on load)", ""},
 	"ground_dropped":         {deliverSite, "settled in the site's ledger under its op; the page applies it once by op, and what the save has not applied comes back from the site (Ledger.php pending, catchUp on load)", ""},
 	"ground_carried":         {deliverSite, "settled in the site's ledger under its op; the page applies it once by op, and what the save has not applied comes back from the site (Ledger.php pending, catchUp on load)", ""},
