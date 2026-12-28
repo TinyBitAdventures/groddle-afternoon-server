@@ -488,6 +488,7 @@ var deliveries = map[string]delivery{
 	"typing":                 {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"verb_done":              {deliverAnswer, "the answer to this socket's own request, decided in the same moment in the hub: a page that lost its socket asks again (or the act did nothing)", ""},
 	"verb_got":               {deliverMoment, "a moment's effect on whoever is there (mood, a buff, a counter), as Glitch gave it to the players present; a dropped socket misses that one", ""},
+	"verb_fx":                {deliverMoment, "a visual street effect (Random Act of Kindness rainbow) broadcast to everyone on the street", ""},
 	"verb_landed":            {deliverMoment, "a moment's effect on whoever is there (mood, a buff, a counter), as Glitch gave it to the players present; a dropped socket misses that one", ""},
 	"web_status":             {deliverAnswer, "the answer to this socket's own request, decided in the same moment in the hub: a page that lost its socket asks again (or the act did nothing)", ""},
 }

@@ -368,6 +368,10 @@ func (m *verbs) land(cl, t *Client, verb, ref string, use map[string]any, block 
 	}
 	m.h.SendLocked(t, got)
 	m.h.SendLocked(cl, done)
+	// W195 (Glitch random_kindness.js:314): show the Random Act of Kindness rainbow to everyone on the street.
+	if verb == "bestow" && cl.Street() != "" {
+		m.h.BroadcastStreetLocked(cl.Street(), map[string]any{"t": "verb_fx", "verb": "bestow", "target": t.ID()}, t.ID())
+	}
 	log.Printf("verbs: %d %s %d on %s (%s)", cl.ID(), verb, t.ID(), cl.Street(), id)
 	return id
 }
