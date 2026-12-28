@@ -371,3 +371,17 @@ func TestCleanNoteText(t *testing.T) {
 		t.Fatalf("cut: %q", got)
 	}
 }
+
+func TestGiftSettledUsesHigherLiveReceiverLevel(t *testing.T) {
+	r := newGiftRig(t)
+	ada, bo := r.together()
+	// Receiver's live connected level is 4, while the site's persisted save lags behind at 2.
+	bo.lvl = 4
+	r.site.answer = giftAnswer{Status: "settled", Level: 2}
+	r.do(ada, map[string]any{"t": "gift_give", "to": 9, "item": map[string]any{"c": "cherry", "n": 1}})
+	r.settle()
+	g := only(t, drain(ada), "gift_given")
+	if g["level"] != float64(4) {
+		t.Fatalf("expected live receiver level 4 over stale save level 2, got %v", g["level"])
+	}
+}

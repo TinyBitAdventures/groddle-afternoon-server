@@ -538,7 +538,13 @@ func (m *gifts) give(cl *Client, frame json.RawMessage) {
 				out["bag"], out["bagKey"] = bagOut, call.Bag.Key
 			}
 			if a.Status == "settled" {
-				out["level"] = a.Level
+				// W201: if the receiver's persisted save lags behind their live level (e.g. mobile save timeout),
+				// use their live connected level so kindly_randomness ("Give to 5 Level 3, 4, or 5 Players") still credits.
+				lvl := a.Level
+				if o := m.h.ClientLocked(to); o != nil && o.Level() > lvl {
+					lvl = o.Level()
+				}
+				out["level"] = lvl
 			}
 			if c := m.h.ClientLocked(from); c != nil {
 				m.h.SendLocked(c, out)
