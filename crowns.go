@@ -870,6 +870,10 @@ func (m *crowns) ready(cl *Client, frame json.RawMessage) {
 	if mt == nil || mt.status != "waiting" || mem.ready || cl.Street() != mt.street {
 		return
 	}
+	if held := m.h.restartHoldLocked(); held != "" { // restart_notice.go
+		m.refuse(cl, "restart", held)
+		return
+	}
 	m.markReady(mt, mem, cl.Name())
 }
 

@@ -568,6 +568,10 @@ func (m *mayhem) ready(cl *Client, frame json.RawMessage) {
 	if rm == nil || rm.status != "waiting" || mem.ready || cl.Street() != rm.street {
 		return
 	}
+	if held := m.h.restartHoldLocked(); held != "" { // restart_notice.go
+		m.refuse(cl, "restart", held)
+		return
+	}
 	m.markReady(rm, mem)
 }
 

@@ -807,6 +807,10 @@ func (m *races) ready(cl *Client, frame json.RawMessage) {
 	if mt == nil || mt.status != "waiting" || mem.ready || cl.Street() != mt.street {
 		return
 	}
+	if held := m.h.restartHoldLocked(); held != "" { // restart_notice.go
+		m.refuse(cl, "restart", held)
+		return
+	}
 	mem.ready = true
 	if mem.autoLeave != nil {
 		mem.autoLeave()
