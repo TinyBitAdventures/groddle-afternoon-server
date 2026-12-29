@@ -173,6 +173,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{OriginPatterns: s.origins})
 	if err != nil {
+		log.Printf("socket accept refused (origin=%q host=%q): %v", r.Header.Get("Origin"), r.Host, err)
 		return
 	}
 	conn.SetReadLimit(maxFrame)
