@@ -39,8 +39,8 @@ func TestTheOtherThreeTreehouseQuartersAreData(t *testing.T) {
 	}
 	m := &quarter{data: d}
 	spots := m.treehouseSpots()
-	if len(spots) != 63 {
-		t.Fatalf("nine blocks of seven: %d", len(spots))
+	if len(spots) != 77 {
+		t.Fatalf("eleven blocks of seven: %d", len(spots))
 	}
 	for street := range newTreehouseBlocks {
 		if !hasSpot(spots, street, 1105) || !hasSpot(spots, street, 1165) {
@@ -60,7 +60,7 @@ func TestALotInANewQuarterSellsOnlineAndDoonWaysOwnersKeepTheirs(t *testing.T) {
 	owner := r.hub.provided["quarter.owner"].(func(string, int) int64)
 	heldOn := r.hub.provided["quarter.heldOn"].(func(string, int64, int) (int, string, int))
 	_, listed, _ := r.m.listing()
-	if len(listed) != 62 || hasSpot(listed, doon.Street, doon.Lot) || !hasSpot(listed, "GTRPP1100BLOCK1", 1125) {
+	if len(listed) != 76 || hasSpot(listed, doon.Street, doon.Lot) || !hasSpot(listed, "GTRPP1100BLOCK1", 1125) {
 		t.Fatalf("every free lot of every quarter: %v", listed)
 	}
 

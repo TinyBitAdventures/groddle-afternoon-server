@@ -200,9 +200,7 @@ func TestTwoPlayersAtOneApartmentDoor(t *testing.T) {
 func TestAFloorKeptForSomethingNewSellsNothing(t *testing.T) {
 	const aptSabudana1 = "GNV6EBBIS2V2JB8"
 	soonStreets := map[string]bool{
-		aptSabudana1:      true, // Sabudana Drama Towers, floor 1 (coffee shop)
-		"GQRAM1100BLOCK1": true, // Alakol Estates, 1100 block (coming soon)
-		"GQRAM2100BLOCK1": true, // Alakol Estates, 2100 block (coming soon)
+		aptSabudana1: true, // Sabudana Drama Towers, floor 1 (coffee shop)
 	}
 	d := parseQuarterData(quartersJSON)
 	for street, b := range d.Streets {
