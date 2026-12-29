@@ -31,6 +31,7 @@ type delivery struct {
 
 // deliveries: every kind the server sends (delivery_test.go).
 var deliveries = map[string]delivery{
+	"badge_news":             {deliverMoment, "a line for whoever is on the street, as Glitch told those present (I820); the badge is the earner's own save, so a line lost to a dropped socket costs nothing", ""},
 	"cracker_waiting":        {deliverAnswer, "the answer to this socket's own Pull: a page that lost its socket lost its own waiting cracker with it (the leave ends the pull)", ""},
 	"cracker_offer":          {deliverStreet, "a cracker waiting on the street; every join on that street is sent it again while it waits (cracker.go joined)", ""},
 	"cracker_grab":           {deliverGame, "the 3167 ms between a click and the pop, to those on the street; the prizes are owed (cracker_toy, cracker_note)", ""},
@@ -387,6 +388,7 @@ var deliveries = map[string]delivery{
 	"presence_up":            {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"presence_you":           {deliverAnswer, "the answer to this socket's own request, decided in the same moment in the hub: a page that lost its socket asks again (or the act did nothing)", ""},
 	"apt_towers":             {deliverStreet, "what every street shows (the apartment towers an admin started, apt_towers.go); the next hello says it again", ""},
+	"restart_notice":         {deliverMoment, "the count to a restart for whoever is on (I823); a socket that drops during it finds the server back, or tries again, as after any restart", ""},
 	"upkeep":                 {deliverStreet, "what every street shows (the cleanup running now, upkeep.go); the next hello says it again", ""},
 	"project_bells":          {deliverAnswer, "the answer to this socket's own switch, or a bell that went off by itself (project_bells.go); project_world says them again on the next sync", ""},
 	"project_built":          {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},

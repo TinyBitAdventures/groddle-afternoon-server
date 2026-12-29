@@ -129,11 +129,11 @@ func TestTwoPlayersSeeAndHearEachOther(t *testing.T) {
 		t.Fatalf("move %v", m)
 	}
 
-	ada.send(map[string]any{"t": "chat", "text": "  hello\n\tthere  "})
-	if s := bo.next("said"); s["text"] != "hello there" || s["name"] != "Ada" {
+	ada.send(map[string]any{"t": "chat", "text": "  hello \n\tthere  "})
+	if s := bo.next("said"); s["text"] != "hello\nthere" || s["name"] != "Ada" {
 		t.Fatalf("chat %v", s)
 	}
-	if s := ada.next("said"); s["text"] != "hello there" {
+	if s := ada.next("said"); s["text"] != "hello\nthere" {
 		t.Fatalf("the speaker hears their own line back, got %v", s)
 	}
 
