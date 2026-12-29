@@ -269,6 +269,10 @@ func (m *projects) released(a *hallAsk, ans hallAnswer) {
 	if hs := m.h.hallSocialOf(); hs != nil {
 		hs.close(a.Job)
 	}
+	// #2037: return any shared stacks left in the released Hall Room back to their droppers.
+	if back, ok := m.h.ProvidedLocked("drops.homeGone").(func(string)); ok {
+		back(hallRoomStreet(a.Job))
+	}
 	m.hallWalkOut(a.Job)
 	m.save()
 	log.Printf("group hall %s released: the lot is free (upgrades %v)", a.Job, ups)

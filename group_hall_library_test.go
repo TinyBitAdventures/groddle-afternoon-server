@@ -102,14 +102,23 @@ func TestHallLibraryRoomIsTheMembersOnly(t *testing.T) {
 	if got := hallErrors(drain(bo), "hall_members"); len(got) != 1 || got[0] != "Only members of Ada Pals can read in its Library." || bo.Street() != hsLot {
 		t.Fatalf("a non-member: %v on %s", got, bo.Street())
 	}
-	// An open house opens the Hall Room, not the Library (I446 is not built).
+	// An open house lets a visitor tour the Library, and closing it walks them out (while members stay).
 	r.service(hallOpenService, map[string]any{"group": hsGroup, "job": hsJob, "name": "Ada Pals", "until": r.now.Add(3600_000_000_000).UnixMilli(), "by": "Ada"})
 	drain(bo)
 	r.do(bo, map[string]any{"t": "join", "street": hsLib})
-	if bo.Street() == hsLib {
-		t.Fatal("the open house let a visitor into the Library")
+	if bo.Street() != hsLib {
+		t.Fatalf("the open house should let a visitor into the Library: on %s", bo.Street())
 	}
 	drain(bo)
+	drain(ada)
+	r.service(hallOpenService, map[string]any{"group": hsGroup, "job": hsJob, "name": "Ada Pals", "until": 0, "by": "Ada"})
+	if got := kinds(drain(bo), "hall_out"); len(got) != 1 || bo.Street() == hsLib {
+		t.Fatalf("closing open house should walk visitor out of the Library: %v on %s", got, bo.Street())
+	}
+	if ada.Street() != hsLib {
+		t.Fatalf("member should stay in the Library when open house closes: on %s", ada.Street())
+	}
+	drain(ada)
 	// Ada leaves the group: walked out of the Library.
 	r.lists[hsMember] = map[int64]bool{}
 	r.hub.mu.Lock()

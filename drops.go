@@ -338,9 +338,15 @@ func houseAtticStack(street string, x, y float64) bool {
 	return owner > 0 && x >= 0 && y >= houseAtticTop && y < houseAtticBottom
 }
 
+// dropHallClub is whether street is a Group Hall Room (HALLCLUB_<job>; #2037 Austin Option A).
+func dropHallClub(street string) bool {
+	job, ok := strings.CutPrefix(street, hallClubPrefix)
+	return ok && hallClubIDRe.MatchString(job)
+}
+
 // dropSiteStreet is a street as the site is told it.
 func dropSiteStreet(street string) string {
-	if dropHomeOwner(street) > 0 {
+	if dropHomeOwner(street) > 0 || dropHallClub(street) {
 		return strings.ReplaceAll(street, "_", "-")
 	}
 	return street
@@ -348,7 +354,7 @@ func dropSiteStreet(street string) string {
 
 // dropStreetFromSite is a street the site names, as players join it.
 func dropStreetFromSite(street string) string {
-	if home := strings.ReplaceAll(street, "-", "_"); home != street && dropHomeOwner(home) > 0 {
+	if home := strings.ReplaceAll(street, "-", "_"); home != street && (dropHomeOwner(home) > 0 || dropHallClub(home)) {
 		return home
 	}
 	return street
@@ -798,9 +804,11 @@ func (m *drops) eatFrame(cl *Client, raw json.RawMessage) {
 	})
 }
 
-// dropShared: a public street (follow.go's rule for a private place) or a player's home street,
-// house or Tower floor, where drops are everyone's.
-func dropShared(street string) bool { return !followPrivate(street) || dropHomeOwner(street) > 0 }
+// dropShared: a public street (follow.go's rule for a private place), a player's home street,
+// house or Tower floor, or a Group Hall Room (HALLCLUB_<job>, #2037), where drops are everyone's.
+func dropShared(street string) bool {
+	return !followPrivate(street) || dropHomeOwner(street) > 0 || dropHallClub(street)
+}
 
 // load asks the site for every stack on the ground, again until it answers.
 func (m *drops) load() {
@@ -882,7 +890,7 @@ func (m *drops) stateMsg(street string) map[string]any {
 	}
 	// #891: notes lie here with their words (drops_notes.go); a game that does not see this keeps its own.
 	// "presents": a wrapped Gift Box goes down for everyone here (a game asks before it sends one).
-	return map[string]any{"t": "ground_state", "street": street, "stacks": list, "notes": true, "presents": dropHomeOwner(street) == 0}
+	return map[string]any{"t": "ground_state", "street": street, "stacks": list, "notes": true, "presents": dropHomeOwner(street) == 0 && !dropHallClub(street)}
 }
 
 func (m *drops) sendState(cl *Client) {
@@ -1001,7 +1009,7 @@ func (m *drops) dropFrame(cl *Client, frame json.RawMessage) {
 	var box []tradeItem
 	switch {
 	case present:
-		if dropHomeOwner(street) > 0 || msg.Float {
+		if dropHomeOwner(street) > 0 || dropHallClub(street) || msg.Float {
 			m.refuseDrop(cl, ref, "private", dropTextPrivate)
 			return
 		}
@@ -1094,10 +1102,15 @@ func (m *drops) dropFrame(cl *Client, frame json.RawMessage) {
 		// The owner in their own house or Tower sets it anywhere there (Decoration Mode: takeable_drop takes
 		// msg.drop_x and drop_y as they come, takeable.js 166-172).
 		anywhere := dropIndoors(street) && dropHomeOwner(street) == cl.ID()
+		placeReach := dropPlaceNear
+		if dropHallClub(street) {
+			// #2037: Group Hall Room tabletop placement allows placing within normal verb reach (800 px).
+			placeReach = dropReach
+		}
 		if msg.X != nil && msg.Y != nil && !math.IsNaN(*msg.X) && !math.IsNaN(*msg.Y) && math.Abs(*msg.X) <= 1e6 && math.Abs(*msg.Y) <= 1e6 {
 			mx, my := *msg.X, *msg.Y
 			if anywhere || cl.NearRecentPos(m.h.Now(), posHistWindow, func(rx, ry float64) bool {
-				return math.Hypot(mx-rx, my-ry) <= dropPlaceNear && dropFloatAt(cls, rx, ry, mx, my)
+				return math.Hypot(mx-rx, my-ry) <= placeReach && dropFloatAt(cls, rx, ry, mx, my)
 			}) {
 				x, y = mx, my
 			}
@@ -1693,11 +1706,11 @@ func (m *drops) takenItem(s *groundStack, site *tradeItem) tradeItem {
 	return it
 }
 
-// homeGone: the home behind street was given up (homes.go homeGone, after the site's release). Everything on its
+// homeGone: the home (or released Group Hall Room, #2037) behind street was given up. Everything on its
 // floor goes back to whoever dropped it, once each through the site's take, a few at a time (sendBack); one someone is
 // taking, or that the site does not answer for, is asked again by the sweep.
 func (m *drops) homeGone(street string) {
-	if owner, _, _ := homeRoomOf(street); owner == 0 {
+	if owner, _, _ := homeRoomOf(street); owner == 0 && !dropHallClub(street) {
 		return
 	}
 	back := []*groundStack{}

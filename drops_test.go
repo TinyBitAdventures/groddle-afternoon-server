@@ -1644,3 +1644,59 @@ func TestNudgeryFloatDropReloadAndSkillRefusal(t *testing.T) {
 		t.Fatalf("refused drop must not increase float count, got %d", r.m.nudgeryFloatCount("HOUSE_7"))
 	}
 }
+
+// #2037 (Austin Option A): Group Hall Rooms (HALLCLUB_<job>) share drops for members and Open House
+// visitors, keep tabletop (x, y) coordinates within verb reach, translate HALLCLUB_<job> <-> HALLCLUB-<job>
+// for LedgerDrop, and return stacks to droppers when a hall is released via homeGone.
+func TestGroupHallRoomSharedDropsAndTabletopPlacement(t *testing.T) {
+	if !dropShared("HALLCLUB_692") || dropShared("HALLLIB_692") {
+		t.Fatalf("dropShared HALLCLUB_692=%v HALLLIB_692=%v", dropShared("HALLCLUB_692"), dropShared("HALLLIB_692"))
+	}
+	if got := dropSiteStreet("HALLCLUB_692"); got != "HALLCLUB-692" {
+		t.Fatalf("dropSiteStreet: got %q", got)
+	}
+	if got := dropStreetFromSite("HALLCLUB-692"); got != "HALLCLUB_692" {
+		t.Fatalf("dropStreetFromSite: got %q", got)
+	}
+
+	r := newDropRig(t)
+	ada := r.connect(7, "Ada")
+	bo := r.connect(8, "Bo")
+	r.at(ada, "HALLCLUB_692", 300, 620)
+	r.at(bo, "HALLCLUB_692", 750, 620)
+	drain(ada)
+	drain(bo)
+
+	// Ada drops food on a Hall Table 400 px away (within 800 px verb reach) at tabletop height y=536.
+	r.do(ada, map[string]any{"t": "ground_drop", "ref": "tbl1", "item": map[string]any{"c": "apple", "n": 3}, "x": 700.0, "y": 536.0})
+	r.settle()
+	got := pick(t, drain(ada), "ground_dropped")
+	if got["status"] != "settled" {
+		t.Fatalf("HALLCLUB_692 drop refused: %v", got)
+	}
+	if len(r.site.drops) != 1 || r.site.drops[0].Street != "HALLCLUB-692" || r.site.drops[0].X != 700 || r.site.drops[0].Y != 536 {
+		t.Fatalf("site drop call mismatch: %+v", r.site.drops)
+	}
+	added := pick(t, drain(bo), "ground_added")
+	stack, _ := added["stack"].(map[string]any)
+	if stack["x"] != 700.0 || stack["y"] != 536.0 || stack["c"] != "apple" {
+		t.Fatalf("Bo saw wrong tabletop stack: %v", added)
+	}
+
+	// Bo (not Ada, and Ada is >100 px away) picks up from the table live.
+	id, _ := stack["id"].(string)
+	r.do(bo, map[string]any{"t": "ground_pickup", "id": id, "n": 1})
+	r.settle()
+	taken := pick(t, drain(bo), "ground_taken")
+	if taken["status"] != "settled" {
+		t.Fatalf("Bo pickup from Hall Table refused: %v", taken)
+	}
+
+	// Releasing the hall returns the remaining stack on HALLCLUB_692 back to Ada.
+	r.m.homeGone("HALLCLUB_692")
+	r.settle()
+	back := pick(t, drain(ada), "ground_back")
+	if back["id"] != id {
+		t.Fatalf("expected ground_back for %s on hall release, got %v", id, back)
+	}
+}

@@ -415,7 +415,7 @@ func (m *hallSocial) close(job string) {
 	if r != nil && r.Hall != nil && r.Hall.Owned {
 		group = r.Hall.Group.ID
 	}
-	streets := []string{hallRoomStreet(job)}
+	streets := []string{hallRoomStreet(job), hallLibStreet(job)}
 	if len(t.Street) > 1 {
 		streets = append(streets, "G"+t.Street[1:], "L"+t.Street[1:])
 	}

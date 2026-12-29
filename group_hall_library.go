@@ -14,11 +14,13 @@ import "strings"
 // upgrade (group_hall_upgrades.go).
 //
 // Once it is built, its reading room HALLLIB_<job> takes the hall's members
-// only (pols_canEnter, locations/inc_pols.js 286-349): an open house opens the
-// Hall Room, not the Library (opening it to visitors is I446, not built). Its
-// shelves are the site's (HallLibrary.php); a shelving, a taking out or a bay
-// named there is told to the room and the hall street as hall_note kind
-// "library" ({"t":"hall_library","job"}), so everyone there sees it.
+// (pols_canEnter, locations/inc_pols.js 286-349), and during an open house
+// lets visitors in to tour and read shelved books in read-only mode (Austin
+// 2026-12-28 Option A; shelving, taking out, bay naming and decorating stay
+// members-only on the site). Its shelves are the site's (HallLibrary.php); a
+// shelving, a taking out or a bay named there is told to the room and the hall
+// street as hall_note kind "library" ({"t":"hall_library","job"}), so everyone
+// there sees it.
 
 const (
 	hallLibPrefix       = "HALLLIB_"
@@ -37,8 +39,8 @@ func (m *projects) libraryBuilt(job string) bool {
 	return r != nil && r.Done > 0
 }
 
-// libraryRefusal is why cl may not be in hall job's Library now ("" when they may): the hall owned by a
-// group they are in, its Library built. An open house does not count (the hub lock held).
+// libraryRefusal is why cl may not be in hall job's Library now ("" when they may): the hall owned, its
+// Library built, and cl is a member of its group or the hall is hosting an open house (the hub lock held).
 func (m *projects) libraryRefusal(cl *Client, job string) string {
 	r := m.st.Jobs[job]
 	if t, ok := m.t.Jobs[job]; !ok || t.Kind != "hall" || r == nil || r.Hall == nil || !r.Hall.Owned || hallShut(hallLibStreet(job), job) {
@@ -50,7 +52,7 @@ func (m *projects) libraryRefusal(cl *Client, job string) string {
 	if !m.libraryBuilt(job) {
 		return hallTextNoLibrary
 	}
-	if !m.hallMember(cl.ID(), r.Hall.Group.ID) {
+	if !m.hallOpenNow(job) && !m.hallMember(cl.ID(), r.Hall.Group.ID) {
 		return hallTextLibMembersA + r.Hall.Group.shown() + hallTextLibMembersB
 	}
 	return ""
