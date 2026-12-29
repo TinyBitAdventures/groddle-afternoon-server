@@ -245,6 +245,7 @@ const (
 	dropTextSoulbound   = "This item is locked to you and can't be dropped."                                 // takeable.js:118
 	dropTextCant        = "That can't be dropped for others to find."                                        // ours: the ledger does not carry it
 	dropTextPrivate     = "Only a drop on a public street or at someone's home is shared."                   // ours
+	dropTextStore       = "Only the owner can keep things there, so it stays in your pack."                  // ours (I883)
 	dropTextFull        = "This street can't hold any more dropped things."                                  // ours
 	dropTextShort       = "You don't have enough of that item."                                              // inc_trading.js:456
 	dropTextBusy        = "Wait a moment, you are still dropping something."                                 // ours
@@ -336,6 +337,28 @@ const (
 func houseAtticStack(street string, x, y float64) bool {
 	owner, _ := houseFloorOwner(street)
 	return owner > 0 && x >= 0 && y >= houseAtticTop && y < houseAtticBottom
+}
+
+// I883 (ours, Austin 2026-12-29: "a place to keep things under the Treehouse deck", an attic's rule): the shelf
+// under a treehouse's deck (TREE_<owner>[_<room>], hanging or Ground) is at y 823, x 424 to 1180, the deck's own
+// stacks at 640 at most and the yard's floor left of x 390. What an old save or drop has far down under the room
+// (y 1260, #1163) is not in it: the game still draws that on the deck. Matches js/treehouse-store.js
+// TREEHOUSE_STORE_BAND.
+const (
+	treehouseStoreLeft   = 390.0
+	treehouseStoreTop    = 660.0
+	treehouseStoreBottom = 840.0
+)
+
+func treehouseStoreStack(street string, x, y float64) bool {
+	owner, kind, _ := homeRoomOf(street)
+	return owner > 0 && kind == placeTreehouse && x >= treehouseStoreLeft && y >= treehouseStoreTop && y < treehouseStoreBottom
+}
+
+// ownerOnlyStack is whether a stack lies where only the home's owner may pick it up: a house's attic (#1136) or a
+// treehouse's store (I883).
+func ownerOnlyStack(street string, x, y float64) bool {
+	return houseAtticStack(street, x, y) || treehouseStoreStack(street, x, y)
 }
 
 // dropHallClub is whether street is a Group Hall Room (HALLCLUB_<job>; #2037 Austin Option A).
@@ -1118,6 +1141,11 @@ func (m *drops) dropFrame(cl *Client, frame json.RawMessage) {
 	}
 	// On a home street the stack is kept from the house (the header, "A home street").
 	x -= ox
+	// I883: a visitor leaves nothing in a treehouse's store, where they could not take it back.
+	if treehouseStoreStack(street, x, y) && cl.ID() != dropHomeOwner(street) {
+		m.refuseDrop(cl, ref, "store", dropTextStore)
+		return
+	}
 	call := dropCall{Op: "drop-" + m.newID(), ID: cl.ID(), Street: dropSiteStreet(street), X: int(math.Round(x)), Y: int(math.Round(y)), Float: floated, Item: it, Box: box}
 	if present && giftRefRe.MatchString(msg.BoxRef) {
 		call.Ref = msg.BoxRef
@@ -1463,8 +1491,8 @@ func (m *drops) pickupFrame(cl *Client, frame json.RawMessage) {
 		m.refusePick(cl, s.ID, "old", pickTextOldGame)
 		return
 	}
-	// #1136: stacks in a house's attic are owner-only, like furniture (Austin 2026-12-10).
-	if houseAtticStack(s.Street, s.X, s.Y) && cl.ID() != dropHomeOwner(s.Street) {
+	// #1136, I883: stacks in a house's attic and a treehouse's store are owner-only, like furniture (Austin 2026-12-10, 12-29).
+	if ownerOnlyStack(s.Street, s.X, s.Y) && cl.ID() != dropHomeOwner(s.Street) {
 		m.refusePick(cl, s.ID, "locked", pickTextLocked)
 		return
 	}
