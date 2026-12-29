@@ -60,7 +60,7 @@ package main
 // block the sender when they come back. Lines are given to a player only once
 // their game has sent its buddy list (so their blocks are known first).
 //
-// The text is a chat line (cleanChat: one trimmed line, at most maxChat
+// The text is a chat message (cleanChatLines: at most eight trimmed lines and maxChat
 // characters, no control characters), markup taken out (stripMarkup: the
 // client draws text, never HTML, but a line is kept and shown on other
 // screens), and through the word filter (wordfilter.go) before it is kept or
@@ -493,7 +493,7 @@ func (m *ims) send(cl *Client, frame json.RawMessage) {
 // sendAs is an IM from a player, said in their game (send) or on the website (web.go web_im): the
 // refusal's reason and words, or "" once it went. Delivery is deliver's.
 func (m *ims) sendAs(from int64, name string, to int64, raw string, parent int64) (reason, message string) {
-	text := strings.TrimSpace(cleanChat(stripMarkup(cleanChat(raw))))
+	text := strings.TrimSpace(cleanChatLines(stripMarkup(cleanChatLines(raw))))
 	if text == "" || to <= 0 || parent < 0 {
 		return "bad", "Write something first."
 	}

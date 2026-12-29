@@ -56,7 +56,7 @@ func chatEditService(h *Hub, body []byte) (int, any) {
 	if json.Unmarshal(body, &c) != nil || c.Lid <= 0 || c.By <= 0 || c.Parent < 0 || c.At < 0 || c.PrevAt < 0 || c.Edited < 0 {
 		return http.StatusBadRequest, map[string]string{"status": "bad"}
 	}
-	rawText := cleanChat(c.Text)
+	rawText := cleanChatLines(c.Text)
 	if rawText == "" {
 		return http.StatusBadRequest, map[string]string{"status": "bad"}
 	}

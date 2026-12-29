@@ -44,7 +44,7 @@ func imEditService(h *Hub, body []byte) (int, any) {
 	if json.Unmarshal(body, &c) != nil || c.From <= 0 || c.To <= 0 || c.From == c.To || c.Line <= 0 || c.Parent < 0 || c.At < 0 || c.PrevAt < 0 || c.Edited < 0 {
 		return http.StatusBadRequest, map[string]string{"status": "bad"}
 	}
-	rawText := strings.TrimSpace(cleanChat(stripMarkup(cleanChat(c.Text))))
+	rawText := strings.TrimSpace(cleanChatLines(stripMarkup(cleanChatLines(c.Text))))
 	if rawText == "" {
 		return http.StatusBadRequest, map[string]string{"status": "bad"}
 	}

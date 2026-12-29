@@ -1,0 +1,13 @@
+[
+  { "name": "one line stays one", "in": "  hello   there ", "out": "hello there" },
+  { "name": "nothing", "in": " \n\t\r\n ", "out": "" },
+  { "name": "a poem keeps its lines", "in": "Roses are red,\npiggies are pink.", "out": "Roses are red,\npiggies are pink." },
+  { "name": "a Windows paste", "in": "one\r\ntwo\r\n", "out": "one\ntwo" },
+  { "name": "an old Mac paste", "in": "one\rtwo", "out": "one\ntwo" },
+  { "name": "empty lines are dropped", "in": "one\n\n   \n\ntwo", "out": "one\ntwo" },
+  { "name": "each line is trimmed", "in": "one  \n   two\tthree", "out": "one\ntwo three" },
+  { "name": "the page's own separators", "in": "one\u2028two\u2029three\u0085four", "out": "one\ntwo\nthree\nfour" },
+  { "name": "eight lines", "in": "1\n2\n3\n4\n5\n6\n7\n8", "out": "1\n2\n3\n4\n5\n6\n7\n8" },
+  { "name": "a ninth joins the eighth", "in": "1\n2\n3\n4\n5\n6\n7\n8\n\n9\n10", "out": "1\n2\n3\n4\n5\n6\n7\n8 9 10" },
+  { "name": "other scripts and emoji", "in": "caf\u00e9 \u5c71\n\ud83c\udf38 fin", "out": "caf\u00e9 \u5c71\n\ud83c\udf38 fin" }
+]

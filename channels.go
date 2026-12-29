@@ -736,7 +736,7 @@ func (m *channels) say(cl *Client, frame json.RawMessage) {
 	if !ok {
 		return
 	}
-	m.sayText(cl, ch, cleanChat(raw))
+	m.sayText(cl, ch, cleanChatLines(raw))
 }
 
 // sayText is chat_send (group.js:1054-1078) with cleaned text; true when the line was said.

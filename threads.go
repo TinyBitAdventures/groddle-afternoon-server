@@ -226,7 +226,7 @@ func (m *threads) say(cl *Client, frame json.RawMessage) {
 	if !ok || m.channels() == nil {
 		return
 	}
-	text := cleanChat(raw)
+	text := cleanChatLines(raw)
 	if text == "" {
 		return
 	}

@@ -65,7 +65,7 @@ func webSayService(h *Hub, body []byte) (int, any) {
 	if c.Player <= 0 || c.Parent < 0 || len(c.Groups) > chanMaxGroups || (c.Channel != "global" && c.Channel != "help" && c.Channel != "trade" && !group) {
 		return http.StatusBadRequest, map[string]string{"status": "bad"}
 	}
-	text := cleanChat(c.Text)
+	text := cleanChatLines(c.Text)
 	if text == "" {
 		return http.StatusBadRequest, map[string]string{"status": "bad"}
 	}

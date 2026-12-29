@@ -625,7 +625,7 @@ func (m *parties) chatLine(cl *Client, frame json.RawMessage) {
 	if json.Unmarshal(frame, &msg) != nil {
 		return
 	}
-	text := cleanChat(msg.Text)
+	text := cleanChatLines(msg.Text)
 	if text == "" {
 		return
 	}
