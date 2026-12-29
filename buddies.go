@@ -114,6 +114,7 @@ type buddies struct {
 	watch     map[int64]*buddyWatch
 	forcedIgn map[int64]map[int64]bool // blocks pushed via buddy_block when owner has no active watch (cleared on fresh buddies_watch)
 	live      map[int64]string         // told online, and the street last told
+	afk       map[int64]bool           // player's current AFK state (from quoins.go quoin_status)
 	away      map[int64]func() bool
 	settle    map[int64]func() bool
 	spent     *proofJournal // proofs used until they expire (proofs.go: kept across a restart)
@@ -139,7 +140,7 @@ func newBuddies(h *Hub) Module {
 		secret, _ = readSecret(path)
 	}
 	return &buddies{h: h, secret: secret, watch: map[int64]*buddyWatch{}, forcedIgn: map[int64]map[int64]bool{}, live: map[int64]string{},
-		away: map[int64]func() bool{}, settle: map[int64]func() bool{}, spent: sharedProofs(), rates: map[string]*bucket{},
+		afk: map[int64]bool{}, away: map[int64]func() bool{}, settle: map[int64]func() bool{}, spent: sharedProofs(), rates: map[string]*bucket{},
 		said: map[int64]*buddySaid{}}
 }
 
@@ -157,6 +158,8 @@ func (m *buddies) Register(r *Registry) {
 	r.Provide("buddies.self", m) // web.go checks a web socket's list with verify
 	// presence.go: "Appear offline" switched on or off: the buddies hear it as offline or online.
 	r.Provide("buddies.visibility", m.visibility)
+	// quoins.go: AFK toggled via /afk or auto-snooze: tell watchers quietly via buddy_moved.
+	r.Provide("buddies.afk", m.setAFK)
 }
 
 // —— Tokens ——
@@ -399,8 +402,30 @@ func (m *buddies) presence(t string, cl *Client, street string) map[string]any {
 	msg := map[string]any{"t": t, "id": cl.ID(), "name": cl.Name()}
 	if t != "buddy_offline" {
 		msg["street"] = street
+		if m.afk[cl.ID()] {
+			msg["afk"] = true
+		}
 	}
 	return msg
+}
+
+// setAFK updates id's AFK state (from quoins.go quoin_status) and tells watchers via buddy_moved.
+func (m *buddies) setAFK(cl *Client, away bool) {
+	if cl == nil {
+		return
+	}
+	id := cl.ID()
+	if m.afk[id] == away {
+		return
+	}
+	if away {
+		m.afk[id] = true
+	} else {
+		delete(m.afk, id)
+	}
+	if street, on := m.live[id]; on {
+		m.tellWatchers(id, m.presence("buddy_moved", cl, street), nil)
+	}
 }
 
 func (m *buddies) allow(kind string, cl *Client, burst float64, every time.Duration) bool {
@@ -495,7 +520,11 @@ func (m *buddies) watchMsg(cl *Client, frame json.RawMessage) {
 		if _, on := m.live[o]; !on || ocl == nil || !m.tellable(id, o) {
 			continue
 		}
-		online = append(online, map[string]any{"id": o, "name": ocl.Name(), "street": m.live[o]})
+		row := map[string]any{"id": o, "name": ocl.Name(), "street": m.live[o]}
+		if m.afk[o] {
+			row["afk"] = true
+		}
+		online = append(online, row)
 	}
 	m.send(id, map[string]any{"t": "buddies_status", "online": online})
 	// presence.go: blocks and buddies may have changed who sees whom.
@@ -622,6 +651,7 @@ func (m *buddies) disconnected(cl *Client) {
 		msg := m.aloud(map[string]any{"t": "buddy_offline", "id": id, "name": name}, loud)
 		m.tellWatchers(id, msg, nil)
 		delete(m.live, id)
+		delete(m.afk, id)
 		delete(m.watch, id)
 		m.forget(id)
 	})

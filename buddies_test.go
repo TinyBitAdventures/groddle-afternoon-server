@@ -519,3 +519,51 @@ func TestAPartyMemberWhoBlocksTheSpeakerIsNotSentTheirLines(t *testing.T) {
 		t.Fatalf("after the un-block Ada heard %s", got)
 	}
 }
+
+func TestBuddyAFKPresenceFromQuoinStatus(t *testing.T) {
+	r := &buddyRig{t: t, now: time.Unix(1_700_000_000, 0)}
+	saved := modules
+	savedSecret := buddySecretForTest
+	buddySecretForTest = buddyTestSecret
+	modules = []moduleFactory{
+		func(h *Hub) Module { r.m = newBuddies(h).(*buddies); return r.m },
+		newQuoins,
+	}
+	r.hub = NewHub(func() time.Time { return r.now })
+	modules = saved
+	buddySecretForTest = savedSecret
+	r.hub.afterFunc = func(d time.Duration, fn func()) func() bool { return func() bool { return true } }
+	ada := r.connect(1, "Ada")
+	bo := r.connect(2, "Bo")
+	r.join(ada, "GA1")
+	r.join(bo, "GA2")
+	r.watch(ada, []int64{2}, nil, nil)
+	r.watch(bo, []int64{1}, nil, nil)
+	drain(ada)
+	drain(bo)
+
+	// Bo goes AFK via quoin_status: Ada hears a buddy_moved with afk: true.
+	r.do(bo, map[string]any{"t": "quoin_status", "afk": true, "following": false, "mult": 1})
+	got := only(t, drain(ada), "buddy_moved")
+	if got["id"] != float64(2) || got["street"] != "GA2" || got["afk"] != true {
+		t.Fatalf("expected buddy_moved afk=true, got %v", got)
+	}
+	// Duplicate AFK status does not spam watchers.
+	r.do(bo, map[string]any{"t": "quoin_status", "afk": true, "following": false, "mult": 1})
+	if f := drain(ada); len(f) != 0 {
+		t.Fatalf("duplicate afk sent %v", f)
+	}
+	// A fresh buddies_watch reports afk: true in buddies_status.
+	r.watch(ada, []int64{2}, nil, nil)
+	st := only(t, drain(ada), "buddies_status")
+	rows := st["online"].([]any)
+	if len(rows) != 1 || rows[0].(map[string]any)["afk"] != true {
+		t.Fatalf("expected afk=true in buddies_status, got %v", st)
+	}
+	// Bo wakes up: Ada hears buddy_moved without afk.
+	r.do(bo, map[string]any{"t": "quoin_status", "afk": false, "following": false, "mult": 1})
+	back := only(t, drain(ada), "buddy_moved")
+	if back["id"] != float64(2) || back["afk"] == true {
+		t.Fatalf("expected afk cleared, got %v", back)
+	}
+}

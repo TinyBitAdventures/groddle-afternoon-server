@@ -390,8 +390,14 @@ func (m *quoinsModule) setStatus(cl *Client, frame json.RawMessage) {
 	if st.statuses > statusPerSec {
 		return
 	}
+	wasAFK := st.afk
 	st.afk, st.following, st.heard = msg.AFK, msg.Following, now
 	st.mult = math.Min(cleanMult(msg.Mult), quoinMultCeiling(cl.Level()))
+	if wasAFK != st.afk {
+		if fn, ok := m.h.ProvidedLocked("buddies.afk").(func(*Client, bool)); ok {
+			fn(cl, st.afk)
+		}
+	}
 	if !st.afk {
 		if fn, ok := m.h.ProvidedLocked("rook.recount").(func(string)); ok {
 			fn(cl.Street()) // they may be back from away
