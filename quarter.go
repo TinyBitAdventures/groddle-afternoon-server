@@ -141,12 +141,19 @@ type quarterBlockData struct {
 	// Soon: a floor kept for something new (Austin 2026-12-12: Sabudana Drama Towers' floor 1, a coffee shop to
 	// come; the game's js/quarter.js apartmentQuarter `soon`). Its doors stay, none is for sale: closedBlock.
 	Soon bool `json:"soon,omitempty"`
+	// Waiting: a street that is not open yet (waiting.go). Never kept from this server's own data.
+	Waiting bool `json:"waiting,omitempty"`
 }
 
 func parseQuarterData(raw []byte) quarterData {
 	var d quarterData
 	if err := json.Unmarshal(raw, &d); err != nil || len(d.Streets) == 0 {
 		panic(fmt.Sprintf("realtime: data/quarters.json: %v", err))
+	}
+	for tsid, b := range d.Streets {
+		if b.Waiting {
+			delete(d.Streets, tsid)
+		}
 	}
 	return d
 }
@@ -268,7 +275,7 @@ type quarter struct {
 }
 
 func newQuarter(h *Hub) Module {
-	m := &quarter{h: h, data: parseQuarterData(quartersJSON), spawn: func(fn func()) { go fn() },
+	m := &quarter{h: h, data: withWaitingBlocks(parseQuarterData(quartersJSON), waitingHomes), spawn: func(fn func()) { go fn() },
 		lots: map[string]map[int]*quarterHold{}, byOwner: map[int64][]quarterHolding{}, asking: map[int64]string{}, claiming: map[string]int64{}, rates: map[int64]*bucket{},
 		newID: func() string {
 			b := make([]byte, 8)

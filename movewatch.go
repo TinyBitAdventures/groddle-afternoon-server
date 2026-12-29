@@ -107,7 +107,7 @@ func parseEntries(b []byte) map[string][][2]float64 {
 
 func (h *Hub) moves() *moveBook {
 	if h.moveBook == nil {
-		h.moveBook = &moveBook{entries: parseEntries(entriesJSON), seen: map[int64]seenAt{}, notes: map[moveKey]*moveNote{}}
+		h.moveBook = &moveBook{entries: withWaitingEntries(parseEntries(entriesJSON), waitingHomes), seen: map[int64]seenAt{}, notes: map[moveKey]*moveNote{}}
 	}
 	return h.moveBook
 }
