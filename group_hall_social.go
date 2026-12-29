@@ -115,8 +115,9 @@ type hallCabinetCall struct {
 	Group int64  `json:"group"`
 	Kind  string `json:"kind"`
 	Slot  *int64 `json:"slot"`
-	Class string `json:"class"`
-	N     int64  `json:"n"`
+	To    *int64 `json:"to,omitempty"`
+	Class string `json:"class,omitempty"`
+	N     int64  `json:"n,omitempty"`
 }
 
 type hallSdbCall struct {
@@ -609,6 +610,7 @@ func (m *hallSocial) move(cl *Client, frame json.RawMessage) {
 		Op    string `json:"op"`
 		Kind  string `json:"kind"`
 		Slot  *int64 `json:"slot"`
+		To    *int64 `json:"to"`
 		Class string `json:"class"`
 		N     int64  `json:"n"`
 	}
@@ -617,7 +619,9 @@ func (m *hallSocial) move(cl *Client, frame json.RawMessage) {
 	refuse := func(why, text string) {
 		m.h.SendLocked(cl, map[string]any{"t": "hall_cabinet_moved", "group": msg.Group, "op": op, "status": "refused", "why": why, "text": text})
 	}
-	if msg.Group <= 0 || !hallCabOpRe.MatchString(op) || (msg.Kind != "take" && msg.Kind != "put") || !boxClsRe.MatchString(msg.Class) || msg.N <= 0 || msg.N > cabinetMoveMax || (msg.Slot != nil && (*msg.Slot < 0 || *msg.Slot > 255)) {
+	validMove := msg.Kind == "move" && msg.Slot != nil && msg.To != nil && *msg.Slot >= 0 && *msg.Slot <= 255 && *msg.To >= 0 && *msg.To <= 255 && *msg.Slot != *msg.To
+	validTakePut := (msg.Kind == "take" || msg.Kind == "put") && boxClsRe.MatchString(msg.Class) && msg.N > 0 && msg.N <= cabinetMoveMax && (msg.Slot == nil || (*msg.Slot >= 0 && *msg.Slot <= 255))
+	if msg.Group <= 0 || !hallCabOpRe.MatchString(op) || (!validMove && !validTakePut) {
 		refuse("bad", hallTextBad)
 		return
 	}
@@ -644,7 +648,7 @@ func (m *hallSocial) move(cl *Client, frame json.RawMessage) {
 	}
 	m.busy[op] = actor
 	site := m.site
-	call := hallCabinetCall{Op: op, Actor: actor, Group: msg.Group, Kind: msg.Kind, Slot: msg.Slot, Class: msg.Class, N: msg.N}
+	call := hallCabinetCall{Op: op, Actor: actor, Group: msg.Group, Kind: msg.Kind, Slot: msg.Slot, To: msg.To, Class: msg.Class, N: msg.N}
 	m.spawn(func() {
 		a := site.hallCabinet(call)
 		m.h.After(0, func() { m.moved(call, job, a) })
@@ -678,7 +682,9 @@ func (m *hallSocial) moved(c hallCabinetCall, job string, a hallStoreAnswer) {
 		return
 	}
 	log.Printf("hall: %d %s %d %s, group %d's cabinet (%s)", c.Actor, a.Kind, a.N, a.Class, c.Group, c.Op)
-	m.note(c.Group, a.Note)
+	if a.Note != "" {
+		m.note(c.Group, a.Note)
+	}
 	changed := map[string]any{"t": "hall_cabinet", "job": job, "group": c.Group}
 	if len(a.Contents) > 0 {
 		changed["contents"] = a.Contents
