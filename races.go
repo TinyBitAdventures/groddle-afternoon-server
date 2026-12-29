@@ -341,6 +341,11 @@ func (m *races) Register(r *Registry) {
 	r.Handle("race_grab", m.grab)
 	r.Handle("race_finish", m.finish)
 	r.Handle("race_leave", m.leave)
+	r.OnRestart(func() {
+		for from := range m.invites { // the ones that would start in the notice too
+			m.withdraw(from, restartOffText)
+		}
+	})
 	r.Handle("race_pending", m.pending)
 	r.Handle("race_bait", m.hogBait)
 	r.Handle("race_pig", m.hogPig)
@@ -515,6 +520,8 @@ func (m *races) challengeBlock(cl *Client, street string) (string, string) {
 	switch {
 	case !cl.Online():
 		return "gone", ""
+	case m.h.restartHoldLocked() != "":
+		return "restart", restartHoldText
 	case m.busy(cl.ID()):
 		return "busy", "You are already racing!"
 	case inNaraka(street):

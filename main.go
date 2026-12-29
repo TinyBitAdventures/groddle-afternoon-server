@@ -90,6 +90,16 @@ func main() {
 	srv := NewServer(NewTickets(secret, nil), NewHub(nil), splitList(*origins))
 	httpServer := &http.Server{Addr: *addr, Handler: srv, ReadHeaderTimeout: 10 * time.Second}
 
+	// restart_notice.go: the deploy says a restart is coming. Before the server listens, so that one that
+	// answers /healthz never dies of the signal.
+	notice := make(chan os.Signal, 1)
+	signal.Notify(notice, syscall.SIGUSR1)
+	go func() {
+		for range notice {
+			srv.hub.AnnounceRestart()
+		}
+	}()
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	done := make(chan struct{})
@@ -164,7 +174,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/healthz", "/ws/healthz":
 		players, streets := s.hub.Stats()
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"players": players, "streets": streets, "web": s.hub.WebCount(), "version": version})
+		json.NewEncoder(w).Encode(map[string]any{"players": players, "streets": streets, "web": s.hub.WebCount(), "version": version,
+			"notice": int(restartIn / time.Second), "restarting": s.hub.RestartLeft()}) // restart_notice.go
 	default:
 		http.NotFound(w, r)
 	}

@@ -93,7 +93,15 @@ keep `-ledger-url https://groddleafternoon.com`, and give both sides the same se
     }
 
 `deploy/install-remote.sh root@<host> <tag>` builds that release for Linux from a temporary worktree and
-installs it there (it refuses while players are online unless `FORCE=1`). Releases are tagged `vX.Y.Z`.
+installs it there. Releases are tagged `vX.Y.Z`.
+
+With players online it first tells the running server (`SIGUSR1`, which only root or the service's own user
+can send), waits out the 30 seconds everyone sees counting down, then restarts (`restart_notice.go`). In that
+time no new trade, race, Game of Crowns or Math Mayhem starts, and open challenges are withdrawn with their
+tickets given back. With nobody online, or a running server from before the notice, it restarts at once.
+`NOW=1` skips the countdown, for a server in trouble. If the restart never comes (the script was stopped),
+the server calls the notice off a minute later. Never send `SIGUSR1` by hand to a server whose `/healthz` has
+no `notice`: it ends the process.
 
 ## Trust model
 
@@ -135,6 +143,7 @@ Every shared system is a module in a file of its own, with its message kinds in 
 | `proofs.go` | One-use proofs (connect tickets, buddy adds, house keys, tend claims) stay spent across a restart (`-proofs-file`) |
 | `wordfilter.go` | The word filter (the remake's own addition; Glitch had none): a bad word in street, channel, party and Butler chat, a Butler message or a gift note becomes a grawlix of the same length (`fuck` to `#!@$`) before anyone gets it; a bad Charades word is refused. The list is `data/word-filter.json` from the game repo |
 | `badge_news.go` | Badges told to the street (I820): "<name> just got the <badge> badge!" to everyone else there but blocked players (`badge_news`), each badge once, several as one line, with a limit on how often |
+| `restart_notice.go` | The 30 second notice before a deploy restarts the server (I823): the countdown to everyone, what may not start meanwhile, and calling it off |
 | `chat_lines.go` | Line breaks in chat (I899): what people say keeps up to eight lines (Local, channels, groups, threads, parties, IMs, the website's `/chat/` and edits); empty lines go, the words past the eighth join it. Names and notes stay one line |
 | `chatlog.go` | The chat log for moderation: every street, channel and party line as typed (a filtered one marked `filtered`, with what was `shown`), refused ones marked (`slow_down`, `silenced`), one JSON line each in a file a UTC day (`-chatlog-dir`, default `chatlog/` beside `-secret-file`), kept `-chatlog-days` (30; 0 turns it off); the console reads it through the signed `chatlog` call |
 | `reports.go` | A player's report of another (G872): the site's signed `report_lines` call answers the public lines the reporter could see in the last 30 minutes, from the chat log (streets while they stood there, the Global, Live Help and Trade channels they are in, party lines sent to them; never an IM, never a group chat, never a refused line): the reported player's lines and the lines naming them with three lines of context either side, at most 50 |

@@ -123,6 +123,10 @@ func (m *tradeRequests) post(cl *Client, frame json.RawMessage) {
 		m.h.ErrorLocked(cl, "slow_down", "Slow down a little.")
 		return
 	}
+	if held := m.h.restartHoldLocked(); held != "" { // restart_notice.go
+		m.h.ErrorLocked(cl, "trade", held)
+		return
+	}
 	alone := true
 	for _, o := range m.h.StreetLocked(cl.Street()) {
 		if o.ID() != cl.ID() {
@@ -169,6 +173,10 @@ func (m *tradeRequests) accept(cl *Client, frame json.RawMessage) {
 	q := m.open[msg.From]
 	if q == nil || q.street != cl.Street() || blockedBetween(m.h, cl.ID(), msg.From) {
 		m.h.ErrorLocked(cl, "trade", tradeRequestTextGone)
+		return
+	}
+	if held := m.h.restartHoldLocked(); held != "" { // restart_notice.go
+		m.h.ErrorLocked(cl, "trade", held)
 		return
 	}
 	// inc_requests.js:110-121: the line says who accepted, the request goes, the accepter starts the trade.

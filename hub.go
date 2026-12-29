@@ -216,6 +216,8 @@ type Hub struct {
 	onLeave      []func(cl *Client, street string)
 	onDisconnect []func(cl *Client)
 	onShutdown   []func()
+	onRestart    []func()  // restart_notice.go
+	restartAt    time.Time // when the announced restart is due; zero with none
 	onChat       []func(cl *Client, text string)
 	joinGates    []func(cl *Client, street string) (ok bool, code, message string)
 	afterFunc    func(d time.Duration, fn func()) func() bool

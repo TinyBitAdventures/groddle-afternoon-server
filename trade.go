@@ -536,6 +536,10 @@ func (m *trades) start(cl *Client, frame json.RawMessage) {
 		m.refuse(cl, tradeTextNoLedger)
 		return
 	}
+	if held := m.h.restartHoldLocked(); held != "" { // restart_notice.go
+		m.refuse(cl, held)
+		return
+	}
 	if m.of[cl.ID()] != nil {
 		m.refuse(cl, tradeTextBusySelf)
 		return

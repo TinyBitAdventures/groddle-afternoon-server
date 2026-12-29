@@ -97,6 +97,10 @@ func (m *crowns) teleport(cl *Client, _ json.RawMessage) {
 		m.refuse(cl, "slow", "Slow down a little.")
 		return
 	}
+	if held := m.h.restartHoldLocked(); held != "" { // restart_notice.go
+		m.refuse(cl, "restart", held)
+		return
+	}
 	id := cl.ID()
 	if m.busy(id) {
 		m.refuse(cl, "busy", "You are already racing!")

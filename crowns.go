@@ -403,6 +403,11 @@ func (m *crowns) Register(r *Registry) {
 	r.Handle("crown_ready", m.ready)
 	r.Handle("crown_again", m.again)
 	r.Handle("crown_leave", m.leave)
+	r.OnRestart(func() {
+		for from := range m.invites { // the ones that would start in the notice too
+			m.withdraw(from, restartOffText)
+		}
+	})
 	r.Handle("crown_ack", m.ack)
 	r.Handle("crown_pending", m.pending)
 	r.Handle("crown_teleport", m.teleport) // crowns_teleporter.go
@@ -566,6 +571,8 @@ func (m *crowns) challengeBlock(cl *Client, street string) (string, string) {
 	switch {
 	case !cl.Online():
 		return "gone", ""
+	case m.h.restartHoldLocked() != "":
+		return "restart", restartHoldText
 	case m.busy(cl.ID()):
 		return "busy", "You are already racing!"
 	case inNaraka(street):
@@ -876,6 +883,10 @@ func (m *crowns) again(cl *Client, frame json.RawMessage) {
 	}
 	mt, mem := m.matchFor(cl, msg.Match)
 	if mt == nil || mem.ready || cl.Street() != mt.street {
+		return
+	}
+	if held := m.h.restartHoldLocked(); held != "" { // restart_notice.go
+		m.refuse(cl, "restart", held)
 		return
 	}
 	if played := mt.status == "done" || (mt.status == "waiting" && !mt.lastTick.IsZero()); !played && mt.status != "soon" {

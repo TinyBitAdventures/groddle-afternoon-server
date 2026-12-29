@@ -392,6 +392,10 @@ func (m *mayhem) join(cl *Client, _ json.RawMessage) {
 		m.refuse(cl, "slow", "Slow down a little.")
 		return
 	}
+	if held := m.h.restartHoldLocked(); held != "" { // restart_notice.go
+		m.refuse(cl, "restart", held)
+		return
+	}
 	id := cl.ID()
 	if m.roomOf[id] != nil {
 		m.refuse(cl, "busy", "You are already in a game!")
@@ -571,6 +575,10 @@ func (m *mayhem) ready(cl *Client, frame json.RawMessage) {
 func (m *mayhem) again(cl *Client, frame json.RawMessage) {
 	rm, mem := m.roomFor(cl, frame)
 	if rm == nil || mem.ready || cl.Street() != rm.street || !mem.played {
+		return
+	}
+	if held := m.h.restartHoldLocked(); held != "" { // restart_notice.go
+		m.refuse(cl, "restart", held)
 		return
 	}
 	switch rm.status {

@@ -42,7 +42,8 @@ ExecStart=/opt/groddle-realtime/groddle-realtime -addr 127.0.0.1:8793 -secret-fi
   -channels-file /var/lib/groddle-realtime/realtime-channels.json -chatlog-dir /var/lib/groddle-realtime/chatlog -chatlog-days 0 -health-dir /var/lib/groddle-realtime/health $GRODDLE_REALTIME_EXTRA
 Restart=always
 RestartSec=2
-# SIGTERM closes the listener and lets sockets finish (main.go).
+# SIGTERM closes the listener and lets sockets finish (main.go), in a few seconds. The 30 second restart notice
+# (restart_notice.go) is waited out by install-remote.sh before the stop, so it never eats into this timeout.
 KillSignal=SIGTERM
 TimeoutStopSec=30
 LimitNOFILE=65536
