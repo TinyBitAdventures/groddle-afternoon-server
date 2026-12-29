@@ -21,6 +21,7 @@ const (
 	apartmentBoxUIDBase = 100_000_000
 	treehouseBoxUIDBase = 200_000_000
 	modelBoxUIDBase     = 300_000_000
+	lotBoxUIDBase       = 400_000_000
 )
 
 type homeAt struct {
@@ -47,7 +48,7 @@ func everyHome() []homeAt {
 
 func TestHomeKindsMatrix(t *testing.T) {
 	homes := everyHome()
-	if len(homes) != 1+4+4+3 {
+	if len(homes) != 1+4+4+3+3 {
 		t.Fatalf("a kind was added: say here how many homes the matrix has, and read section K for it: %v", homes)
 	}
 	owner := map[string]map[string]homeAt{} // what kind of name -> the name -> its home
@@ -119,7 +120,7 @@ func TestHomeKindsMatrix(t *testing.T) {
 			if s, away := yardPlaceStreet(id, 7); s != street || away == "" || away == yardTextAway || away == yardTextBad {
 				t.Errorf("%s is at %q (%q)", id, s, away)
 			}
-			if yardOwnersPatch("plot", id, "dig") != (at.kind != placeHouse) {
+			if yardOwnersPatch("plot", id, "dig") != (at.kind != placeHouse && at.kind != placeLot) {
 				t.Errorf("%s: whose Patch to dig", id)
 			}
 		}
@@ -150,7 +151,7 @@ func TestHomeKindsMatrix(t *testing.T) {
 			if got := cabinetStreet(7, uid); got != street {
 				t.Errorf("cabinet %d of %s is at %q", uid, place, got)
 			}
-			if away := cabinetAway(uid); away == cabTextBad || (away == cabTextAway) != (at.kind == placeHouse) {
+			if away := cabinetAway(uid); away == cabTextBad || (away == cabTextAway) != (at.kind == placeHouse || at.kind == placeLot) {
 				t.Errorf("cabinet %d of %s: %q", uid, place, away)
 			}
 		}
@@ -178,12 +179,13 @@ func TestTodaysHomeNamesStand(t *testing.T) {
 		{"apartment", 0, "apartment", "APT_7", 100_000_005}, {"apartment", 1, "apartment:1", "APT_7_1", 101_000_005}, {"apartment", 99, "apartment:99", "APT_7_99", 199_000_005},
 		{"treehouse", 0, "treehouse", "TREE_7", 200_000_005}, {"treehouse", 1, "treehouse:1", "TREE_7_1", 201_000_005}, {"treehouse", 99, "treehouse:99", "TREE_7_99", 299_000_005},
 		{"model", 1, "model:1", "MODEL_7_1", 301_000_005}, {"model", 99, "model:99", "MODEL_7_99", 399_000_005},
+		{"lot", 1, "lot:1", "LOT_7_1", 401_000_005}, {"lot", 99, "lot:99", "LOT_7_99", 499_000_005},
 	} {
 		if p, s := placeName(c.kind, c.room), homeRoomStreet(c.kind, 7, c.room); p != c.place || s != c.street || cabinetStreet(7, c.uid) != c.street {
 			t.Errorf("%+v: %q %q %q", c, p, s, cabinetStreet(7, c.uid))
 		}
 	}
-	for id, street := range map[string]string{"a1": "HOME_7", "b:a1": "HOUSE_7", "p:a1": "APT_7", "p2:a1": "APT_7_2", "t:a1": "TREE_7", "t2:a1": "TREE_7_2", "m2:a1": "MODEL_7_2"} {
+	for id, street := range map[string]string{"a1": "HOME_7", "b:a1": "HOUSE_7", "p:a1": "APT_7", "p2:a1": "APT_7_2", "t:a1": "TREE_7", "t2:a1": "TREE_7_2", "m2:a1": "MODEL_7_2", "l2:a1": "LOT_7_2"} {
 		if got, _ := yardPlaceStreet(id, 7); got != street {
 			t.Errorf("%s: %q, want %q", id, got, street)
 		}
@@ -197,7 +199,7 @@ func TestTodaysHomeNamesStand(t *testing.T) {
 
 // A bare MODEL_7 is no home, nor is a kind the table has not: nothing answers with the house, a treehouse or a lot.
 func TestAnUnknownHomeIsRefused(t *testing.T) {
-	for _, street := range []string{"MODEL_7", "MODEL_7_0", "MODEL_7_01", "MODEL_7_100", "MODEL_7_1_1", "MODEL_07_1", "MODEL_0_1", "MODEL_", "MODEL__1", "model_7_1", "MODELS_7_1", "BOAT_7", "BOAT_7_1", "GMODEL_7_1"} {
+	for _, street := range []string{"MODEL_7", "MODEL_7_0", "MODEL_7_01", "MODEL_7_100", "MODEL_7_1_1", "MODEL_07_1", "MODEL_0_1", "MODEL_", "MODEL__1", "model_7_1", "MODELS_7_1", "LOT_7", "LOT_7_0", "LOT_7_100", "BOAT_7", "BOAT_7_1", "GMODEL_7_1"} {
 		if o, house := doorOwner(street); o != 0 || house || placeOf(street) != "" || moduleInstance(street) {
 			t.Errorf("%s: %d's %q", street, o, placeOf(street))
 		}
@@ -211,7 +213,7 @@ func TestAnUnknownHomeIsRefused(t *testing.T) {
 	if !crownsPrivate("MODEL_7") || !mayhemPrivate("MODEL_7") {
 		t.Error("nor does a game start on a street that only looks like one")
 	}
-	for _, place := range []string{"model", "model:0", "model:01", "model:100", "model:", "model:1:1", "models:1", "boat", "boat:1", "lot", "lot:1", ""} {
+	for _, place := range []string{"model", "model:0", "model:01", "model:100", "model:", "model:1:1", "models:1", "boat", "boat:1", "lot", "lot:0", "lot:100", ""} {
 		if kind, room := placeParse(place); kind != "" || room != 0 || validPlace(place) || keyPlace(place) != "" || accessStreets(7, place) != nil {
 			t.Errorf("%q: %s %d %v", place, kind, room, accessStreets(7, place))
 		}
@@ -234,8 +236,8 @@ func TestAnUnknownHomeIsRefused(t *testing.T) {
 			t.Errorf("%q is in %s %d", yard, kind, room)
 		}
 	}
-	// Model room 0's numbers, past room 99's, a Tower floor's, and past every kind's.
-	for _, uid := range []int64{modelBoxUIDBase, modelBoxUIDBase + 5, modelBoxUIDBase + 999_999, 400_000_000, 400_000_005, 401_000_005, 3_000_005, 1 << 62} {
+	// Model/lot room 0's numbers, piece ID 0 in any room, past room 99's, a Tower floor's, and past every kind's.
+	for _, uid := range []int64{apartmentBoxUIDBase, treehouseBoxUIDBase, modelBoxUIDBase, modelBoxUIDBase + 5, modelBoxUIDBase + 999_999, lotBoxUIDBase, lotBoxUIDBase + 5, lotBoxUIDBase + 1_000_000, 500_000_000, 500_000_005, 3_000_005, 1 << 62} {
 		if s := cabinetStreet(7, uid); s != "" {
 			t.Errorf("cabinet %d is at %q", uid, s)
 		}
@@ -820,5 +822,118 @@ func TestAClaimOnAHeldModelHomeIsTheSitesToJudge(t *testing.T) {
 	}
 	if n := len(r.site.claims) - asked; n < 1 || n > quarterBurst {
 		t.Fatalf("asked %d times at once", n)
+	}
+}
+
+// #2071: Extra Quarter lots (room >= 1) get their own independent room (LOT_<owner>_<n>), keys, door knocks,
+// cabinets, yard, and drops, without colliding with upper house floors (HOUSE_<owner>_<n>) or ever clearing
+// the starter house when room 0 is released.
+func TestExtraQuarterLotRoomsAreIndependent(t *testing.T) {
+	// Zero collision between LOT_7_1 and HOUSE_7_1 (upper floor 1 of starter house).
+	if o, f := houseFloorOwner("LOT_7_1"); o != 0 || f != 0 {
+		t.Fatalf("LOT_7_1 must never be read as upper house floor: %d %d", o, f)
+	}
+	if o, ok := doorOwner("LOT_7_1"); o != 7 || !ok || placeOf("LOT_7_1") != "lot:1" {
+		t.Fatalf("LOT_7_1 doorOwner/placeOf: %d %v %q", o, ok, placeOf("LOT_7_1"))
+	}
+	if got := dropSiteStreet("LOT_7_1"); got != "LOT-7-1" {
+		t.Fatalf("dropSiteStreet(LOT_7_1) = %q, want LOT-7-1", got)
+	}
+	ox := 1200.0
+	if got := dropOrigin("LOT_7_1", &ox); got != 1200 {
+		t.Fatalf("dropOrigin(LOT_7_1) = %v, want 1200", got)
+	}
+	if got := shiftStreets("LOT_7_1"); len(got) != 1 || got[0] != "LOT_7_1" {
+		t.Fatalf("shiftStreets(LOT_7_1) = %v", got)
+	}
+	if !houseAtticStack("LOT_7_1", 100, houseAtticTop+10) || houseAtticStack("LOT_7_1", 100, houseAtticBottom+10) {
+		t.Fatal("LOT_7_1 attic stack detection failed")
+	}
+
+	r := newRoomsRig(t)
+	r.site.bonus[7] = 2
+	ada, guest, inStarter, inLot2 := r.connect(7, "Ada"), r.connect(9, "Bo"), r.connect(11, "Cy"), r.connect(12, "Dan")
+	street, lot0 := aLot(t, r)
+	lots := r.q.data.Streets[street].Lots
+	lot1, lot2 := lots[1], lots[2]
+
+	// Claim 1st, 2nd, and 3rd Quarter lots -> rooms 0, 1, 2.
+	r.in(ada, street)
+	for wantRoom, l := range []int{lot0, lot1, lot2} {
+		r.ask(ada, map[string]any{"t": "quarter_claim", "lot": l})
+		if f := pick(t, drain(ada), "quarter_claimed"); f["status"] != "settled" || f["room"] != float64(wantRoom) {
+			t.Fatalf("claim lot %d: got %v, want room %d", l, f, wantRoom)
+		}
+	}
+
+	// Put Cy in starter HOUSE_7 and Dan in LOT_7_2.
+	holds := func(cl *Client, places ...string) string {
+		return signBuddy(homesTestSecret, map[string]any{"k": "home", "sub": cl.ID(), "o": 7, "name": "Ada", "key": 0, "aptKey": 0, "keys": append([]string{}, places...), "iat": r.now.Unix(), "exp": r.now.Add(30 * time.Minute).Unix()})
+	}
+	r.hand(inStarter, holds(inStarter, placeHouse))
+	r.in(inStarter, "HOUSE_7")
+	r.hand(inLot2, holds(inLot2, "lot:2"))
+	r.in(inLot2, "LOT_7_2")
+	r.hand(guest, holds(guest))
+	drain(inStarter)
+	drain(inLot2)
+	drain(guest)
+
+	// Ada is in LOT_7_1; Bo knocks on lot1 -> reaches Ada for lot:1 and lets Bo into LOT_7_1 only.
+	r.in(ada, "LOT_7_1")
+	r.in(guest, street)
+	r.ask(guest, map[string]any{"t": "home_knock", "owner": 7, "lot": lot1})
+	only(t, drain(guest), "home_knock_sent")
+	if f := only(t, drain(ada), "home_knocked"); f["at"] != "lot:1" {
+		t.Fatalf("knock on 2nd Quarter lot: %v", f)
+	}
+	r.do(ada, map[string]any{"t": "home_answer", "id": 9, "allow": true})
+	only(t, drain(guest), "home_let_in")
+	r.in(guest, "LOT_7_1")
+	r.shut(guest, "LOT_7_2", "That Quarter lot is locked.")
+	r.shut(guest, "HOUSE_7", "That house is locked.")
+	drain(guest)
+	drain(ada)
+
+	// Releasing lot 0 (starter Quarter lot) must NEVER touch HOUSE_7, LOT_7_1, or LOT_7_2!
+	r.ask(ada, map[string]any{"t": "quarter_release", "kind": "lot", "street": street, "lot": lot0})
+	if f := pick(t, drain(ada), "quarter_released"); f["status"] != "settled" {
+		t.Fatalf("release lot 0: %v", f)
+	}
+	if f := drain(inStarter); len(f) != 0 || inStarter.Street() != "HOUSE_7" {
+		t.Fatalf("releasing lot 0 disturbed starter house: %q %v", inStarter.Street(), f)
+	}
+	if f := drain(guest); len(f) != 0 || guest.Street() != "LOT_7_1" {
+		t.Fatalf("releasing lot 0 disturbed lot:1: %q %v", guest.Street(), f)
+	}
+
+	// Releasing lot 1 (extra Quarter lot, room 1) evicts Bo from LOT_7_1, leaving HOUSE_7 and LOT_7_2 untouched!
+	r.ask(ada, map[string]any{"t": "quarter_release", "kind": "lot", "street": street, "lot": lot1})
+	if f := pick(t, drain(ada), "quarter_released"); f["status"] != "settled" {
+		t.Fatalf("release lot 1: %v", f)
+	}
+	if o := kinds(drain(guest), "home_out"); len(o) != 1 || o[0]["at"] != "lot:1" || o[0]["why"] != "gone" || guest.Street() != "" {
+		t.Fatalf("guest in LOT_7_1 should be evicted: %q %v", guest.Street(), o)
+	}
+	if f := drain(inStarter); len(f) != 0 || inStarter.Street() != "HOUSE_7" {
+		t.Fatalf("releasing lot 1 disturbed starter house: %q %v", inStarter.Street(), f)
+	}
+	if f := drain(inLot2); len(f) != 0 || inLot2.Street() != "LOT_7_2" {
+		t.Fatalf("releasing lot 1 disturbed lot:2: %q %v", inLot2.Street(), f)
+	}
+}
+
+// Part 1 isolation fix: jumping directly between two independent rooms of the same owner notifies the owner.
+func TestDirectRoomToRoomSwitchNotifiesOwner(t *testing.T) {
+	r := newRoomsRig(t, apt(210, 0), apt(220, 1))
+	ada, bo := r.connect(7, "Ada"), r.connect(9, "Bo")
+	r.in(ada, "HOME_7")
+	r.hand(bo, r.keysToken(9, 1, "apartment", "apartment:1"))
+	r.in(bo, "APT_7")
+	only(t, drain(ada), "home_entered")
+	// Direct jump from APT_7 to APT_7_1 (different places, same owner) must notify Ada again.
+	r.in(bo, "APT_7_1")
+	if f := only(t, drain(ada), "home_entered"); f["name"] != "Bo" {
+		t.Fatalf("direct room-to-room switch did not notify owner: %v", f)
 	}
 }

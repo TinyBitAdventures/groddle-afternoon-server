@@ -277,6 +277,8 @@ func cabinetAway(uid int64) string {
 			return cabTextAwayTree
 		case placeModel:
 			return cabTextAwayModel
+		case placeLot:
+			return cabTextAway
 		}
 		return cabTextBad
 	}

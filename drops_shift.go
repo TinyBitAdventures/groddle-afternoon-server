@@ -77,6 +77,9 @@ func shiftStreets(street string) []string {
 	if owner, _ := houseFloorOwner(street); owner > 0 {
 		return houseStreets(owner)
 	}
+	if o, kind, _ := homeRoomOf(street); o > 0 && kind == placeLot {
+		return []string{street}
+	}
 	if towerOwner(street) > 0 {
 		return []string{street}
 	}

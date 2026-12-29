@@ -336,6 +336,11 @@ const (
 
 func houseAtticStack(street string, x, y float64) bool {
 	owner, _ := houseFloorOwner(street)
+	if owner == 0 {
+		if o, kind, _ := homeRoomOf(street); o > 0 && kind == placeLot {
+			owner = o
+		}
+	}
 	return owner > 0 && x >= 0 && y >= houseAtticTop && y < houseAtticBottom
 }
 
@@ -390,7 +395,13 @@ func dropOrigin(street string, ox *float64) float64 {
 	if _, f := houseFloorOwner(street); f > 0 {
 		return 0
 	}
-	if id, _ := homeOwner(street); ox == nil || id == 0 || math.IsNaN(*ox) || math.Abs(*ox) > 1e6 {
+	id, _ := homeOwner(street)
+	if id == 0 {
+		if o, kind, _ := homeRoomOf(street); o > 0 && kind == placeLot {
+			id = o
+		}
+	}
+	if ox == nil || id == 0 || math.IsNaN(*ox) || math.Abs(*ox) > 1e6 {
 		return 0
 	}
 	return math.Round(*ox)

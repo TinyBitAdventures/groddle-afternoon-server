@@ -80,6 +80,26 @@
     2
    ],
    "noun": "estate"
+  },
+  "lot": {
+   "rooms": true,
+   "firstRoom": 1,
+   "slot": "lot",
+   "scene": "RH_HOME_LOT",
+   "realtime": "LOT_",
+   "visit": "_LOT",
+   "saved": "",
+   "savedRooms": "lotRooms",
+   "yards": {
+    "lot": "l"
+   },
+   "things": "l",
+   "boxes": 400000000,
+   "sellBack": [
+    4,
+    5
+   ],
+   "noun": "Quarter lot"
   }
  }
 }

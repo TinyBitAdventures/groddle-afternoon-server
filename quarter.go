@@ -336,7 +336,7 @@ func (m *quarter) Register(r *Registry) {
 	// with no home of the kind at all says nothing about room 0 (as before rooms had numbers); false until the
 	// table is in.
 	r.Provide("quarter.roomGone", func(owner int64, kind string, room int) bool {
-		if !m.loaded {
+		if !m.loaded || (kind == quarterKindLot && room == 0) {
 			return false
 		}
 		held := m.holdingsOf(owner, kind)
@@ -348,9 +348,9 @@ func (m *quarter) Register(r *Registry) {
 		return room > 0 || len(held) > 0
 	})
 	// drops.go: nobody's home is behind that room, by the table once it is in, room 0 of a player with no home of
-	// the kind too (roomGone leaves that one open).
+	// the kind too (roomGone leaves that one open). Starter house (lot room 0) is never sold.
 	r.Provide("quarter.roomSold", func(owner int64, kind string, room int) bool {
-		if !m.loaded {
+		if !m.loaded || (kind == quarterKindLot && room == 0) {
 			return false
 		}
 		for _, h := range m.holdingsOf(owner, kind) {
@@ -957,7 +957,10 @@ func (m *quarter) releaseTarget(id int64, at, namedKind, namedStreet string, nam
 // with it (homes.go apartmentGone, treehouseGone, modelGone). Nothing while another home of theirs still has that room
 // (an older site, which gives them all room 0). fresh: the table here is from after the give-up.
 func (m *quarter) roomFreed(id int64, call quarterCall, fresh bool) {
-	provided := map[string]string{quarterKindApartment: "homes.apartmentGone", quarterKindTreehouse: "homes.treehouseGone", quarterKindModel: "homes.modelGone"}[call.Kind]
+	if call.Kind == quarterKindLot && call.room == 0 {
+		return
+	}
+	provided := map[string]string{quarterKindApartment: "homes.apartmentGone", quarterKindTreehouse: "homes.treehouseGone", quarterKindModel: "homes.modelGone", quarterKindLot: "homes.lotGone"}[call.Kind]
 	if provided == "" {
 		return
 	}

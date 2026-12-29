@@ -261,6 +261,7 @@ func (m *homes) Register(r *Registry) {
 	r.Provide("homes.apartmentGone", m.apartmentGone)
 	r.Provide("homes.treehouseGone", m.treehouseGone)
 	r.Provide("homes.modelGone", m.modelGone)
+	r.Provide("homes.lotGone", m.lotGone)
 	// The name a blocked visitor hears (homeBlocking), for the modules that refuse in the house.
 	r.Provide("homes.blocking", func(visitor, owner int64) string { return m.blocking(owner, m.pass(visitor, owner)) })
 	// buddies.go / admin.go: owner blocked visitor — clear their access and evict them immediately.
@@ -376,6 +377,7 @@ const (
 	placeApartment = "apartment"
 	placeTreehouse = "treehouse"
 	placeModel     = "model"
+	placeLot       = "lot"
 )
 
 // doorOwner is homeOwner with the owner's apartments, treehouses and model homes as the house: the places the
@@ -681,7 +683,7 @@ func (m *homes) joined(cl *Client) {
 	if !house || owner == cl.ID() {
 		return
 	}
-	if o, in := doorOwner(from); in && o == owner {
+	if o, in := doorOwner(from); in && o == owner && placeOf(from) == placeOf(cl.Street()) {
 		return
 	}
 	// Ours: someone who came in through an open door (accessOf) is told as a key-holder is: nobody knocked.
@@ -1264,6 +1266,13 @@ func (m *homes) modelGone(owner int64, room int, last bool) {
 	m.homeGone(owner, placeName(placeModel, room), last)
 }
 
+func (m *homes) lotGone(owner int64, room int, last bool) {
+	if room <= 0 {
+		return
+	}
+	m.homeGone(owner, placeName(placeLot, room), last)
+}
+
 // homeGone: owner gave the home place names up, an apartment, a treehouse or a model home (quarter.go, after the
 // site's release). Its keys and its let-ins go, whatever an older pass says, its holders hear the keyring
 // changed, and everyone else standing in it walks out (inc_pols.js pols_sellHouse 161, 178-191); the owner's other homes stay as
@@ -1375,7 +1384,7 @@ func homeNounText(text, place string) string {
 // homeDoorText is homeNounText for a knock, a let-in and a coming in, which say "house" at an apartment's door
 // as at the house's.
 func homeDoorText(text, place string) string {
-	if placeKind(place) == placeApartment {
+	if placeKind(place) == placeApartment || placeKind(place) == placeLot {
 		return text
 	}
 	return homeNounText(text, place)

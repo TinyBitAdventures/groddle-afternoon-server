@@ -366,7 +366,7 @@ func (m *homeYard) act(cl *Client, frame json.RawMessage) {
 // tend and plant (#1820); a visitor pets a Seedling in it. Its tree's verbs are kind "tree".
 func yardOwnersPatch(kind, id, verb string) bool {
 	in, _ := homeThing(id)
-	return kind == "plot" && verb != "pet" && in != "" && in != placeHouse
+	return kind == "plot" && verb != "pet" && in != "" && in != placeHouse && in != placeLot
 }
 
 // yardPlaceStreet is the street a visitor stands on for a thing's id, and the line for one who does
@@ -385,6 +385,8 @@ func yardPlaceStreet(id string, owner int64) (street, away string) {
 		away = yardTextAwayApt
 	case placeModel:
 		away = yardTextAwayModel
+	case placeLot:
+		away = yardTextAwayHouse
 	default:
 		away = yardTextBad
 	}

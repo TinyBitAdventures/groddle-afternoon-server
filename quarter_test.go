@@ -46,9 +46,9 @@ func (f *fakeQuarterSite) table() []quarterRow {
 	return out
 }
 
-// freeRoom is the smallest room number id has free for kind (0 from an older site, and for a lot).
+// freeRoom is the smallest room number id has free for kind (0 from an older site; Quarter lots start at 0, model homes at 1).
 func (f *fakeQuarterSite) freeRoom(id int64, kind string) int {
-	if !f.rooms || kind == "lot" {
+	if !f.rooms {
 		return 0
 	}
 	used := map[int]bool{}
@@ -58,8 +58,10 @@ func (f *fakeQuarterSite) freeRoom(id int64, kind string) int {
 		}
 	}
 	n := 0
-	if k := homeKindOf(kind); k != nil {
-		n = k.FirstRoom // a model home's is 1
+	if kind != quarterKindLot {
+		if k := homeKindOf(kind); k != nil {
+			n = k.FirstRoom // a model home's is 1
+		}
 	}
 	for used[n] {
 		n++

@@ -300,6 +300,9 @@ func homeBoxPlace(uid int64) (kind string, room int) {
 	if k == nil {
 		return "", 0
 	}
+	if (uid-k.Boxes)%homeKinds.RoomBoxes == 0 {
+		return "", 0
+	}
 	n := (uid - k.Boxes) / homeKinds.RoomBoxes
 	if n > homeRoomMax || !k.hasRoom(int(n)) {
 		return "", 0
