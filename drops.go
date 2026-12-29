@@ -620,6 +620,7 @@ type drops struct {
 	h         *Hub
 	table     tradeTable
 	site      dropSite // nil: nothing is shared (no -ledger-url, or -trade-ledger off)
+	uses      *useAsker // #1986: debits food from the site ledger when feeding ground baby critters
 	spawn     func(func())
 	newID     func() string
 	loaded    bool
@@ -645,7 +646,7 @@ func newDrops(h *Hub) Module {
 	if err := json.Unmarshal(tradeJSON, &table); err != nil || len(table.Items) == 0 {
 		panic(fmt.Sprintf("realtime: data/trade.json: %v", err))
 	}
-	m := &drops{h: h, table: table, spawn: func(fn func()) { go fn() }, stacks: map[string]*groundStack{}, byStreet: map[string]map[string]*groundStack{},
+	m := &drops{h: h, table: table, uses: newUseAsker(h, "drops: baby critter food"), spawn: func(fn func()) { go fn() }, stacks: map[string]*groundStack{}, byStreet: map[string]map[string]*groundStack{},
 		dropping: map[int64]string{}, picking: map[int64]string{}, rates: map[int64]*bucket{},
 		newID: func() string {
 			b := make([]byte, 8)

@@ -67,3 +67,53 @@ func TestDropRateLimitRefusesWithRef(t *testing.T) {
 		t.Fatalf("expected slow refusal carrying ref=r7, got: %v", got)
 	}
 }
+
+func TestGroundFeedBabySecurity(t *testing.T) {
+	r := newDropRig(t)
+	ada, bo := r.connect(7, "Ada"), r.connect(9, "Bo")
+	r.m.table.Items["caterpillar"] = tradeClass{Name: "Caterpillar", Max: 1}
+	r.m.table.Items["piglet"] = tradeClass{Name: "Piglet", Max: 1}
+
+	// 1. Wrong diet food is refused before touching ledger or fed count.
+	r.at(ada, dropStreet, 1050, -120)
+	r.m.addRow(dropRow{ID: "drop-00000000000bb001", Street: dropStreet, C: "piglet", N: 1, X: 1050, Y: -120, By: 7, Name: "Ada", At: r.now.Unix()})
+	drain(ada)
+	r.do(ada, map[string]any{"t": "ground_feed_baby", "id": "drop-00000000000bb001", "food": "none"})
+	if bad := pick(t, drain(ada), "ground_baby_fed"); bad["status"] != "refused" || bad["why"] != "not_food" {
+		t.Fatalf("expected not_food refusal, got %v", bad)
+	}
+
+	// 2. Owner-only treehouse under-deck store baby cannot be fed by a visitor.
+	storeStreet := "TREE_7"
+	r.at(ada, storeStreet, 800, 823)
+	r.at(bo, storeStreet, 800, 620)
+	id := "drop-00000000000bb002"
+	r.m.addRow(dropRow{ID: id, Street: storeStreet, C: "caterpillar", N: 1, X: 800, Y: 823, By: 7, Name: "Ada", At: r.now.Unix()})
+	drain(bo)
+	r.do(bo, map[string]any{"t": "ground_feed_baby", "id": id, "food": "plain_bubble"})
+	if locked := pick(t, drain(bo), "ground_baby_fed"); locked["status"] != "refused" || locked["why"] != "locked" {
+		t.Fatalf("expected locked refusal for visitor feeding store baby, got %v", locked)
+	}
+	if r.m.stacks[id] == nil {
+		t.Fatalf("store baby should still exist after visitor refusal")
+	}
+
+	// 3. Wired useLedger debits food and refuses when the player lacks the food.
+	u := newFakeUseLedger()
+	r.m.uses.ledger = u
+	r.m.uses.spawn = func(fn func()) { fn() }
+	drain(ada)
+	r.do(ada, map[string]any{"t": "ground_feed_baby", "id": id, "food": "plain_bubble"})
+	r.settle()
+	if noItem := pick(t, drain(ada), "ground_baby_fed"); noItem["status"] != "refused" || noItem["why"] != "no_item" {
+		t.Fatalf("expected no_item refusal when ledger lacks food, got %v", noItem)
+	}
+	u.give(7, "plain_bubble", 1)
+	r.do(ada, map[string]any{"t": "ground_feed_baby", "id": id, "food": "plain_bubble"})
+	r.settle()
+	r.settle()
+	ok := pick(t, drain(ada), "ground_baby_fed")
+	if ok["status"] != "settled" || ok["grew"] != true || ok["use"] == nil {
+		t.Fatalf("expected settled grow with use receipt, got %v", ok)
+	}
+}
