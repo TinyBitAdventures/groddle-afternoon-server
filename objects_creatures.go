@@ -184,6 +184,20 @@ func (o *objects) tendWalker(ob *liveObj, m objAct) verdict {
 	return verdict{ok: true, ev: m.Verb}
 }
 
+// crabGift is a Crab's big gift, for its least recent tune once it knows 24 (the game's js/crabs.js "happy":
+// 1000 iMG, 2,000 currants, full mood and energy). W316 (ours): once a game day for each Crab, for each player,
+// by this server's day and kept through a restart (uses), so another device, an older save or a computer's
+// clock put forward pays it no second time. The page asks before it pays and pays nothing on a refusal; the
+// tunes themselves stay the page's rule. Nobody else sees anything and the Crab is not held.
+func (o *objects) crabGift(ob *liveObj, user int64) verdict {
+	o.creatureDay(ob)
+	if ob.usesOf(user, "gift") >= 1 {
+		return ob.overLimit(user, "gift", creatureLabel["crab"], 1)
+	}
+	ob.use(user, "gift")
+	return verdict{ok: true, extra: map[string]any{"uses": 1, "limit": 1}}
+}
+
 // akRank is the Animal Kinship rank a skill string names (animalkinship_<n>, 0 for anything else).
 func akRank(skill string) int {
 	n, err := strconv.Atoi(strings.TrimPrefix(skill, "animalkinship_"))
@@ -452,6 +466,9 @@ func creatureReach(spot *objSpot) (float64, float64) {
 // first: askIncubate, askBatterfly).
 func (o *objects) tendCreature(street string, ob *liveObj, m objAct, perks map[string]bool, user int64) verdict {
 	kind := ob.spot.kind
+	if kind == "crab" && m.Verb == "gift" {
+		return o.crabGift(ob, user)
+	}
 	if walker(kind) {
 		return o.tendWalker(ob, m)
 	}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -164,4 +165,45 @@ func TestWalkerPetStampsNowRewindsAtAndWorksOnTallStreets(t *testing.T) {
 	if heldClock := r.now.UnixMilli() + hold - int64(num(st["lag"])); heldClock != stopClock {
 		t.Fatalf("frozen path clock = %d, want %d", heldClock, stopClock)
 	}
+}
+
+// W316: a Crab's big gift is once a game day for each player and each Crab, kept through a restart, seen by
+// nobody else, and never holds the Crab.
+func TestACrabsBigGiftIsOnceAGameDayForEachPlayer(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "objects.json")
+	r := newObjRigAt(t, path, time.Time{})
+	c := sharedWorld.streets[defaultStreet]["crab:0"]
+	a := r.player(1, "Ada", defaultStreet, c.x, c.y)
+	b := r.player(2, "Bo", defaultStreet, c.x, c.y)
+	r.drain(a)
+	r.drain(b)
+	req := 0
+	ask := func(cl *Client, want string) {
+		t.Helper()
+		r.advance(2 * time.Second)
+		req++
+		r.act(cl, req, "crab:0", "gift", nil)
+		m := r.only(cl, want)
+		if want == "obj_no" && m["code"] != "daily_limit" {
+			t.Fatalf("refused as %v", m)
+		}
+		if st := objOf(m, "crab:0"); num(st["hold"]) != 0 {
+			t.Fatalf("asking holds nobody's Crab: %v", m)
+		}
+	}
+	ask(a, "obj_ok")
+	for _, m := range r.drain(b) {
+		if m["t"] == "obj_ev" {
+			t.Fatalf("Bo saw Ada's gift: %v", m)
+		}
+	}
+	ask(a, "obj_no")
+	ask(b, "obj_ok") // each player has their own
+	// A new server from the same file still has the count (objects_persist.go).
+	r = r.restart(path, r.now.Add(2*time.Second))
+	a = r.player(1, "Ada", defaultStreet, c.x, c.y)
+	ask(a, "obj_no")
+	r.advance(4 * time.Hour)
+	ask(a, "obj_ok") // the next game day
+	ask(a, "obj_no")
 }
