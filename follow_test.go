@@ -565,3 +565,56 @@ func TestFollowIntoHomesApartmentsAndGroupHalls(t *testing.T) {
 		t.Fatalf("leaders after HALLCLUB_693: bo=%d cy=%d", r.m.leaderOf[2], r.m.leaderOf[3])
 	}
 }
+
+// I1288: main.js:3866-3872 break_follow: the leader shakes one follower off, and only their own.
+func TestFollowLeaderEvadesAFollower(t *testing.T) {
+	r := newFollowRig(t)
+	ada, bo, cy := r.connect(1, "Ada"), r.connect(2, "Bo"), r.connect(3, "Cy")
+	for _, cl := range []*Client{ada, bo, cy} {
+		r.join(cl, "GA5A", 100)
+	}
+	r.follow(bo, ada)
+	r.follow(cy, ada)
+	drain(bo)
+
+	// Cy is no leader of Bo's; Ada follows nobody; nonsense ids: nothing ends.
+	for _, bad := range []struct {
+		cl *Client
+		id any
+	}{{cy, 2}, {bo, 1}, {ada, 1}, {ada, 99}, {ada, 0}, {ada, -2}, {ada, "2"}} {
+		r.do(bad.cl, map[string]any{"t": "follow_evade", "id": bad.id})
+	}
+	if r.m.leaderOf[2] != 1 || r.m.leaderOf[3] != 1 {
+		t.Fatalf("a follow ended that was not the sender's to end: %v", r.m.leaderOf)
+	}
+	drain(ada)
+	drain(bo)
+	drain(cy)
+
+	r.do(ada, map[string]any{"t": "follow_evade", "id": 2})
+	if m := followOne(t, drain(bo), "follow_ended"); m["why"] != "evaded" || m["name"] != "Ada" || m["id"] != float64(1) {
+		t.Fatalf("ended %v", m)
+	}
+	list := followOne(t, drain(ada), "follow_list")
+	if fl := list["followers"].([]any); len(fl) != 1 || fl[0].(map[string]any)["name"] != "Cy" || list["removed"] != float64(2) || list["why"] != "evaded" {
+		t.Fatalf("list %v", list)
+	}
+	if got := kinds(drain(cy), "follow_ended"); len(got) != 0 {
+		t.Fatalf("Cy still follows: %v", got)
+	}
+
+	// Ada walks on: Cy goes after her, Bo stays.
+	r.join(ada, "GA5B", 500)
+	if got := kinds(drain(bo), "follow_go"); len(got) != 0 {
+		t.Fatalf("Bo was sent after her: %v", got)
+	}
+	followOne(t, drain(cy), "follow_go")
+
+	// Twice is nothing, and Bo may ask again.
+	r.do(ada, map[string]any{"t": "follow_evade", "id": 2})
+	if got := kinds(drain(bo), "follow_ended"); len(got) != 0 {
+		t.Fatalf("ended twice: %v", got)
+	}
+	r.join(bo, "GA5B", 520)
+	r.follow(bo, ada)
+}

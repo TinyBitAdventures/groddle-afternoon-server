@@ -17,6 +17,7 @@ package main
 //	{"t":"follow_start","id":7}                 ask to follow player 7 (the menu's Follow)
 //	{"t":"follow_answer","id":9,"accept":true}  the leader's answer to player 9's ask
 //	{"t":"follow_stop"}                         stop following (any input, or the menu's Stop following)
+//	{"t":"follow_evade","id":9}                 the leader shakes off player 9 (the menu's Evade, I1288)
 //	{"t":"follow_teleport","street":"GA5…","kind":"plain"}   "I am teleporting there" (plain or map)
 //
 // Server to client:
@@ -28,7 +29,7 @@ package main
 //	{"t":"follow_too_far","id":9,"name":"Bo"}                to the leader who said yes to someone too far away
 //	{"t":"follow_started","id":7,"name":"Ada","streets":1}   to the follower
 //	{"t":"follow_list","followers":[{"id":9,"name":"Bo"}],"added":9,"removed":0,"why":""}   to the leader, after each change
-//	{"t":"follow_ended","id":7,"name":"Ada","why":"…"}       to the follower: stopped, offline, private, left, reset
+//	{"t":"follow_ended","id":7,"name":"Ada","why":"…"}       to the follower: stopped, evaded, offline, private, left, reset
 //	{"t":"follow_go","id":7,"name":"Ada","street":"GA5…","x":0,"y":0,"dir":1,"via":"walk"}   to each follower: the leader went there (via teleport too)
 //	{"t":"follow_arrived","id":7,"street":"GA5…","streets":2}   to the follower, on reaching where the leader went
 //	{"t":"follow_teleported","street":"GA5…","kind":"plain","followers":3,"complete":3}   to the leader, teleport_complete
@@ -56,6 +57,9 @@ package main
 //   - Any input of the follower's stops it (glitch-client AvatarController.as
 //     _endFollowing on the arrow keys and Space, 373-430; doStopFollow
 //     main.js:1553-1559). Teleporting yourself stops it too (player.js:671).
+//   - The leader may end one follow: Evade on a follower's own menu (main.js:3649-3658, 3866-3872
+//     break_follow), whose follower reads "<leader> gave you the slip!". Only on a player who really
+//     follows them. The follower may ask again.
 //   - Going offline stops following and removes one's followers
 //     (player.js:309-311); so does a reload here (a new socket starts unfollowed,
 //     as the source's follow was never saved). An instance or a private place
@@ -143,6 +147,7 @@ func (m *follows) Register(r *Registry) {
 	r.Handle("follow_start", m.start)
 	r.Handle("follow_answer", m.answer)
 	r.Handle("follow_stop", func(cl *Client, _ json.RawMessage) { m.stopFollowing(cl.ID(), "stopped") })
+	r.Handle("follow_evade", m.evade)
 	r.Handle("follow_teleport", m.teleportSaid)
 	r.OnConnect(func(cl *Client) { m.forget(cl.ID(), "reset") })
 	r.OnJoin(m.joined)
@@ -418,6 +423,18 @@ func sortByID(list []map[string]any) {
 }
 
 // —— Ending ——
+
+// evade is main.js:3866-3872 break_follow: the leader ends the follow of a player who follows them.
+// Anyone else's id does nothing, so it can never end a follow of somebody else's.
+func (m *follows) evade(cl *Client, frame json.RawMessage) {
+	var msg struct {
+		ID int64 `json:"id"`
+	}
+	if json.Unmarshal(frame, &msg) != nil || msg.ID <= 0 || m.leaderOf[msg.ID] != cl.ID() {
+		return
+	}
+	m.stopFollowing(msg.ID, "evaded")
+}
 
 // stopFollowing is player.js:3068-3090: off the leader's list, both trains updated.
 func (m *follows) stopFollowing(id int64, why string) {
