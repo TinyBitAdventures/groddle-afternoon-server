@@ -41,6 +41,7 @@ package main
 // The site's signed calls (teleport.go's POST /ws?call=…):
 //
 //	community_note {"board":"general","thread":12,"post":34,"author":7,"kind":"thread"|"reply"}   200 {"status":"ok","told":n}
+//	               (board "group-<id>", a group's own: told to its members only)
 //	web_im         {"player":7,"name":"Ada","to":9,"text":"hi","parent":0}  an IM written on the website (im.go sendAs):
 //	               200 {"status":"sent"} | 403/429 {"status":"no","reason":"…","message":"…"}
 //	presence_hide  {"player":7,"off":true}                                                          200 {"status":"ok"}  (presence.go)
@@ -59,6 +60,7 @@ import (
 	"net/http"
 	"regexp"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -452,7 +454,13 @@ func communityNoteService(h *Hub, body []byte) (int, any) {
 	msg, _ := json.Marshal(map[string]any{"t": "board_post", "board": c.Board, "thread": c.Thread, "post": c.Post, "kind": c.Kind})
 	told := 0
 	h.beginBroadcastLocked()
+	room := strings.Replace(c.Board, "group-", "group:", 1)
+	ofGroup := strings.HasPrefix(c.Board, "group-")
 	for _, cl := range h.webViewersLocked() {
+		// A group's board (I960, "group-<id>") is only its members' to hear about, as its chat is.
+		if ofGroup && !cl.ww.readsRoom(room) {
+			continue
+		}
 		if cl.id != c.Author && (h.ignoringLocked(cl.id, c.Author) || h.ignoringLocked(c.Author, cl.id)) {
 			continue
 		}

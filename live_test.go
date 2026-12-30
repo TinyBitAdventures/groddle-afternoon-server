@@ -524,6 +524,25 @@ func TestCommunityNotesReachSignedInReadersNotBlockedOnes(t *testing.T) {
 	}
 }
 
+// A group's board (I960): only its members' pages hear that something was posted.
+func TestAGroupBoardNoteReachesItsMembersOnly(t *testing.T) {
+	r := newLiveRig(t)
+	in := r.webIn(9, "Bo", []int64{5}, nil)
+	other := r.webIn(11, "Cy", []int64{6}, nil)
+	drain(in)
+	drain(other)
+	code, out := communityNoteService(r.hub, []byte(`{"board":"group-5","thread":12,"post":34,"author":7,"kind":"thread"}`))
+	if code != http.StatusOK || out.(map[string]any)["told"] != 1 {
+		t.Fatalf("%d %v", code, out)
+	}
+	if m := one(t, drain(in), "board_post"); m["board"] != "group-5" {
+		t.Fatalf("%v", m)
+	}
+	if len(drain(other)) != 0 {
+		t.Fatal("somebody outside the group was told")
+	}
+}
+
 func TestABanClosesTheWebsiteSocketsToo(t *testing.T) {
 	r := newLiveRig(t)
 	w := r.web(9, "Bo", lists{})
