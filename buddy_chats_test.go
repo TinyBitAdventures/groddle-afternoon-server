@@ -14,6 +14,41 @@ const testBuddyChat = int64(buddyChatBase + 12)
 
 // A private chat of buddies (I1344) works as a group's chat does, with nobody told who comes and goes, and
 // whoever left is out of it at once.
+// The administrator took somebody out of a group (I960): they are told, their chat closes in every window, and
+// the ones still in it get no line about it.
+func TestGroupOut(t *testing.T) {
+	r := newLiveRig(t)
+	in := func(id int64, name string) *Client {
+		cl := r.game(id, name, lists{})
+		r.do(cl, map[string]any{"t": "groups_watch", "token": r.groupsToken(id, []int64{5}, "global,newbie")})
+		r.do(cl, map[string]any{"t": "channel_join", "channel": "group:5"})
+		return cl
+	}
+	ada, bo := in(7, "Ada"), in(8, "Bo")
+	web := r.webIn(8, "Bo", []int64{5}, nil)
+	drain(ada)
+	drain(bo)
+	drain(web)
+	r.now = r.now.Add(time.Second)
+	if code, _ := groupOutService(r.hub, []byte(`{"player":8,"group":5,"name":"Pie Club"}`)); code != http.StatusOK {
+		t.Fatal(code)
+	}
+	for who, cl := range map[string]*Client{"game": bo, "web": web} {
+		if got := kinds(drain(cl), "group_out"); len(got) != 1 || got[0]["name"] != "Pie Club" {
+			t.Fatalf("%s: %v", who, got)
+		}
+	}
+	r.do(ada, map[string]any{"t": "channel_say", "channel": "group:5", "text": "Quieter now"})
+	for who, cl := range map[string]*Client{"game": bo, "web": web} {
+		if got := kinds(drain(cl), "channel_said"); len(got) != 0 {
+			t.Fatalf("%s still reads it: %v", who, got)
+		}
+	}
+	if got := kinds(drain(ada), "channel_note"); len(got) != 0 {
+		t.Fatalf("the chat was told: %v", got)
+	}
+}
+
 func TestBuddyChat(t *testing.T) {
 	r := newLiveRig(t)
 	room := groupRoom(testBuddyChat)

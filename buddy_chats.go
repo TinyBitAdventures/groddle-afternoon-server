@@ -13,11 +13,13 @@ package main
 //	site -> server (signed, teleport.go serviceHandlers):
 //	  POST ?call=buddy_chat {"to":[7,9],"chat":1000000012,"what":"new|changed|out","by":7,"name":"Ada","note":"Ada added Bo."}
 //	        200 {"status":"ok"} | 400 {"status":"bad"}
-//	  POST ?call=group_out {"player":9,"group":12}      they are in that group no longer, whatever their signed list says
+//	  POST ?call=group_out {"player":9,"group":12,"name":"Night Owls"}    they are in that group no longer, whatever
+//	        their signed list says (I960: its administrator removed them)
 //	        200 {"status":"ok"} | 400 {"status":"bad"}
 //
 //	server -> every window of the players named:
 //	  {"t":"buddy_chat","chat":1000000012,"what":"new","by":7,"name":"Ada"}    ask the site for the list again
+//	  {"t":"group_out","group":12,"name":"Night Owls"}                       you are not in it any more
 //	and the note, as a channel_note, to the others who have the chat open.
 
 import (
@@ -71,8 +73,9 @@ func buddyChatService(h *Hub, body []byte) (int, any) {
 
 func groupOutService(h *Hub, body []byte) (int, any) {
 	var c struct {
-		Player int64 `json:"player"`
-		Group  int64 `json:"group"`
+		Player int64  `json:"player"`
+		Group  int64  `json:"group"`
+		Name   string `json:"name"`
 	}
 	if json.Unmarshal(body, &c) != nil || c.Player <= 0 || c.Group <= 0 {
 		return http.StatusBadRequest, map[string]string{"status": "bad"}
@@ -80,6 +83,7 @@ func groupOutService(h *Hub, body []byte) (int, any) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.groupOutLocked(c.Player, c.Group)
+	h.toPlayerLocked(c.Player, map[string]any{"t": "group_out", "group": c.Group, "name": renameName(c.Name)}, nil)
 	return http.StatusOK, map[string]string{"status": "ok"}
 }
 
@@ -102,6 +106,9 @@ func (h *Hub) groupOutLocked(id, group int64) {
 		if w := m.watch[id]; w != nil {
 			delete(w.groups, group)
 			delete(w.leads, group)
+		}
+		if r := m.rooms[room]; r != nil {
+			delete(r.members, id) // so the chat is not told that they left
 		}
 		if cl := h.ClientLocked(id); cl != nil && m.open[id][room] == room {
 			m.leaveRoom(cl, room, room, true)
