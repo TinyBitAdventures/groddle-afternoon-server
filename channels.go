@@ -155,6 +155,7 @@ type chanWatch struct {
 	exp     time.Time
 	gr      string // greeters.go: "f", "t" or ""
 	iat     int64  // when the site signed it (greeters.go: an administrator's later word stands over it)
+	free    bool   // chat_slow.go: the team or a chat helper, whom slow mode does not hold
 }
 
 type channels struct {
@@ -164,6 +165,7 @@ type channels struct {
 	rooms  map[string]*chanRoom
 	open   map[int64]map[string]string // player -> the chat as the game names it -> its room
 	rates  map[string]*bucket
+	slow   *chatSlow // chat_slow.go
 
 	rosterFor int64 // who a roster is being made for (names): you are in your own, hidden or not
 
@@ -184,7 +186,7 @@ func newChannels(h *Hub) Module {
 		secret, _ = readSecret(path)
 	}
 	m := &channels{h: h, secret: secret, watch: map[int64]*chanWatch{}, rooms: map[string]*chanRoom{},
-		open: map[int64]map[string]string{}, rates: map[string]*bucket{}}
+		open: map[int64]map[string]string{}, rates: map[string]*bucket{}, slow: newChatSlow()}
 	m.initHistory() // channels_persist.go
 	return m
 }
@@ -354,6 +356,8 @@ type chanClaims struct {
 	C   string `json:"c"`
 	S   string `json:"s"`
 	Gr  string `json:"gr"`
+	Sl  string `json:"slow"` // chat_slow.go: the slow channels, and whether they hold this player
+	Fr  int    `json:"free"`
 	Iat int64  `json:"iat"`
 	Exp int64  `json:"exp"`
 }
@@ -575,7 +579,8 @@ func (m *channels) watchMsg(cl *Client, frame json.RawMessage) {
 	id := cl.ID()
 	m.h.groupsNowLocked(id, groups, c.Iat) // buddy_chats.go: not one they were taken out of since
 	m.h.groupsNowLocked(id, leads, c.Iat)
-	w := &chanWatch{groups: groups, leads: leads, rooms: rooms, silence: silence, exp: time.Unix(c.Exp, 0), gr: c.Gr, iat: c.Iat}
+	w := &chanWatch{groups: groups, leads: leads, rooms: rooms, silence: silence, exp: time.Unix(c.Exp, 0), gr: c.Gr, iat: c.Iat, free: c.Fr == 1}
+	m.slow.learn(c.Sl, c.Iat, m.h.Now().UnixMilli())
 	m.watch[id] = w
 	// group_hall_streets.go (G1312): out of a group hall whose group this list no longer has.
 	if fn, ok := m.h.ProvidedLocked("projects.hallRecheck").(func(*Client)); ok {
@@ -806,6 +811,10 @@ func (m *channels) sayText(cl *Client, ch, text string) bool {
 	}
 	if !m.allow("say", cl, chanSayBurst, chanSayEvery) {
 		m.h.logChatLocked("channel", room, cl, text, "slow_down", nil)
+		return false
+	}
+	if left := m.slowWait(cl, room); left > 0 { // chat_slow.go
+		m.refuse(cl, chatSlowText(left))
 		return false
 	}
 	line := chanLine{ID: id, Name: cl.Name(), Text: filterWords(text), At: m.h.Now().UnixMilli()} // wordfilter.go: heard and kept filtered, logged as typed

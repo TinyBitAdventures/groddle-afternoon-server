@@ -54,6 +54,8 @@ type webSayCall struct {
 	Groups  []int64 `json:"groups"` // the groups the player is a member of (the site's word)
 	Parent  int64   `json:"parent"`
 	Kept    bool    `json:"kept"` // the site has the parent in its history
+	Slow    string  `json:"slow"` // chat_slow.go: the slow channels, and whether they hold this player
+	Free    bool    `json:"free"`
 }
 
 func webSayService(h *Hub, body []byte) (int, any) {
@@ -110,6 +112,13 @@ func webSayService(h *Hub, body []byte) (int, any) {
 	if !m.webAllow(c.Player) {
 		h.logChatAsLocked("channel", room, c.Player, name, text, "slow_down", nil)
 		return http.StatusTooManyRequests, map[string]string{"status": "slow_down"}
+	}
+	now := h.Now()
+	m.slow.learn(c.Slow, now.Unix(), now.UnixMilli())
+	if !c.Free {
+		if left := m.slow.wait(room, c.Player, now.UnixMilli()); left > 0 {
+			return http.StatusTooManyRequests, map[string]string{"status": "slow_mode", "message": chatSlowText(left)}
+		}
 	}
 	line := chanLine{ID: c.Player, Name: name, Text: filterWords(text), At: h.Now().UnixMilli(), Web: true}
 	if c.Parent > 0 {

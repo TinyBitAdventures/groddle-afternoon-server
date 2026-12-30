@@ -269,6 +269,10 @@ func (m *threads) reply(cl *Client, ch, room string, parent int64, text string) 
 		m.h.logChatLocked("channel", room, cl, text, "slow_down", nil) // allow said slow_down
 		return
 	}
+	if left := c.slowWait(cl, room); left > 0 { // chat_slow.go
+		m.refuse(cl, chatSlowText(left))
+		return
+	}
 	id := cl.ID()
 	line := chanLine{ID: id, Name: cl.Name(), Text: filterWords(text), At: m.h.Now().UnixMilli()}
 	line = m.add(ch, room, parent, line)
