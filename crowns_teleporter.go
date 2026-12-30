@@ -114,7 +114,9 @@ func (m *crowns) teleport(cl *Client, _ json.RawMessage) {
 	if strings.HasPrefix(street, "L") {
 		street = "G" + street[1:] // the template's L tsid is the same street
 	}
-	if street != crownsTeleporterStreet {
+	// events.go (O10): Host an Event rooms (PARTY_EV_*) may launch Crowns via the Crown Game Teleporter.
+	onEventStreet := strings.HasPrefix(street, eventStreetPrefix) && len(street) > len(eventStreetPrefix)
+	if street != crownsTeleporterStreet && !onEventStreet {
 		m.refuse(cl, "street", crownsTeleportStreet)
 		return
 	}

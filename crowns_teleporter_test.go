@@ -464,3 +464,29 @@ func TestCrownsTeleporterNoRefundOnceRoundStarts(t *testing.T) {
 		}
 	}
 }
+
+func TestCrownsTeleporterAllowedOnHostEventStreet(t *testing.T) {
+	r, led := newTeleRig(t)
+	ada := r.hub.Connect(Claims{Sub: 1, Name: "Ada"})
+
+	// Classic Party Space and bare prefix are still refused.
+	for _, bad := range []string{"PARTY_1234567890ABCDEF", "PARTY_EV_"} {
+		r.at(ada, bad, 0, 0)
+		drain(ada)
+		r.do(ada, map[string]any{"t": "crown_teleport"})
+		if f := one(t, drain(ada), "crown_refused"); f["why"] != "street" {
+			t.Fatalf("street %q expected refused street, got %v", bad, f)
+		}
+	}
+
+	// Host an Event room (PARTY_EV_*) is allowed to launch Game of Crowns via the teleporter.
+	r.at(ada, "PARTY_EV_AABBCCDDEEFF", 500, 790)
+	drain(ada)
+	mm := r.teleport(ada)
+	if len(led.spends) != 1 || !strings.HasSuffix(led.spends[0], " 1 50 0 game_teleporter") {
+		t.Fatalf("spend on PARTY_EV_ %v", led.spends)
+	}
+	if mm["open"] != true || mm["match"] == "" {
+		t.Fatalf("expected open crown_match from PARTY_EV_, got %v", mm)
+	}
+}
