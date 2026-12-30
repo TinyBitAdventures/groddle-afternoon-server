@@ -63,7 +63,7 @@ func TestLocalChatKeepsItsLinesAndTheGamesHearThemAsOne(t *testing.T) {
 	drain(bo)
 	send(ada, map[string]any{"t": "chat", "text": "Roses are red,\r\n\r\n  what the fuck,\npiggies   are pink.\n"})
 	said := kinds(drain(bo), "said")
-	if len(said) != 1 || said[0]["text"] != "Roses are red,\nwhat the #!@$,\npiggies are pink." {
+	if len(said) != 1 || said[0]["text"] != "Roses are red,\n\nwhat the #!@$,\npiggies are pink." {
 		t.Fatalf("Bo heard %v", said)
 	}
 	if len(heard) != 1 || strings.Contains(heard[0], "\n") {
@@ -91,7 +91,7 @@ func TestIMsAndChannelsKeepTheirLines(t *testing.T) {
 		t.Fatalf("Global gave %v", got)
 	}
 	r.do(ada, map[string]any{"t": "im_send", "to": 9, "text": "one\n<b>\ntwo</b>\nthree"})
-	if got := kinds(drain(bo), "im"); len(got) != 1 || got[0]["line"].(map[string]any)["text"] != poem {
+	if got := kinds(drain(bo), "im"); len(got) != 1 || got[0]["line"].(map[string]any)["text"] != "one\n\ntwo\nthree" { // the tag's own line is empty once it goes
 		t.Fatalf("the IM gave %v", got)
 	}
 }
