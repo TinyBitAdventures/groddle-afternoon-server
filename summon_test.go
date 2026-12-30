@@ -473,13 +473,95 @@ func TestSummonIntoHomes(t *testing.T) {
 	}
 	r.homePassFor(bo, 1, false)
 	r.summonAll(t, ada, bo)
-	if hm.called[2][1].IsZero() {
+	if hm.called[2][1][placeHouse].IsZero() {
 		t.Fatal("no arrival kept")
 	}
 	r.do(bo, map[string]any{"t": "leave"})
 	r.hub.Disconnect(bo)
 	if hm.called[2] != nil {
 		t.Fatal("a disconnect keeps the arrival")
+	}
+}
+
+func TestSummonIntoApartmentsTreehousesModelsAndGroupHalls(t *testing.T) {
+	r, hm := newSummonHomesRig(t)
+	// Register a mock halls.canEnter gate: member (id 2) or open hall "692" allowed; non-member (id 3) on closed hall "693" refused.
+	r.hub.provided["halls.canEnter"] = func(cl *Client, street string) bool {
+		if street == "HALLCLUB_692" {
+			return true // open house or member
+		}
+		if street == "HALLCLUB_693" || street == "HALLLIB_693" {
+			return cl.ID() == 2 // member only
+		}
+		return false
+	}
+
+	ada, bo, cy := r.connect(1, "Ada"), r.connect(2, "Bo"), r.connect(3, "Cy")
+	r.at(bo, "GSTREET2", 0, 0)
+	r.at(cy, "GSTREET2", 0, 0)
+	drain(bo)
+	drain(cy)
+
+	// Owner summons Bo into their apartment, second apartment, treehouse, and model home:
+	// server grants one-arrival pass strictly scoped to that exact place.
+	for _, tc := range []struct {
+		street string
+		place  string
+	}{
+		{"APT_1", "apartment"},
+		{"APT_1_1", "apartment:1"},
+		{"TREE_1", "treehouse"},
+		{"MODEL_1_1", "model:1"},
+	} {
+		r.at(ada, tc.street, 200, -40)
+		drain(ada)
+		g := r.summonAll(t, ada, bo)
+		if g["street"] != tc.street || g["x"] != float64(220) {
+			t.Fatalf("%s: go %v", tc.street, g)
+		}
+		if hm.called[2][1][tc.place].IsZero() {
+			t.Fatalf("%s: expected arrival grant for place %q", tc.street, tc.place)
+		}
+		r.homePassFor(bo, 1, false)
+		// Joining the exact summoned place succeeds once:
+		r.join(bo, tc.street)
+		if f := drain(bo); len(f) == 0 || f[0]["t"] != "street" {
+			t.Fatalf("%s: expected summoned join to succeed, got %v", tc.street, f)
+		}
+		// Second join without key is refused (one-arrival grant consumed, not a key):
+		r.join(bo, "GSTREET2")
+		drain(bo)
+		r.join(bo, tc.street)
+		if errs := kinds(drain(bo), "error"); len(errs) != 1 || errs[0]["code"] != "home_locked" {
+			t.Fatalf("%s: second join should be locked, got %v", tc.street, errs)
+		}
+	}
+
+	// Summon scoped to apartment:1 must NOT open house:
+	r.at(ada, "APT_1_1", 100, 0)
+	drain(ada)
+	r.summonAll(t, ada, bo)
+	r.homePassFor(bo, 1, false)
+	r.join(bo, "HOUSE_1")
+	if errs := kinds(drain(bo), "error"); len(errs) != 1 || errs[0]["code"] != "home_locked" {
+		t.Fatalf("apartment:1 summon must not unlock HOUSE_1: %v", errs)
+	}
+
+	// Group Hall: open/member hall allows summon; closed hall refuses non-member Cy with summonTextThem.
+	r.at(ada, "HALLCLUB_692", 150, 0)
+	drain(ada)
+	if g := r.summonAll(t, ada, cy); g["street"] != "HALLCLUB_692" {
+		t.Fatalf("HALLCLUB_692 open summon failed: %v", g)
+	}
+	r.at(ada, "HALLCLUB_693", 150, 0)
+	drain(ada)
+	r.tick()
+	r.do(ada, map[string]any{"t": "summon", "id": 3})
+	if m := summonOne(t, drain(ada), "summon_refused"); m["text"] != summonTextThem {
+		t.Fatalf("closed hall must refuse non-member: %v", m)
+	}
+	if g := r.summonAll(t, ada, bo); g["street"] != "HALLCLUB_693" {
+		t.Fatalf("closed hall must allow member Bo: %v", g)
 	}
 }
 

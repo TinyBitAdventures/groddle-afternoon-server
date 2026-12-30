@@ -308,12 +308,12 @@ func TestFollowPrivatePlacesLetFollowersGo(t *testing.T) {
 	r.join(ada, "GA5A", 0)
 	r.join(bo, "GA5A", 0)
 	r.follow(bo, ada)
-	r.join(ada, "HOME_1", 0)
+	r.join(ada, "RACE_1", 0)
 	if m := followOne(t, drain(bo), "follow_ended"); m["why"] != "private" {
-		t.Fatalf("home %v", m)
+		t.Fatalf("race %v", m)
 	}
 	if len(kinds(drain(bo), "follow_go")) != 0 {
-		t.Fatal("sent into a home")
+		t.Fatal("sent into a race")
 	}
 	// Off every street (a quest room) for followAwayWait.
 	r.join(ada, "GA5A", 0)
@@ -516,5 +516,52 @@ func TestFollowTeleportFromOwnHomeThroughHomeSceneKey1784(t *testing.T) {
 		if m := followOne(t, drain(f), "follow_ended"); m["why"] != "private" {
 			t.Fatalf("stuck RH_HOME_EXT ended = %v", m)
 		}
+	}
+}
+
+func TestFollowIntoHomesApartmentsAndGroupHalls(t *testing.T) {
+	r := newFollowRig(t)
+	// Mock halls.canEnter: Bo (2) is a member of closed hall 693, Cy (3) is not; hall 692 is open to all.
+	r.hub.provided["halls.canEnter"] = func(cl *Client, street string) bool {
+		if street == "HALLCLUB_692" {
+			return true
+		}
+		if street == "HALLCLUB_693" || street == "HALLLIB_693" {
+			return cl.ID() == 2
+		}
+		return false
+	}
+
+	ada, bo, cy := r.connect(1, "Ada"), r.connect(2, "Bo"), r.connect(3, "Cy")
+	r.join(ada, "GA5A", 0)
+	r.join(bo, "GA5A", 20)
+	r.join(cy, "GA5A", 40)
+	drain(ada)
+	drain(bo)
+	drain(cy)
+	r.follow(bo, ada)
+	r.follow(cy, ada)
+
+	// Leader enters own home street, house, apartment, and Tower: followers come along.
+	for _, st := range []string{"HOME_1", "HOUSE_1", "APT_1", "TOWER_1_2"} {
+		r.join(ada, st, 100)
+		if g := followOne(t, drain(bo), "follow_go"); g["street"] != st {
+			t.Fatalf("%s: bo follow_go = %v", st, g)
+		}
+		if g := followOne(t, drain(cy), "follow_go"); g["street"] != st {
+			t.Fatalf("%s: cy follow_go = %v", st, g)
+		}
+	}
+
+	// Leader enters closed Group Hall 693: member Bo follows in, non-member Cy is dropped with "private".
+	r.join(ada, "HALLCLUB_693", 120)
+	if g := followOne(t, drain(bo), "follow_go"); g["street"] != "HALLCLUB_693" {
+		t.Fatalf("HALLCLUB_693: member bo follow_go = %v", g)
+	}
+	if m := followOne(t, drain(cy), "follow_ended"); m["why"] != "private" {
+		t.Fatalf("HALLCLUB_693: non-member cy expected private end, got %v", m)
+	}
+	if r.m.leaderOf[2] != 1 || r.m.leaderOf[3] != 0 {
+		t.Fatalf("leaders after HALLCLUB_693: bo=%d cy=%d", r.m.leaderOf[2], r.m.leaderOf[3])
 	}
 }

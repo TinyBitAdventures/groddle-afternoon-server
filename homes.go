@@ -207,7 +207,7 @@ type homes struct {
 	asked  map[int64]map[int64]func() bool     // owner -> visitors knocking now (house_auth_req) -> stop the wait
 	askAt  map[[2]int64]string                 // {owner, visitor} -> the door knocked on, read from where the knocker stood
 	knocks map[[2]int64]*knockCount            // {owner, visitor} -> knocks that reached the owner lately (homeKnocksMax)
-	called map[int64]map[int64]time.Time       // visitor -> owner -> until: summoned into the owner's house, one arrival (G668)
+	called map[int64]map[int64]map[string]time.Time // visitor -> owner -> place -> until: summoned/followed into owner's place, one arrival (G668)
 	left   map[int64]string                    // a player's last street, while it was a floor of a house (joined: a walk between floors)
 	spent  *proofJournal                       // proofs used until they expire (proofs.go: kept across a restart)
 	told   map[int64]map[string]accessNote     // owner -> place -> the last door setting told here (accessOf)
@@ -225,7 +225,7 @@ func newHomes(h *Hub) Module {
 		secret, _ = readSecret(path)
 	}
 	return &homes{h: h, secret: secret, passes: map[int64]map[int64]*homePass{}, authed: map[int64]map[int64]map[string]bool{},
-		asked: map[int64]map[int64]func() bool{}, askAt: map[[2]int64]string{}, knocks: map[[2]int64]*knockCount{}, called: map[int64]map[int64]time.Time{}, left: map[int64]string{}, spent: sharedProofs(), told: map[int64]map[string]accessNote{}, rates: map[string]*bucket{}}
+		asked: map[int64]map[int64]func() bool{}, askAt: map[[2]int64]string{}, knocks: map[[2]int64]*knockCount{}, called: map[int64]map[int64]map[string]time.Time{}, left: map[int64]string{}, spent: sharedProofs(), told: map[int64]map[string]accessNote{}, rates: map[string]*bucket{}}
 }
 
 func (m *homes) Register(r *Registry) {
@@ -235,16 +235,70 @@ func (m *homes) Register(r *Registry) {
 	r.Handle("home_key_tell", m.keyTell)
 	r.Handle("home_access_tell", m.accessTell)
 	r.GateJoin(m.gate)
-	// G668, summon.go: the owner summoned visitor into their house; the next join of it lets them in.
+	// G668, summon.go: the owner summoned visitor into their house (or apartment/treehouse/model/lot); the next join lets them in.
 	r.Provide("homes.summoned", func(visitor, owner int64) {
-		if m.called[visitor] == nil {
-			m.called[visitor] = map[int64]time.Time{}
+		m.grantCall(visitor, owner, placeHouse)
+	})
+	r.Provide("homes.summonedPlace", func(visitor, owner int64, place string) {
+		if place == "" {
+			place = placeHouse
 		}
-		m.called[visitor][owner] = m.h.Now().Add(homeSummonLife)
-		// G1018: the site shows the house to someone the owner summoned into it.
-		if proof := m.insideProof(visitor, owner, placeHouse); proof != "" {
-			m.send(visitor, map[string]any{"t": "home_inside", "owner": owner, "inside": proof})
+		m.grantCall(visitor, owner, place)
+	})
+	// summon.go: check whether `from` may summon `to` into an apartment, treehouse, model home, or extra Quarter lot.
+	r.Provide("homes.canSummonRoom", func(from, to *Client, street string) (string, string) {
+		owner, kind, room := homeRoomOf(street)
+		if owner <= 0 {
+			return "here", summonTextHere
 		}
+		place := placeName(kind, room)
+		if m.roomGone(owner, place) {
+			return "here", summonTextHere
+		}
+		if owner == from.ID() || owner == to.ID() {
+			return "", ""
+		}
+		if m.blocked(owner, to.ID()) {
+			return "them", summonTextThem
+		}
+		if m.accessOf(owner, place, m.pass(from.ID(), owner)) == accessOpen {
+			return "", ""
+		}
+		return "here", summonTextHere
+	})
+	// follow.go: check whether `follower` may follow `leader` into a home street, Tower, house, apartment, treehouse, model home, or Quarter lot.
+	r.Provide("homes.canFollow", func(leader, follower *Client, street string) bool {
+		if leader == nil || follower == nil {
+			return false
+		}
+		if owner := towerOwner(street); owner > 0 {
+			return follower.ID() == owner || !m.blocked(owner, follower.ID())
+		}
+		owner, house := doorOwner(street)
+		if owner <= 0 {
+			return false
+		}
+		if !house {
+			// Public home street unless owner blocks the follower.
+			return follower.ID() == owner || !m.blocked(owner, follower.ID())
+		}
+		place := placeOf(street)
+		if place == "" || m.roomGone(owner, place) {
+			return false
+		}
+		if follower.ID() == owner {
+			return true
+		}
+		if m.blocked(owner, follower.ID()) {
+			return false
+		}
+		// OG Glitch main.js:1290: owner walking into their own place brings followers in for that arrival.
+		if leader.ID() == owner {
+			m.grantCall(follower.ID(), owner, place)
+			return true
+		}
+		p := m.pass(follower.ID(), owner)
+		return p.keyFor(place) || m.accessOf(owner, place, p) == accessOpen || m.letIn(owner, follower.ID(), place)
 	})
 	// summon.go door: whose house the summoner stands in, by the site's word (their pass) or the owner's socket.
 	r.Provide("homes.ownerName", func(visitor, owner int64) string {
@@ -642,8 +696,22 @@ func (m *homes) gate(cl *Client, street string) (bool, string, string) {
 			return true, "", ""
 		}
 	}
-	// Nothing else opens an apartment, a treehouse or a model home: no walk between floors, no summons (those are
-	// the house's).
+	// G668: summoned or brought in via follow by the owner (online): this one arrival to that exact place, never a key.
+	if places := m.called[cl.ID()][owner]; places != nil {
+		if until, ok := places[place]; ok {
+			delete(places, place)
+			if len(places) == 0 {
+				delete(m.called[cl.ID()], owner)
+				if len(m.called[cl.ID()]) == 0 {
+					delete(m.called, cl.ID())
+				}
+			}
+			if !until.Before(m.h.Now()) && m.h.ClientLocked(owner) != nil {
+				return true, "", ""
+			}
+		}
+	}
+	// Nothing else opens an apartment, a treehouse or a model home: no walk between floors (those are the house's).
 	if place != placeHouse {
 		return false, "home_locked", homeLockedText(place)
 	}
@@ -652,17 +720,21 @@ func (m *homes) gate(cl *Client, street string) (bool, string, string) {
 	if o, in := homeOwner(cl.Street()); in && o == owner && m.h.ClientLocked(owner) != nil {
 		return true, "", ""
 	}
-	// G668: summoned in by the owner (online): this one arrival, never a key.
-	if until, ok := m.called[cl.ID()][owner]; ok {
-		delete(m.called[cl.ID()], owner)
-		if len(m.called[cl.ID()]) == 0 {
-			delete(m.called, cl.ID())
-		}
-		if !until.Before(m.h.Now()) && m.h.ClientLocked(owner) != nil {
-			return true, "", ""
-		}
-	}
 	return false, "home_locked", homeTextLocked
+}
+
+// grantCall records a one-arrival pass for visitor into owner's place and sends a signed home_inside proof.
+func (m *homes) grantCall(visitor, owner int64, place string) {
+	if m.called[visitor] == nil {
+		m.called[visitor] = map[int64]map[string]time.Time{}
+	}
+	if m.called[visitor][owner] == nil {
+		m.called[visitor][owner] = map[string]time.Time{}
+	}
+	m.called[visitor][owner][place] = m.h.Now().Add(homeSummonLife)
+	if proof := m.insideProof(visitor, owner, place); proof != "" {
+		m.send(visitor, map[string]any{"t": "home_inside", "owner": owner, "inside": proof})
+	}
 }
 
 // leftStreet notes the street a player just left, so joined can tell a walk upstairs from coming in.

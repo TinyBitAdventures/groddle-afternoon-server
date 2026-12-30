@@ -188,6 +188,44 @@ func (m *follows) top(id int64) int64 {
 
 func followPrivate(street string) bool { return street == "" || strings.Contains(street, "_") }
 
+// followSocialPlace is an underscore street that followers may enter when permitted:
+// home streets, houses, Towers, apartments, treehouses, model homes, Quarter lots, and Group Hall rooms/libraries.
+func followSocialPlace(street string) bool {
+	if street == "" {
+		return false
+	}
+	if strings.HasPrefix(street, hallClubPrefix) || strings.HasPrefix(street, hallLibPrefix) {
+		return true
+	}
+	if owner := towerOwner(street); owner > 0 {
+		return true
+	}
+	owner, _ := doorOwner(street)
+	return owner > 0
+}
+
+// canFollowInto checks whether follower f may follow leader l into a social underscore place (home or Group Hall).
+func (m *follows) canFollowInto(l, f *Client, street string) bool {
+	if strings.HasPrefix(street, hallClubPrefix) || strings.HasPrefix(street, hallLibPrefix) {
+		check, ok := m.h.ProvidedLocked("halls.canEnter").(func(*Client, string) bool)
+		return ok && check(f, street)
+	}
+	if check, ok := m.h.ProvidedLocked("homes.canFollow").(func(*Client, *Client, string) bool); ok {
+		return check(l, f, street)
+	}
+	// Fallback when homes module is absent in minimal unit tests: public home streets & Towers allow unblocked followers.
+	if owner := towerOwner(street); owner > 0 {
+		return f.ID() == owner || !blockedBetween(m.h, owner, f.ID())
+	}
+	if owner, house := doorOwner(street); owner > 0 {
+		if !house {
+			return f.ID() == owner || !blockedBetween(m.h, owner, f.ID())
+		}
+		return l.ID() == owner || f.ID() == owner
+	}
+	return false
+}
+
 func (m *follows) refuse(cl *Client, id int64, name, why string) {
 	m.h.SendLocked(cl, map[string]any{"t": "follow_refused", "id": id, "name": name, "why": why})
 }
@@ -520,7 +558,7 @@ func (m *follows) joined(cl *Client) {
 			}
 		} else {
 			m.cancelAway(id)
-			if followPrivate(street) {
+			if followPrivate(street) && !followSocialPlace(street) {
 				m.removeFollowers(id, "private")
 			} else {
 				via := "walk"
@@ -528,15 +566,49 @@ func (m *follows) joined(cl *Client) {
 				if tp != nil && tp.street == street && m.h.Now().Before(tp.exp) {
 					via = "teleport"
 				}
-				m.goFollowers(cl, via)
+				if followPrivate(street) {
+					m.goFollowersChecked(cl, via)
+				} else {
+					m.goFollowers(cl, via)
+				}
 				if via == "teleport" {
 					delete(m.tp, id)
-					m.teleported(cl, tp.kind)
+					if len(m.of[id]) > 0 {
+						m.teleported(cl, tp.kind)
+					}
 				}
 			}
 		}
 	}
 	m.trainFor(id)
+}
+
+// goFollowersChecked sends follow_go to each follower allowed into a home or Group Hall,
+// and drops only followers who may not enter (with why "private").
+func (m *follows) goFollowersChecked(l *Client, via string) {
+	x, y := l.Pos()
+	street := l.Street()
+	var denied []int64
+	for fid := range m.of[l.ID()] {
+		f := m.h.ClientLocked(fid)
+		if f == nil || f.Street() == street {
+			continue
+		}
+		if !m.canFollowInto(l, f, street) {
+			denied = append(denied, fid)
+			continue
+		}
+		sent := append(m.sent[fid], street)
+		if len(sent) > followSentKeep {
+			sent = sent[len(sent)-followSentKeep:]
+		}
+		m.sent[fid] = sent
+		log.Printf("follow: %d goes after %d to %s (%s)", fid, l.ID(), street, via)
+		m.h.SendLocked(f, map[string]any{"t": "follow_go", "id": l.ID(), "name": l.Name(), "street": street, "x": x, "y": y, "dir": l.player.Dir, "via": via})
+	}
+	for _, fid := range denied {
+		m.stopFollowing(fid, "private")
+	}
 }
 
 // goFollowers tells each follower not already there where the leader went.

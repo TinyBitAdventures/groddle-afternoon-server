@@ -226,6 +226,20 @@ func (m *hallSocial) Register(r *Registry) {
 	r.Provide("hallsocial.self", m)
 	r.Provide("hallsocial.open", m.isOpen)
 	r.Provide("hallsocial.close", m.close)
+	r.Provide("halls.canEnter", func(cl *Client, street string) bool {
+		if cl == nil {
+			return false
+		}
+		if strings.HasPrefix(street, hallClubPrefix) {
+			ok, _, _ := m.roomGate(cl, street)
+			return ok
+		}
+		if strings.HasPrefix(street, hallLibPrefix) {
+			ok, _, _ := m.libraryGate(cl, street)
+			return ok
+		}
+		return false
+	})
 }
 
 func (h *Hub) hallSocialOf() *hallSocial {

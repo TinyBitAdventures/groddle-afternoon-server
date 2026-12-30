@@ -281,7 +281,22 @@ func (m *summons) place(from, to *Client) (why, text, party string) {
 		return "here", summonTextHere, ""
 	case strings.HasPrefix(street, homeStreetPrefix), strings.HasPrefix(street, houseStreetPrefix), strings.HasPrefix(street, towerStreetPrefix):
 		return m.homePlace(from, to, street)
+	case strings.HasPrefix(street, hallClubPrefix), strings.HasPrefix(street, hallLibPrefix):
+		check, ok := m.h.ProvidedLocked("halls.canEnter").(func(*Client, string) bool)
+		if !ok || !check(to, street) {
+			return "them", summonTextThem, ""
+		}
+		return "", "", ""
 	case strings.Contains(street, "_"):
+		if owner, _, _ := homeRoomOf(street); owner > 0 {
+			if check, ok := m.h.ProvidedLocked("homes.canSummonRoom").(func(*Client, *Client, string) (string, string)); ok {
+				why, text := check(from, to, street)
+				return why, text, ""
+			}
+			if owner == from.ID() || owner == to.ID() {
+				return "", "", ""
+			}
+		}
 		return "here", summonTextHere, ""
 	}
 	return "", "", ""
@@ -561,10 +576,15 @@ func (m *summons) paid(cl *Client, frame json.RawMessage) {
 		m.h.SendLocked(to, map[string]any{"t": "summon_go", "from": from, "street": home, "door": m.door(cl, owner), "party": false})
 		return
 	}
-	// Into the owner's own house: in for this one arrival (homes.go), as the source's teleport was.
-	if owner, house := homeOwner(street); house && owner == q.from {
-		if let, ok := m.h.ProvidedLocked("homes.summoned").(func(visitor, owner int64)); ok {
-			let(q.to, owner)
+	// Into the owner's own house, apartment, treehouse, model home, or extra Quarter lot: in for this one arrival (homes.go).
+	if owner, house := doorOwner(street); house && owner == q.from {
+		place := placeOf(street)
+		if letPlace, ok := m.h.ProvidedLocked("homes.summonedPlace").(func(visitor, owner int64, place string)); ok {
+			letPlace(q.to, owner, place)
+		} else if place == placeHouse {
+			if let, ok := m.h.ProvidedLocked("homes.summoned").(func(visitor, owner int64)); ok {
+				let(q.to, owner)
+			}
 		}
 	}
 	x, y := cl.Pos()
