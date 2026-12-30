@@ -27,6 +27,7 @@ package main
 //
 //	{"t":"hello","you":{"id":7,"name":"Ada"},"web":true,"off":false,"halls":true}  halls: hall_features.go hallFeatures
 //	{"t":"web_status","channels":["global","help"],"groups":[12]}        after each web_watch
+//	{"t":"channel_note",…}                           the game's own notices in those channels and groups, live only (channels.go webNote)
 //	{"t":"channel_said",…}  {"t":"reacted",…}  {"t":"thread_said",…}     as the game gets them, for each channel
 //	                                                 the reader may read (the groups token), never a line by a
 //	                                                 player the reader blocks
@@ -287,10 +288,15 @@ func (w *webWatch) readsRoom(room string) bool {
 
 // webRoomLocked sends msg to every web socket that may read room, but the ones whose reader blocks author.
 func (h *Hub) webRoomLocked(room string, msg any, author int64) {
+	h.webRoomSkipLocked(room, msg, author, 0)
+}
+
+// webRoomSkipLocked is webRoomLocked, but not to skip's own pages (0: to everyone's).
+func (h *Hub) webRoomSkipLocked(room string, msg any, author, skip int64) {
 	var b []byte
 	h.beginBroadcastLocked()
 	for _, cl := range h.webViewersLocked() {
-		if !cl.ww.readsRoom(room) || (author > 0 && cl.id != author && h.ignoringLocked(cl.id, author)) {
+		if !cl.ww.readsRoom(room) || (skip > 0 && cl.id == skip) || (author > 0 && cl.id != author && h.ignoringLocked(cl.id, author)) {
 			continue
 		}
 		if b == nil {

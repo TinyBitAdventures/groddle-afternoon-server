@@ -83,6 +83,7 @@ func (m *channels) groupRenamed(group int64, name, by string) {
 		r.history = append([]chanLine{}, r.history[over:]...)
 	}
 	m.broadcast(room, map[string]any{"t": "channel_note", "channel": room, "text": text, "at": at}, 0)
+	m.webNote(room, text, at, nil, 0)
 	m.toGroup(group, map[string]any{"t": "group_renamed", "group": group, "name": name})
 }
 

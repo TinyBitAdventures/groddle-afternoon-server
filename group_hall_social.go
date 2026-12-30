@@ -465,6 +465,7 @@ func (c *channels) groupNote(group int64, text string) {
 		r.history = append([]chanLine{}, r.history[over:]...)
 	}
 	c.broadcast(room, map[string]any{"t": "channel_note", "channel": room, "text": text, "at": at}, 0)
+	c.webNote(room, text, at, nil, 0)
 }
 
 // note puts an Activity line in the group's chat.

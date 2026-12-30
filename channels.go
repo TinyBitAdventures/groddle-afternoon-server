@@ -32,7 +32,8 @@ package main
 //	        ("web":true on a line said from the website, webchat.go; history lines carry it too)
 //	{"t":"channel_note","channel":"group:12","text":"Ada has joined"}                              the source's lines from "God"
 //	{"t":"channel_note","channel":"global","text":"…","at":…}                                      a server notice (notice: the featured street project, projects_featured.go);
-//	        kept in the chat's history as {"note":true,"text":"…","at":…} (id 0, no name)
+//	        kept in the chat's history as {"note":true,"text":"…","at":…} (id 0, no name); every notice but a
+//	        roster reaches the website's /chat/ readers of that chat too, live only (webNote)
 //	{"t":"group_renamed","group":12,"name":"Zebra Club"}                                           the site renamed a group of yours (group_rename.go, with a note in its chat)
 //	{"t":"group_invited","group":12,"name":"Zebra Club","by":"Ada"}                                a member invited you to a group (group_invite.go, the site's call)
 //	{"t":"error","code":"channels","message":"…"}
@@ -287,6 +288,30 @@ func (m *channels) noticeEvent(room, text string, event map[string]any) {
 		}
 		m.send(id, frame)
 	}
+	m.webNote(room, text, at, event, 0)
+}
+
+// webNote gives a notice to the website's /chat/ readers of its room (web.go), live only: it is kept nowhere
+// for them. They get it as the game does (channel_note), a group's only for its members by their signed list
+// (readsRoom). by is the player it is about or from (0: nobody's): it is not sent to their own pages, nor to
+// a reader who blocks them, whose page draws none of their lines either. Of an event's card only the invite
+// code goes, for the link the game's own line has.
+func (m *channels) webNote(room, text string, at int64, event map[string]any, by int64) {
+	ch := room
+	if room == "newbie" {
+		ch = "help" // as the page names it, as the game does (roomFor)
+	}
+	msg := map[string]any{"t": "channel_note", "channel": ch, "text": text, "at": at}
+	skip := by
+	if event != nil {
+		if code, _ := event["code"].(string); code != "" {
+			msg["event"] = map[string]any{"code": code}
+		}
+		if host, _ := event["hostId"].(int64); host > 0 {
+			by, skip = host, 0 // the host's own page shows the line, as their game does
+		}
+	}
+	m.h.webRoomSkipLocked(room, msg, by, skip)
 }
 
 // audience is room's members when id may react to its lines there ("" why), else why not.
@@ -680,6 +705,7 @@ func (m *channels) joinRoom(cl *Client, ch, room string) {
 		m.send(id, map[string]any{"t": "channel_note", "channel": ch, "text": rosterText(m.names(room, id))})
 		if !m.h.OffLocked(id) { // presence.go: nobody hears a hidden player come
 			m.broadcast(room, map[string]any{"t": "channel_note", "channel": ch, "text": cl.Name() + " has joined"}, id)
+			m.webNote(room, cl.Name()+" has joined", m.h.Now().UnixMilli(), nil, id)
 		}
 	}
 	r.members[id] = true
@@ -696,6 +722,7 @@ func (m *channels) leaveRoom(cl *Client, ch, room string, tell bool) {
 		delete(r.members, id)
 		if isGroupRoom(room) && !m.h.OffLocked(id) {
 			m.broadcast(room, map[string]any{"t": "channel_note", "channel": ch, "text": cl.Name() + " has left"}, id)
+			m.webNote(room, cl.Name()+" has left", m.h.Now().UnixMilli(), nil, id)
 		}
 	}
 	if open := m.open[id]; open != nil {
