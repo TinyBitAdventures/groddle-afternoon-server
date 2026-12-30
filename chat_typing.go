@@ -63,7 +63,7 @@ func (m *chatTyping) typing(cl *Client, frame json.RawMessage) {
 	said := map[string]any{"t": "chat_typing", "id": id, "name": cl.Name()}
 	if msg.With > 0 {
 		im, _ := m.h.ProvidedLocked("ims.self").(*ims)
-		if im == nil || msg.With == id || im.convs[pairOf(id, msg.With)] == nil || blockedBetween(m.h, id, msg.With) || m.h.modSilencedLocked(id, "im") {
+		if im == nil || msg.With == id || im.convs[pairOf(id, msg.With)] == nil || blockedBetween(m.h, id, msg.With) || m.h.modIMRestrictedLocked(id, msg.With) {
 			return
 		}
 		said["with"] = id

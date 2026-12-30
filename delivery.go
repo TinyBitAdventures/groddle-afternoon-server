@@ -84,6 +84,7 @@ var deliveries = map[string]delivery{
 	"box_changed":            {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"buddies_status":         {deliverAnswer, "the answer to this socket's own request, decided in the same moment in the hub: a page that lost its socket asks again (or the act did nothing)", ""},
 	"buddy_added":            {deliverMoment, "a moment's effect on whoever is there (mood, a buff, a counter), as Glitch gave it to the players present; a dropped socket misses that one", ""},
+	"buddy_chat":             {deliverStreet, "a private chat of theirs is new, renamed or left; the groups list the page asks for at every connection has them all", ""},
 	"buddy_moved":            {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"buddy_offline":          {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"buddy_online":           {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},

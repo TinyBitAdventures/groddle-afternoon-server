@@ -379,6 +379,7 @@ func (h *Hub) webWatchLocked(cl *Client, frame []byte) {
 		refuse(errChanToken.Error())
 		return
 	}
+	h.groupsNowLocked(cl.id, groups, gc.Iat) // buddy_chats.go
 	exp := time.Unix(min(bc.Exp, gc.Exp), 0)
 	cl.ww = &webWatch{rooms: rooms, groups: groups, silence: silence, bud: bud, rev: rev, ign: ign, exp: exp}
 	chans := []string{}

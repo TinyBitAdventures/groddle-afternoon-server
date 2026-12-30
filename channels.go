@@ -444,6 +444,8 @@ func groupChannel(channel string) (int64, bool) {
 
 func isGroupRoom(room string) bool { return strings.HasPrefix(room, "group:") }
 
+func groupRoom(id int64) string { return "group:" + strconv.FormatInt(id, 10) }
+
 func knownChannel(channel string) bool {
 	if channel == "global" || channel == "help" || channel == "trade" || channel == "greeters" {
 		return true
@@ -571,6 +573,8 @@ func (m *channels) watchMsg(cl *Client, frame json.RawMessage) {
 		return
 	}
 	id := cl.ID()
+	m.h.groupsNowLocked(id, groups, c.Iat) // buddy_chats.go: not one they were taken out of since
+	m.h.groupsNowLocked(id, leads, c.Iat)
 	w := &chanWatch{groups: groups, leads: leads, rooms: rooms, silence: silence, exp: time.Unix(c.Exp, 0), gr: c.Gr, iat: c.Iat}
 	m.watch[id] = w
 	// group_hall_streets.go (G1312): out of a group hall whose group this list no longer has.
@@ -704,7 +708,7 @@ func (m *channels) joinRoom(cl *Client, ch, room string) {
 		m.rooms[room] = r
 	}
 	m.send(id, map[string]any{"t": "channel_joined", "channel": ch, "history": m.history(room, id)})
-	if isGroupRoom(room) {
+	if isGroupRoom(room) && !isBuddyChat(room) {
 		// The one joining hears who is there; everyone there hears they joined.
 		m.send(id, map[string]any{"t": "channel_note", "channel": ch, "text": rosterText(m.names(room, id))})
 		if !m.h.OffLocked(id) { // presence.go: nobody hears a hidden player come
@@ -724,7 +728,7 @@ func (m *channels) leaveRoom(cl *Client, ch, room string, tell bool) {
 	id := cl.ID()
 	if r := m.rooms[room]; r != nil && r.members[id] {
 		delete(r.members, id)
-		if isGroupRoom(room) && !m.h.OffLocked(id) {
+		if isGroupRoom(room) && !isBuddyChat(room) && !m.h.OffLocked(id) {
 			m.broadcast(room, map[string]any{"t": "channel_note", "channel": ch, "text": cl.Name() + " has left"}, id)
 			m.webNote(room, cl.Name()+" has left", m.h.Now().UnixMilli(), nil, id)
 		}

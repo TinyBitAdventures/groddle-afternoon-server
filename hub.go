@@ -207,6 +207,8 @@ type Hub struct {
 
 	mu      sync.Mutex
 	clients map[int64]*Client
+	// groupsOut is who was taken out of which group ([player, group] to when, unix seconds): buddy_chats.go.
+	groupsOut map[[2]int64]int64
 	streets map[string]map[int64]*Client
 	logins  map[int64]int64 // login id to the one character of it with a game socket now (closeOtherCharacter)
 

@@ -143,7 +143,20 @@ func (h *Hub) modSilencedRoomLocked(id int64, room string) bool {
 	case "help", "newbie":
 		return h.modSilencedLocked(id, "help")
 	}
+	if isBuddyChat(room) { // buddy_chats.go: private, as an IM is
+		return h.modIMPausedLocked(id)
+	}
 	return false
+}
+
+// modIMPausedLocked is whether a moderator paused all of a player's IMs (not only those to strangers).
+func (h *Hub) modIMPausedLocked(id int64) bool {
+	m := h.moderationOf()
+	if m == nil {
+		return false
+	}
+	w, ok := m.words[id]
+	return ok && w.im != "" && w.im != "buddies" && (w.imUntil == 0 || h.now().UnixMilli() < w.imUntil)
 }
 
 // modIMRestrictedLocked is whether a moderator's IM restriction stops from writing to to.

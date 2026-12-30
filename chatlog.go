@@ -257,7 +257,7 @@ func (h *Hub) logChatLineLocked(kind, where string, id int64, name, text, why st
 		h.signalChatRefusedLocked(id, name) // modsignals.go: refused lines are a moderation signal
 	}
 	c := h.chatlogOf()
-	if c == nil {
+	if c == nil || isBuddyChat(where) { // buddy_chats.go: private, as an IM is
 		return
 	}
 	at := h.now()
@@ -272,7 +272,7 @@ func (h *Hub) logChatLineLocked(kind, where string, id int64, name, text, why st
 // logDeletionLocked writes a deletion of a line (chatdelete.go, chatdelete_own.go). Under the hub lock; never waits.
 func (h *Hub) logDeletionLocked(d chatDeletion) {
 	c := h.chatlogOf()
-	if c == nil {
+	if c == nil || isBuddyChat(d.Where) {
 		return
 	}
 	at := h.now()
