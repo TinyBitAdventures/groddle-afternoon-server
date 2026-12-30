@@ -17,7 +17,7 @@ package main
 // lets only the owner, holders of the site's pass and, in the house, a
 // key-holder or someone let in), that only the owner sets one down, and that
 // neither blocks the other. It names the place to the site ("street",
-// "house", "house:<floor>", "tower:<floor>"; lane HOMES2, Austin 2026-11-01: "Machines may
+// "house", "house:<floor>", "tower:<floor>", and I1277 "apartment", "treehouse:1", "lot:1"; lane HOMES2, Austin 2026-11-01: "Machines may
 // stand on the home street, in the house and in the Tower"), so a machine is
 // used only by someone standing where it stands. The site decides the rest from the
 // machine's row, the recipe data and the actor's ledger and stored save
@@ -398,9 +398,16 @@ var machineHallRooms = map[string]string{
 	"GHALLROOM00698": "mr:h698",
 }
 
+// machineHomeKinds are the owner's other homes a machine may stand in (I1277, Austin 2026-12-30; the site's
+// HomeMachines::HOME_ROOMS, the game's MACHINE_HOMES). An Alakol estate is left out: its rooms are on several
+// levels, and a machine remembers only its x. So are a Bottletree apartment's, which the site refuses (this
+// server's street is APT_ for both).
+var machineHomeKinds = map[string]bool{"apartment": true, "treehouse": true, "lot": true}
+
 // machinePlace names where in owner's home a street is: "street" (HOME_<owner>), "house"
-// (HOUSE_<owner>, the ground floor), "house:<floor>" (HOUSE_<owner>_<floor>, an upper floor) or
-// "tower:<floor>" (TOWER_<owner>_<floor>); in a public machine room its place, whoever the owner;
+// (HOUSE_<owner>, the ground floor), "house:<floor>" (HOUSE_<owner>_<floor>, an upper floor),
+// "tower:<floor>" (TOWER_<owner>_<floor>), or another home of theirs by its place ("apartment",
+// "treehouse:1", "lot:1": APT_<owner>, TREE_<owner>_1, LOT_<owner>_1); in a public machine room its place, whoever the owner;
 // in a Group Hall machine room its place for fixed room machines (owner 0); "" anywhere else.
 func machinePlace(street string, owner int64) (string, string) {
 	if p := machineRooms[street]; p != "" {
@@ -427,6 +434,13 @@ func machinePlace(street string, owner int64) (string, string) {
 			return "", ""
 		}
 		return "house:" + strconv.Itoa(f), street
+	}
+	// I1277: another home of theirs (home_kinds.go), by its place's name. Not an Alakol estate.
+	if o, kind, room := homeRoomOf(street); o > 0 {
+		if o != owner || !machineHomeKinds[kind] {
+			return "", ""
+		}
+		return placeName(kind, room), street
 	}
 	o, house := homeOwner(street)
 	if o != owner || o == 0 {

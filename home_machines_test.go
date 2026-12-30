@@ -787,3 +787,57 @@ func TestFixedCommunityRoomMachinesSyncAcrossAllThirteenRooms(t *testing.T) {
 		t.Fatalf("refused fixed acts must never reach the site: before=%d after=%d", callsBefore, len(r.site.calls))
 	}
 }
+
+// I1277 (Austin 2026-12-30): the owner's apartment, treehouse and extra Quarter house take a machine too,
+// each by its own place; an Alakol estate, another's home and a misspelt one never.
+func TestMachinesStandInTheOwnersOtherHomes(t *testing.T) {
+	for street, place := range map[string]string{
+		"APT_7": "apartment", "APT_7_2": "apartment:2", "TREE_7": "treehouse", "TREE_7_99": "treehouse:99", "LOT_7_1": "lot:1",
+	} {
+		if p, s := machinePlace(street, 7); p != place || s != street {
+			t.Fatalf("%s: %q %q", street, p, s)
+		}
+	}
+	for _, s := range []string{"MODEL_7_1", "MODEL_7", "LOT_7", "LOT_7_0", "APT_9", "TREE_9_1", "LOT_9_1", "APT_7_0", "APT_7_01", "APT_7_100", "TREE_7_1_1", "APT_"} {
+		if p, _ := machinePlace(s, 7); p != "" {
+			t.Fatalf("%s takes no machine of Ada's: %q", s, p)
+		}
+	}
+	r := newMachineRig(t)
+	ada, bo, cy := r.connect(7, "Ada"), r.connect(9, "Bo"), r.connect(11, "Cy")
+	r.join(ada, "APT_7")
+	r.placePass(bo, 7, "Ada", false, true)
+	r.join(bo, "APT_7")
+	r.pass(cy, 7, "Ada", true)
+	r.join(cy, "APT_7")
+	drain(ada)
+	drain(bo)
+	drain(cy)
+	r.do(ada, map[string]any{"t": "home_machine", "req": 1, "owner": 7, "verb": "place", "class": "woodworker", "rx": 300})
+	r.settle()
+	if c := r.site.calls[0]; c.Place != "apartment" || c.Owner != 7 || c.Actor != 7 {
+		t.Fatalf("the site hears the apartment: %+v", c)
+	}
+	only(t, drain(ada), "home_machine_done")
+	if a := only(t, drain(bo), "home_machine_changed"); a["verb"] != "place" {
+		t.Fatalf("one let into it sees it: %v", a)
+	}
+	// Someone with that apartment's key uses it, and sets none of their own down there.
+	r.do(bo, map[string]any{"t": "home_machine", "req": 2, "owner": 7, "verb": "refuel", "id": "hm-00000000000000aa"})
+	r.settle()
+	if c := r.site.calls[1]; c.Place != "apartment" || c.Actor != 9 {
+		t.Fatalf("the site hears Bo there: %+v", c)
+	}
+	drain(bo)
+	r.do(bo, map[string]any{"t": "home_machine", "req": 3, "owner": 7, "verb": "place", "class": "woodworker", "rx": 600})
+	r.settle()
+	if a := only(t, drain(bo), "home_machine_done"); a["why"] != "own" || len(r.site.calls) != 2 {
+		t.Fatalf("only the owner sets one down: %v", a)
+	}
+	// The house's key opens no apartment: Cy never got in, so nothing of his reaches the site.
+	r.do(cy, map[string]any{"t": "home_machine", "req": 4, "owner": 7, "verb": "take", "id": "hm-00000000000000aa"})
+	r.settle()
+	if a := only(t, drain(cy), "home_machine_done"); a["why"] != "away" || len(r.site.calls) != 2 {
+		t.Fatalf("Cy is not in the apartment: %v", a)
+	}
+}
