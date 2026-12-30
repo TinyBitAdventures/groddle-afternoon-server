@@ -20,6 +20,8 @@ Group=groddle
 # -patches on (since v0.18.0): shared street Patches (patches.go, G564); -patches off turns them dark again. -patches-seed is the payout's winners
 # (patches_seed.go): the release copies tools/patches/payout.mjs --seed-out's file there before the restart;
 # with no file there is nothing to plant.
+# -night-lights: the Night Lights Feat's first and last day (feats_night.go), each from 05:00 UTC, midnight US
+# Eastern. It opens and closes by itself and does nothing once its days are over.
 # A drop-in adds flags through GRODDLE_REALTIME_EXTRA (one word each, e.g. Environment=GRODDLE_REALTIME_EXTRA=-gate-log-only=street: Environment= splits at spaces),
 # never by replacing ExecStart: a copied ExecStart misses every flag added after it (12-14 to 12-19 the events and
 # Testers' Lab files saved to read-only /etc and were lost at each restart). install-remote.sh refuses such a drop-in.
@@ -29,7 +31,7 @@ ExecStart=/opt/groddle-realtime/groddle-realtime -addr 127.0.0.1:8793 -secret-fi
   -feats-file /var/lib/groddle-realtime/realtime-feats.json -hi-file /var/lib/groddle-realtime/realtime-hi.json \
   -credits-file /var/lib/groddle-realtime/realtime-credits.jsonl -objects-file /var/lib/groddle-realtime/realtime-objects.json \
   -gardens-file /var/lib/groddle-realtime/realtime-gardens.json -patches on -patches-file /var/lib/groddle-realtime/realtime-patches.json \
-  -patches-seed /var/lib/groddle-realtime/realtime-patches-seed.json \
+  -patches-seed /var/lib/groddle-realtime/realtime-patches-seed.json -night-lights 2027-01-06..2027-01-08 \
   -rook-file /var/lib/groddle-realtime/realtime-rook.json -quoins-file /var/lib/groddle-realtime/realtime-quoins.json \
   -crowns-file /var/lib/groddle-realtime/realtime-crowns.json -mayhem-file /var/lib/groddle-realtime/realtime-mayhem.json -party-file /var/lib/groddle-realtime/realtime-party.json \
   -bans-file /var/lib/groddle-realtime/realtime-bans.json -birthday-file /var/lib/groddle-realtime/realtime-birthday.json -tester-lab-file /var/lib/groddle-realtime/realtime-tester-lab.json -events-file /var/lib/groddle-realtime/realtime-events.json -uses-file /var/lib/groddle-realtime/realtime-uses.json -toys-file /var/lib/groddle-realtime/realtime-toys.json \

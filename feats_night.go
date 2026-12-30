@@ -31,10 +31,14 @@ package main
 //     not kept.
 //   - Only the world's streets: not homes, halls, party spaces or community maps.
 //
+// Its days (Austin 2026-12-30) are January 6 to 8, 2027, in deploy/groddle-realtime.service: it opens at
+// 12:00 AM US Eastern on Wednesday January 6 and closes at 12:00 AM on Saturday January 9, by itself.
+//
 // What is held is kept from when the flag is set (jars filled in the days before count) until the last
 // day is over, in the Feats' state file. With no flag nothing is kept and nothing here does anything.
 //
-// Server to client, only while the flag is set and its days are not over:
+// Server to client, only from the start of its first day to the end of its last (before that nothing says it
+// is coming: Austin 2026-12-30):
 //
 //	feat_state carries "event":{"feat":"night_lights","start":ms,"end":ms}, so the Calendar has the days
 //	feat_counted (feats.go) for each one let out during a run: n 1, or n 0 with reason "day", "seen" (it
@@ -133,12 +137,15 @@ func (m *feats) nightOpen() bool {
 	return m.ms() < end
 }
 
-// nightEvent is feat_state's "event", nil when there is none.
+// nightEvent is feat_state's "event", nil when there is none, or not yet.
 func (m *feats) nightEvent() map[string]any {
 	if m.night == nil || !m.nightOpen() {
 		return nil
 	}
 	start, end := m.nightSpan()
+	if m.ms() < start {
+		return nil
+	}
 	return map[string]any{"feat": nightLightsFeat, "start": start, "end": end}
 }
 

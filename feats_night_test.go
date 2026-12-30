@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -155,11 +157,51 @@ func TestNightLightsTakesItsDaysAndNoOthersTurnMoves(t *testing.T) {
 			t.Fatalf("%s: %s, without the event %s", now, is, was)
 		}
 	}
+}
+
+// The live server's days (deploy/groddle-realtime.service, Austin 2026-12-30: January 6 to 8, 2027), to the
+// second at both ends, by the clock alone: open at midnight Eastern, nothing said before, gone after.
+func TestNightLightsLiveDaysOpenAndCloseByThemselves(t *testing.T) {
+	unit, err := os.ReadFile("deploy/groddle-realtime.service")
+	if err != nil {
+		t.Fatal(err)
+	}
+	flags := regexp.MustCompile(`(?m) -night-lights (\S+)`).FindAllStringSubmatch(string(unit), -1)
+	if len(flags) != 1 || flags[0][1] != nightDates {
+		t.Fatalf("the live unit's days: %v", flags)
+	}
+	east := time.FixedZone("EST", -5*3600)
+	opens, closes := time.Date(2027, 1, 6, 0, 0, 0, 0, east), time.Date(2027, 1, 9, 0, 0, 0, 0, east)
+	n := newNightRig(t, flags[0][1], opens.Add(-time.Second), "", "")
 	a := n.on(1, "Ada", 0)
-	n.send(a, map[string]any{"t": "feat_sync"})
-	ev, _ := kinds(n.drain(a), "feat_state")[0]["event"].(map[string]any)
-	if ev == nil || int64(num(ev["start"])) != at("2027-01-06 05:00").UnixMilli() || int64(num(ev["end"])) != at("2027-01-09 05:00").UnixMilli() {
-		t.Fatalf("the Calendar hears the days ahead: %v", ev)
+	state := func() map[string]any {
+		t.Helper()
+		n.drain(a)
+		n.send(a, map[string]any{"t": "feat_sync"})
+		return kinds(n.drain(a), "feat_state")[0]
+	}
+	quiet := func(when string) {
+		t.Helper()
+		b, _ := json.Marshal(state())
+		n.send(a, map[string]any{"t": "feat_add", "feat": nightLightsFeat, "n": 1})
+		c, _ := json.Marshal(n.drain(a))
+		if strings.Contains(string(b), nightLightsFeat) || !strings.Contains(string(c), "not_today") {
+			t.Fatalf("%s: %s %s", when, b, c)
+		}
+	}
+	quiet("a second before it opens")
+	for _, now := range []time.Time{opens, opens.Add(30 * time.Hour), closes.Add(-time.Second)} {
+		n.now = now
+		st := state()
+		ev, _ := st["event"].(map[string]any)
+		if st["feat"] != nightLightsFeat || int64(num(ev["start"])) != opens.UnixMilli() || int64(num(ev["end"])) != closes.UnixMilli() {
+			t.Fatalf("%s: %v", now, st)
+		}
+	}
+	n.now = closes
+	st := state()
+	if _, has := st["event"]; has || st["feat"] == nightLightsFeat {
+		t.Fatalf("the second it closes: %v", st)
 	}
 }
 
