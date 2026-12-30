@@ -613,6 +613,10 @@ func (m *channels) watchMsg(cl *Client, frame json.RawMessage) {
 	}
 	chanLog("player %d (%s): watching %d groups, channels %v", id, cl.Name(), len(gs), cs)
 	m.send(id, map[string]any{"t": "groups_status", "groups": nonNil(gs), "channels": nonNilS(cs), "newbie": rooms["newbie"], "open": m.openList(id)})
+	// chat_places.go: how far they have read, from their other windows.
+	if fn, ok := m.h.ProvidedLocked("places.tell").(func(*Client)); ok {
+		fn(cl)
+	}
 	// greeters.go: the greeter word may have changed.
 	if fn, ok := m.h.ProvidedLocked("greeters.watched").(func(*Client)); ok {
 		fn(cl)

@@ -21,6 +21,7 @@ package main
 //	{"t":"active"}                                   the reader did something (presence.go idle)
 //	{"t":"react",…} {"t":"im_react",…} {"t":"im_read","with":9}   as the game's (reactions.go, im.go), after web_watch:
 //	                                                 a channel line the lists let it read; its own IMs
+//	{"t":"channel_read","channel":"global","lid":…}  how far it has read (chat_places.go)
 //	{"t":"ping"}
 //
 // Server to client:
@@ -324,8 +325,8 @@ func (h *Hub) handleWebLocked(cl *Client, kind string, frame []byte) {
 		h.touchLocked(cl.id)
 	case "web_watch":
 		h.webWatchLocked(cl, frame)
-	case "react", "im_react", "im_read":
-		// The reactions and read marks of the lines this socket has (reactions.go, im.go), after its lists.
+	case "react", "im_react", "im_read", "channel_read":
+		// The reactions and read marks of the lines this socket has (reactions.go, im.go, chat_places.go), after its lists.
 		if cl.ww == nil {
 			h.queueLocked(cl, map[string]any{"t": "error", "code": "web", "message": "Your lists are not checked yet."})
 			return

@@ -24,6 +24,7 @@ package main
 //	{"k":"delete","seq":5,"lid":1730000000123,"by":1,"at":1730000000000}             an administrator deleted that channel
 //	        or thread line for everyone (chatdelete.go); at is when, by who
 //	{"k":"purge","seq":6,"id":7,"at":1730000000000,"by":1}   a moderator purged what player 7 said from at on (moderation.go)
+//	{"k":"read","seq":8,"id":7,"room":"global","lid":1730000000123}   player 7 has read that far in the chat (chat_places.go)
 //	{"k":"flag","seq":7,"id":7,"name":"Ada","signal":"im_fanout","n":9,"window":600}   a moderation signal (modsignals.go), no words
 //
 // room: global, help, newbie, trade or group:<id> (channels.go rooms). Every
