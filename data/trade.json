@@ -599,6 +599,7 @@
 "potion_garden_plant":{"max":1,"name":"Seed-Dibber Libation","plural":"Seed-Dibber Libations","pts":5},
 "potion_garden_water":{"max":1,"name":"Soak-All Solution","plural":"Soak-All Solutions","pts":5},
 "potion_keycutter_tonic":{"max":1,"name":"Keycutter Tonic","plural":"Keycutter Tonics","pts":5},
+"potion_pocket_size":{"max":1,"name":"Pocket-Size Potion","plural":"Pocket-Size Potions","pts":5},
 "potion_rainbow_juice":{"max":1,"name":"Rainbow Juice","plural":"Rainbow Juices"},
 "potion_rook_balm":{"max":1,"name":"Rook Balm","plural":"Rook Balms","pts":5},
 "potion_trantsformation_fluid":{"max":1,"name":"Trantsformation Fluid","plural":"Trantsformation Fluids","pts":3},
