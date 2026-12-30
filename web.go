@@ -325,8 +325,9 @@ func (h *Hub) handleWebLocked(cl *Client, kind string, frame []byte) {
 		h.touchLocked(cl.id)
 	case "web_watch":
 		h.webWatchLocked(cl, frame)
-	case "react", "im_react", "im_read", "channel_read":
-		// The reactions and read marks of the lines this socket has (reactions.go, im.go, chat_places.go), after its lists.
+	case "react", "im_react", "im_read", "channel_read", "chat_typing":
+		// The reactions and read marks of the lines this socket has (reactions.go, im.go, chat_places.go) and its
+		// writing (chat_typing.go), after its lists.
 		if cl.ww == nil {
 			h.queueLocked(cl, map[string]any{"t": "error", "code": "web", "message": "Your lists are not checked yet."})
 			return
@@ -392,7 +393,7 @@ func (h *Hub) webWatchLocked(cl *Client, frame []byte) {
 		gs = append(gs, g)
 	}
 	sort.Slice(gs, func(i, j int) bool { return gs[i] < gs[j] })
-	h.queueLocked(cl, map[string]any{"t": "web_status", "channels": chans, "groups": gs})
+	h.queueLocked(cl, map[string]any{"t": "web_status", "channels": chans, "groups": gs, "typing": true})
 	for _, fn := range h.onWeb {
 		fn(cl, "watch")
 	}

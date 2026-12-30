@@ -29,7 +29,7 @@ func newLiveRig(t *testing.T) *liveRig {
 	savedB, savedC, savedIM, savedF, savedS, savedBans, saved := buddySecretForTest, chanSecretForTest, imFileForTest, chatStoreFileForTest, chatStoreSinkForTest, bansFileForTest, modules
 	buddySecretForTest, chanSecretForTest, imFileForTest, chatStoreFileForTest, chatStoreSinkForTest, bansFileForTest = buddyTestSecret, chanTestSecret, "", "", r.sink, "off"
 	modules = []moduleFactory{newBuddies, newChannels, newParties, newAdmin, newIMs, newReacts,
-		func(h *Hub) Module { r.cs = newChatStore(h).(*chatStore); return r.cs }, newThreads, newPresence, newChatPlaces}
+		func(h *Hub) Module { r.cs = newChatStore(h).(*chatStore); return r.cs }, newThreads, newPresence, newChatPlaces, newChatTyping}
 	r.hub = NewHub(func() time.Time { return r.now })
 	buddySecretForTest, chanSecretForTest, imFileForTest, chatStoreFileForTest, chatStoreSinkForTest, bansFileForTest, modules = savedB, savedC, savedIM, savedF, savedS, savedBans, saved
 	r.hub.afterFunc = func(d time.Duration, fn func()) func() bool {

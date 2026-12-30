@@ -58,15 +58,16 @@ func (m *chatPlaces) Register(r *Registry) {
 	r.Provide("places.tell", m.tell)
 }
 
-// roomOf is the room behind the chat a socket names, when that socket may read it; "" otherwise.
-func (m *chatPlaces) roomOf(cl *Client, ch string) string {
-	cm, _ := m.h.ProvidedLocked("channels.self").(*channels)
+// socketRoomLocked is the room behind the chat a socket names, game or website, when that socket may read
+// it now; "" otherwise.
+func (h *Hub) socketRoomLocked(cl *Client, ch string) string {
+	cm, _ := h.ProvidedLocked("channels.self").(*channels)
 	if cm == nil || !knownChannel(ch) {
 		return ""
 	}
 	w := cm.watchFor(cl)
 	if cl.web {
-		if cl.ww == nil || cl.ww.exp.Before(m.h.Now()) {
+		if cl.ww == nil || cl.ww.exp.Before(h.Now()) {
 			return ""
 		}
 		w = &chanWatch{rooms: cl.ww.rooms, groups: cl.ww.groups}
@@ -100,7 +101,7 @@ func (m *chatPlaces) read(cl *Client, frame json.RawMessage) {
 		b = &bucket{}
 		m.rates[id] = b
 	}
-	room := m.roomOf(cl, msg.Channel)
+	room := m.h.socketRoomLocked(cl, msg.Channel)
 	if room == "" || !b.take(m.h.Now(), placeBurst, placeEvery) {
 		return // nothing to say: the next place says this one too
 	}
@@ -120,14 +121,7 @@ func (m *chatPlaces) read(cl *Client, frame json.RawMessage) {
 	}
 	m.dirty[id][room] = true
 	said := map[string]any{"t": "channel_read", "channel": chatName(room), "lid": msg.Lid}
-	if game := m.h.ClientLocked(id); game != nil && game != cl {
-		m.h.SendLocked(game, said)
-	}
-	for _, web := range m.h.WebLocked(id) {
-		if web != cl && !web.closed && web.ww != nil {
-			m.h.queueLocked(web, said)
-		}
-	}
+	m.h.toPlayerLocked(id, said, cl)
 	if !m.timer {
 		m.timer = true
 		m.h.After(placeSaveAfter, m.flush)
@@ -138,7 +132,7 @@ func (m *chatPlaces) read(cl *Client, frame json.RawMessage) {
 func (m *chatPlaces) tell(cl *Client) {
 	places := map[string]int64{}
 	for room, lid := range m.at[cl.ID()] {
-		if ch := chatName(room); m.roomOf(cl, ch) == room {
+		if ch := chatName(room); m.h.socketRoomLocked(cl, ch) == room {
 			places[ch] = lid
 		}
 	}
