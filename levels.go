@@ -45,6 +45,7 @@ func newLevels(h *Hub) Module {
 
 func (m *levels) Register(r *Registry) {
 	r.Handle("level_up", m.levelUp)
+	r.Provide("levels.reached", func(id int64) int { return m.last[id] }) // greeters_new.go
 }
 
 func (m *levels) levelUp(cl *Client, frame json.RawMessage) {

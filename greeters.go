@@ -269,6 +269,7 @@ func (m *greeters) Register(r *Registry) {
 	r.Handle("greeter_answer", m.answer)
 	r.Handle("greeter_backup", m.backup)
 	r.Handle("greeter_sync", m.sync)
+	r.Handle("greeter_new_players", m.newPlayers) // greeters_new.go
 	r.OnJoin(m.joined)
 	r.OnLeave(func(cl *Client, street string) { m.refreshPlace(street) })
 	r.OnDisconnect(m.disconnected)
