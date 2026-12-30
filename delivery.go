@@ -244,6 +244,8 @@ var deliveries = map[string]delivery{
 	"hall_lost":              {deliverGame, "a step of a game under way, to those in it; a racer who drops has the module's grace to come back, and the end is owed (race_end) or acked (crown_reward, mayhem_reward)", ""},
 	"hall_extra":             {deliverSite, "a nudge that a group's bank, hopper or crest changed; all three are kept at the site (src/HallExtras.php) and the page reads them again when it next opens them", ""},
 	"hall_open":              {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
+	"hall_radio":             {deliverStreet, "the Hall Radio as its room has it; sent again on every join of the room (hall_radio.go radioJoined)", ""},
+	"hall_radio_refused":     {deliverAnswer, "the answer to this socket's own request (locked, too soon, not in the room, a bad pick): a page that lost its socket asks again", ""},
 	"hall_out":               {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"hall_pose":              {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"hall_sdb_bought":        {deliverSite, "settled in the site's ledger under its op; the page applies it once by op, and what the save has not applied comes back from the site (Ledger.php pending, catchUp on load)", ""},

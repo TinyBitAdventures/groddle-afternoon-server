@@ -332,13 +332,15 @@ func (m *birthday) cakeView() map[string]any {
 	return map[string]any{"c": bdayCakeClass, "slices": n, "left": max(0, n-len(m.ev.Cake))}
 }
 
-func (m *birthday) radioView() map[string]any {
-	r := m.ev.Radio
+func (m *birthday) radioView() map[string]any { return m.ev.Radio.view(m.h.Now()) }
+
+// view is a shared radio as its room is told it (here, and the Hall Radio: hall_radio.go).
+func (r bdayRadio) view(now time.Time) map[string]any {
 	at := int64(0)
 	if !r.At.IsZero() {
 		at = r.At.UnixMilli()
 	}
-	return map[string]any{"on": r.On, "pick": r.Pick, "by": r.By, "at": at, "now": m.h.Now().UnixMilli(), "locked": r.Locked, "locked_by": r.LockedBy}
+	return map[string]any{"on": r.On, "pick": r.Pick, "by": r.By, "at": at, "now": now.UnixMilli(), "locked": r.Locked, "locked_by": r.LockedBy}
 }
 
 // mayLock: the birthday player (the event's name, any case) or an administrator (the ticket's adm).

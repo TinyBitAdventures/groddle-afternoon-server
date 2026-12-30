@@ -43,6 +43,7 @@ package main
 //	{"t":"hall_cabinet","job":"692","group":12,"contents":[…]}                                       everyone else in the Hall Room (no contents from a hall_note: read it again)
 //	{"t":"hall_sdb_bought","group":12,"op":"hsdb-…","uid":2,"status":"settled|refused","why":"…","text":"…","class":"apple","n":3,"price":12,"total":36,"stock":7}
 //	{"t":"hall_shop","job":"692","group":12,"uid":2,"stock":7}                                       everyone on the lot street and the hall street (stock only after a purchase)
+//	{"t":"hall_radio",…}, {"t":"hall_radio_refused",…}                                                the Hall Radio: hall_radio.go
 //	{"t":"hall_decor","job":"692","rev":3}                                                           everyone in the Hall Room
 //	{"t":"channel_note","channel":"group:12","text":"…","at":…}                                      the Activity line, in the group's chat
 //	{"t":"channel_note","channel":"global","text":"The Ada Pals hall is open: come visit!","at":…}
@@ -187,15 +188,17 @@ type hallSocial struct {
 	spawn  func(func())
 	busy   map[string]int64 // op -> the player the site is weighing it for
 	rates  map[string]*bucket
-	open   map[string]*hallOpen // job -> its open house
-	spoken map[string]time.Time // job -> its last Global line
+	open   map[string]*hallOpen  // job -> its open house
+	spoken map[string]time.Time  // job -> its last Global line
+	radios map[string]*hallRadio // hall_radio.go: job -> the Hall Radio, once somebody has set it
+	tuned  map[int64]time.Time   // hall_radio.go: player -> their last change to a Hall Radio
 
 	path    string // group_hall_social_persist.go: the open houses' state file ("" memory only)
 	resumed bool   // the file's open houses have their end timers
 }
 
 func newHallSocial(h *Hub) Module {
-	m := &hallSocial{h: h, spawn: func(fn func()) { go fn() }, busy: map[string]int64{}, rates: map[string]*bucket{}, open: map[string]*hallOpen{}, spoken: map[string]time.Time{}}
+	m := &hallSocial{h: h, spawn: func(fn func()) { go fn() }, busy: map[string]int64{}, rates: map[string]*bucket{}, open: map[string]*hallOpen{}, spoken: map[string]time.Time{}, radios: map[string]*hallRadio{}, tuned: map[int64]time.Time{}}
 	if !testing.Testing() && flag.Parsed() {
 		if site, _ := newLedgerFromFlags(); site != nil {
 			if l, ok := site.(*httpLedger); ok {
@@ -218,6 +221,9 @@ func (m *hallSocial) Register(r *Registry) {
 			m.buy(cl, raw)
 		}
 	})
+	r.Handle("hall_radio", m.radio) // hall_radio.go
+	r.Handle("hall_radio_lock", m.radioLock)
+	r.OnJoin(m.radioJoined)
 	r.GateJoin(m.roomGate)
 	r.GateJoin(m.libraryGate) // group_hall_library.go
 	r.OnConnect(m.connected)

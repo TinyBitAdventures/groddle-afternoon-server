@@ -5,8 +5,8 @@ package main
 // -hall-file (default realtime-halls.json beside -secret-file; off: memory only) is the whole state,
 // written through writeStateSoon (statewrite.go) at once when a hall opens or closes and when the
 // server stops. It keeps each open house (its hall job, the group, its shown name, who opened it and
-// its end) and each hall's last Global line (so a restart does not announce a hall again inside
-// hallAnnounceEvery). Who stands where is not kept.
+// its end), each hall's last Global line (so a restart does not announce a hall again inside
+// hallAnnounceEvery) and each hall's radio (hall_radio.go). Who stands where is not kept.
 //
 // After a start an open house whose end is still ahead lets visitors in at once (isOpen reads its
 // end); its end timer, which tells everyone and walks the visitors out, is armed on the first
@@ -38,6 +38,7 @@ type hallFile struct {
 	V      int                     `json:"v"`
 	Open   map[string]*hallOpenRec `json:"open,omitempty"`   // hall job -> its open house
 	Spoken map[string]int64        `json:"spoken,omitempty"` // hall job -> Unix ms of its last Global line
+	Radios map[string]*hallRadio   `json:"radios,omitempty"` // hall_radio.go: hall job -> its Hall Radio
 }
 
 // initPersist reads the state file (hall-file) into the module.
@@ -80,6 +81,11 @@ func (m *hallSocial) load() error {
 	for job, ms := range f.Spoken {
 		if at := timeOf(ms); job != "" && now.Sub(at) < hallAnnounceEvery {
 			m.spoken[job] = at
+		}
+	}
+	for job, r := range f.Radios {
+		if r != nil && r.Group > 0 && (r.Pick == "" || validRadioPick(r.Pick)) {
+			m.radios[job] = r
 		}
 	}
 	m.resumed = len(m.open) == 0
@@ -146,6 +152,7 @@ func (m *hallSocial) save() bool {
 		}
 		f.Spoken[job] = msOf(at)
 	}
+	f.Radios = m.radios
 	b, err := json.Marshal(f)
 	if err == nil {
 		err = writeStateSoon(m.path, b)

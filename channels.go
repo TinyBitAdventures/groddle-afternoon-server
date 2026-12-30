@@ -43,7 +43,8 @@ package main
 // differences, base 36, comma separated), c the channels the site lets them use
 // (global always; newbie or help by level; trade with the upgrade; greeters for an
 // opted-in greeter), s their cone of silence ("chat", "help" or both, comma
-// separated), and gr ("f" a full greeter, "t" a greeter in training; absent for
+// separated), o the groups of g they are the administrator or an officer of
+// (written as g is; hall_radio.go), and gr ("f" a full greeter, "t" a greeter in training; absent for
 // anyone else: greeters.go). A realtime ticket and a buddy list have another "k",
 // so neither is a group list.
 //
@@ -147,6 +148,7 @@ type chanRoom struct {
 
 type chanWatch struct {
 	groups  map[int64]bool
+	leads   map[int64]bool  // the groups they are the administrator or an officer of (chanClaims.O)
 	rooms   map[string]bool // the channel rooms this player may open
 	silence map[string]bool // "chat", "help"
 	exp     time.Time
@@ -201,6 +203,7 @@ func (m *channels) Register(r *Registry) {
 	r.Provide("channels.noticeEvent", m.noticeEvent)
 	// group_hall_streets.go (G1312): whether the site's signed list has a player in a group.
 	r.Provide("channels.inGroup", m.inGroup)
+	r.Provide("channels.leadsGroup", m.leadsGroup) // hall_radio.go
 	// greeters.go: the greeter word in a player's list, whether they have a room open, and a line said as them.
 	r.Provide("channels.greeter", m.greeter)
 	r.Provide("channels.inRoom", m.inRoom)
@@ -236,6 +239,11 @@ func (m *channels) sayAs(cl *Client, ch, text string) bool {
 func (m *channels) inGroup(id, group int64) bool {
 	w := m.watch[id]
 	return w != nil && !w.exp.Before(m.h.Now()) && w.groups[group]
+}
+
+// leadsGroup: player id is in group, and its administrator or an officer, by the same list.
+func (m *channels) leadsGroup(id, group int64) bool {
+	return m.inGroup(id, group) && m.watch[id].leads[group]
 }
 
 // notice posts the server's own line in a channel room (ours: Glitch's Global had no server lines):
@@ -317,6 +325,7 @@ type chanClaims struct {
 	K   string `json:"k"`
 	Sub int64  `json:"sub"`
 	G   string `json:"g"`
+	O   string `json:"o"` // I948: those of g they are the administrator or an officer of (absent from an older site)
 	C   string `json:"c"`
 	S   string `json:"s"`
 	Gr  string `json:"gr"`
@@ -518,14 +527,16 @@ func (m *channels) watchMsg(cl *Client, frame json.RawMessage) {
 		return
 	}
 	c, err := m.verify(msg.Token, cl.ID())
-	var groups map[int64]bool
+	var groups, leads map[int64]bool
 	var rooms, silence map[string]bool
 	if err == nil {
 		var ok1, ok2, ok3 bool
 		groups, ok1 = buddyIDs(c.G)
 		rooms, ok2 = chanWords(c.C, chanRooms)
 		silence, ok3 = chanWords(c.S, map[string]bool{"chat": true, "help": true})
-		if !ok1 || !ok2 || !ok3 || len(groups) > chanMaxGroups || (rooms["help"] && rooms["newbie"]) || !chanGreeterWords[c.Gr] {
+		var ok4 bool
+		leads, ok4 = buddyIDs(c.O)
+		if !ok1 || !ok2 || !ok3 || !ok4 || len(groups) > chanMaxGroups || (rooms["help"] && rooms["newbie"]) || !chanGreeterWords[c.Gr] {
 			err = errChanToken
 		}
 	}
@@ -535,7 +546,7 @@ func (m *channels) watchMsg(cl *Client, frame json.RawMessage) {
 		return
 	}
 	id := cl.ID()
-	w := &chanWatch{groups: groups, rooms: rooms, silence: silence, exp: time.Unix(c.Exp, 0), gr: c.Gr, iat: c.Iat}
+	w := &chanWatch{groups: groups, leads: leads, rooms: rooms, silence: silence, exp: time.Unix(c.Exp, 0), gr: c.Gr, iat: c.Iat}
 	m.watch[id] = w
 	// group_hall_streets.go (G1312): out of a group hall whose group this list no longer has.
 	if fn, ok := m.h.ProvidedLocked("projects.hallRecheck").(func(*Client)); ok {
