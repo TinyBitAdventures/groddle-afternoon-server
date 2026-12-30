@@ -1212,6 +1212,28 @@ func eventOpenService(h *Hub, body []byte) (int, any) {
 	return http.StatusOK, out
 }
 
+// decorKeepsSize is `next` in the hall the event was opened with (I1335): the wide Party Hall is chosen when the event
+// is planned, and a later change of its pieces never moves the walls under the people in it.
+func decorKeepsSize(next, held json.RawMessage) json.RawMessage {
+	var was struct {
+		Size string `json:"size"`
+	}
+	_ = json.Unmarshal(held, &was)
+	var d map[string]json.RawMessage
+	if json.Unmarshal(next, &d) != nil || d == nil {
+		return next
+	}
+	delete(d, "size")
+	if was.Size == "wide" {
+		d["size"] = json.RawMessage(`"wide"`)
+	}
+	out, err := json.Marshal(d)
+	if err != nil {
+		return next
+	}
+	return out
+}
+
 func eventDecorService(h *Hub, body []byte) (int, any) {
 	var in struct {
 		ID      int64           `json:"id"`
@@ -1231,7 +1253,7 @@ func eventDecorService(h *Hub, body []byte) (int, any) {
 		}
 		ev.Message = in.Message
 		if len(in.Decor) > 0 {
-			ev.Decor = in.Decor
+			ev.Decor = decorKeepsSize(in.Decor, ev.Decor)
 		}
 		ev.DecorRev++
 		m.save()
