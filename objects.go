@@ -1909,6 +1909,9 @@ func (o *objects) useNode(street string, ob *liveObj, verb string, perks map[str
 		scrape.before = before
 		return scrape
 	}
+	if class == fireflyClass {
+		o.fireflyCaught(user, street) // I282 (feats_night.go)
+	}
 	y := objNodeYield[class]
 	mult := 1
 	if isBogSacNode(class) && o.bogSacActive(street) {

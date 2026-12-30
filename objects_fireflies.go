@@ -71,11 +71,13 @@ const (
 	fflyFullText = "There are lots of Fireflies here already."
 )
 
-// streetFly is one Firefly let out on a street: its number and the middle of its box.
+// streetFly is one Firefly let out on a street: its number, the middle of its box and whether it has
+// yet to count for Night Lights (feats_night.go; false whenever that Feat is off).
 type streetFly struct {
-	N int     `json:"n"`
-	X float64 `json:"x"`
-	Y float64 `json:"y"`
+	N   int     `json:"n"`
+	X   float64 `json:"x"`
+	Y   float64 `json:"y"`
+	New bool    `json:"new,omitempty"`
 }
 
 // streetFlies is one street's let-out Fireflies and the last number given.
@@ -220,11 +222,16 @@ func (o *objects) handleFirefly(cl *Client, frame json.RawMessage) {
 		}
 		sf := room()
 		if len(sf.List) >= fflyMax {
+			o.fireflyLetOut(cl, street) // it flew off all the same (I282)
 			no("full", fflyFullText)
 			return
 		}
 		f := add(sf, m.X, m.Y)
 		id = fflyID(f.N)
+		// Set where the list keeps it (its last): sf.List holds values.
+		if o.fireflyLetOut(cl, street) {
+			sf.List[len(sf.List)-1].New = true
+		}
 		o.h.SendLocked(cl, map[string]any{"t": "obj_ok", "req": m.Req, "id": id, "verb": "out", "n": f.N})
 		row := map[string]any{"n": f.N, "x": f.X, "y": f.Y, "fx": math.Round(m.FX), "fy": math.Round(m.FY)}
 		o.h.BroadcastStreetLocked(street, map[string]any{"t": "obj_fflies", "street": street, "add": []any{row}, "by": cl.ID(), "now": now}, cl.ID())
@@ -263,9 +270,13 @@ func (o *objects) handleFirefly(cl *Client, frame json.RawMessage) {
 		no("gone", fflyGoneText)
 		return
 	}
-	if f := sf.List[at]; !near(f.X, f.Y) {
+	f := sf.List[at]
+	if !near(f.X, f.Y) {
 		no("far", objTextFar)
 		return
+	}
+	if f.New {
+		o.fireflyCaught(cl.ID(), street)
 	}
 	sf.List = append(sf.List[:at], sf.List[at+1:]...)
 	o.h.SendLocked(cl, map[string]any{"t": "obj_ok", "req": m.Req, "id": id, "verb": "catch", "n": m.N})

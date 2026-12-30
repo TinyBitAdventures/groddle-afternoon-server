@@ -20,6 +20,7 @@
 "tottlys_toys":{"title":"Tottly's Toys","epic":0,"goal":30,"bonus":60,"super":90,"share":10,"pace":{"n":1,"everyMs":3000,"burst":10}},
 "animal_love":{"title":"Heebo's Happy Accident","epic":0,"goal":150,"bonus":300,"super":450,"share":50,"pace":{"n":1,"everyMs":2000,"burst":10}},
 "makeup_feat_redux":{"title":"The First Glimmer of the Giants' Awakening","epic":0,"goal":18,"bonus":36,"super":54,"share":6,"pace":{"n":3,"everyMs":15000,"burst":3},"elsewhere":true},
-"visiting_stones":{"title":"The Good Neighbor","epic":4,"goal":12,"bonus":24,"super":36,"share":4,"pace":{"n":2,"everyMs":6000,"burst":2},"acts":{"package":{"n":2,"dedupe":"street"}}}
+"visiting_stones":{"title":"The Good Neighbor","epic":4,"goal":12,"bonus":24,"super":36,"share":4,"pace":{"n":2,"everyMs":6000,"burst":2},"acts":{"package":{"n":2,"dedupe":"street"}}},
+"night_lights":{"title":"Night Lights","epic":0,"goal":42,"bonus":84,"super":126,"share":14,"pace":{"n":7,"everyMs":60000,"burst":70}}
 }
 }

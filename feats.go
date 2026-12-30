@@ -124,6 +124,8 @@ package main
 // The Incantations (W149, feats_chain.go): the server hears the three lines in street chat itself and
 // counts each player's line once a street a run, as locations/location.js 4522-4570.
 //
+// Night Lights (I282, feats_night.go): a Feat outside the order, on the days -night-lights names, off without it.
+//
 // Departures: the Feats take turns (the source ran each once, on its own
 // game_day); there is no make-up Feat after a failed one; the Conch gate
 // (inc_feats.js:43 has_blown_conch) is not applied, as in solo.
@@ -365,6 +367,8 @@ type featState struct {
 	DaysSince int64              `json:"daysSince,omitempty"`
 	// FirstStreets: per player, the streets whose first-visit Qurazy was credited (dedupe "first-street", G754), any run.
 	FirstStreets map[int64][]string `json:"firstStreets,omitempty"`
+	// Flies (I282, feats_night.go): per player, the Fireflies they caught that have not counted and are not let out yet.
+	Flies map[int64]int64 `json:"flies,omitempty"`
 }
 
 // featGoals is a run's three goals.
@@ -404,6 +408,7 @@ type feats struct {
 	trusted bool        // -trade-ledger off: rewards' currants are the client's (development only)
 	spawn   func(func())
 	dev     bool
+	night   *nightDays // Night Lights' days (feats_night.go), nil: off
 
 	buckets    map[int64]map[string]*featBucket
 	endStop    func() bool
@@ -435,6 +440,7 @@ func newFeats(h *Hub) Module {
 	m := newFeatsWith(h, t, path)
 	m.dev = os.Getenv("GRODDLE_FEATS_DEV") == "1"
 	if !testing.Testing() {
+		m.setNight(*nightLightsFlag)
 		site, missing := newLedgerFromFlags()
 		if hl, ok := site.(*httpLedger); ok && hl != nil {
 			m.ledger = hl
@@ -494,6 +500,9 @@ func (m *feats) Register(r *Registry) {
 		m.count(run, id, name, n)
 		return n
 	})
+	// I282 (feats_night.go): a street's Firefly went into a jar, or came out of one.
+	r.Provide("feats.firefly.caught", m.nightCaught)
+	r.Provide("feats.firefly.out", m.nightLetOut)
 }
 
 // —— Persistence ——
@@ -723,6 +732,9 @@ func (m *feats) schedule(now int64) (n, start, end int64, feat string) {
 	start = m.t.EpochMs + n*m.t.RunMs - m.st.Shift
 	k := int64(len(m.t.Order))
 	feat = m.t.Order[((n+m.st.FeatShift)%k+k)%k]
+	if m.nightRun(n) {
+		feat = nightLightsFeat
+	}
 	return n, start, start + m.t.RunMs, feat
 }
 
@@ -730,7 +742,8 @@ func (m *feats) schedule(now int64) (n, start, end int64, feat string) {
 func (m *feats) current() *featRun {
 	n, start, end, feat := m.schedule(m.ms())
 	r := m.st.Run
-	if r != nil && r.Run == n && r.Feat == feat {
+	// Night Lights turned on or off in the middle of a run waits for the next one (feats_night.go).
+	if r != nil && r.Run == n && (r.Feat == feat || r.Feat == nightLightsFeat || feat == nightLightsFeat) {
 		if m.endStop == nil {
 			m.arm(r)
 		}
@@ -738,6 +751,9 @@ func (m *feats) current() *featRun {
 	}
 	if r != nil {
 		m.end(r)
+	}
+	if !m.nightOpen() {
+		m.st.Flies = nil // Night Lights is over, or off (feats_night.go)
 	}
 	m.noteDay()
 	g, basis := m.runGoals(m.t.Feats[feat], start)
@@ -970,7 +986,7 @@ func (m *feats) add(cl *Client, frame json.RawMessage) {
 		m.reply(cl, run, msg.Feat, 0, "not_today", ask)
 		return
 	}
-	if run.Chain { // W149: the server hears the lines itself
+	if run.Chain || run.Feat == nightLightsFeat { // W149: the server hears the lines itself; I282: and sees the Fireflies
 		m.reply(cl, run, msg.Feat, 0, "already", ask)
 		return
 	}
@@ -1321,7 +1337,7 @@ func (m *feats) first(run *featRun, id int64, def featDef, now int64) {
 	}
 	// 76-79: the vog_text while the value is at or under the goal.
 	remaining := m.vogRemaining(run)
-	fid := fmt.Sprintf("feat-f-%d-%d", slices.Index(m.t.Order, run.Feat), id) // once per Feat ever
+	fid := fmt.Sprintf("feat-f-%d-%d", m.featIndex(run.Feat), id) // once per Feat ever
 	m.owe(id, fid, map[string]any{"t": "feat_first", "id": fid, "feat": run.Feat, "run": run.Run, "counters": counters, "grants": grants, "remaining": remaining})
 }
 
@@ -1407,7 +1423,7 @@ func (m *feats) end(r *featRun) {
 		if !slices.Contains(m.st.Rewarded[e.ID], r.Feat) {
 			m.st.Rewarded[e.ID] = append(m.st.Rewarded[e.ID], r.Feat)
 		}
-		id := fmt.Sprintf("feat-r-%s-%d-%d", strconv.FormatInt(r.Run, 36), slices.Index(m.t.Order, r.Feat), e.ID)
+		id := fmt.Sprintf("feat-r-%s-%d-%d", strconv.FormatInt(r.Run, 36), m.featIndex(r.Feat), e.ID)
 		msg := map[string]any{"t": "feat_reward", "id": id, "feat": r.Feat, "run": r.Run, "place": place, "count": len(sorted), "tier": tier,
 			"total": r.Total, "goal": g.Goal, "mine": e.N, "scale": scale, "rewards": rewards, "items": items, "counters": counters, "grants": grants}
 		log.Printf("feat run %d: %s placed %d of %d with %d: %d iMG, %d currants", r.Run, e.Name, place, len(sorted), e.N, rewards["xp"], currants)
@@ -1548,6 +1564,9 @@ func (m *feats) stateJSON(r *featRun, reader int64) map[string]any {
 	}
 	state := map[string]any{"t": "feat_state", "now": m.ms(), "run": r.Run, "feat": r.Feat, "start": r.Start, "end": r.End, "total": r.Total,
 		"goal": g.Goal, "bonus": g.Bonus, "super": g.Super, "basis": basis, "tier": r.Tier, "count": len(sorted), "mine": mine, "place": place, "top": topRows(sorted), "last": last}
+	if ev := m.nightEvent(); ev != nil {
+		state["event"] = ev
+	}
 	if r.Chain { // W149: where the reader's street is in its chain (feats_chain.go)
 		street := ""
 		if cl := m.h.ClientLocked(reader); cl != nil {
@@ -1598,9 +1617,8 @@ func (m *feats) devMsg(cl *Client, frame json.RawMessage) {
 		return
 	}
 	r := m.current()
-	if _, ok := m.t.Feats[msg.Feat]; ok && msg.Feat != r.Feat {
+	if want := int64(slices.Index(m.t.Order, msg.Feat)); want >= 0 && msg.Feat != r.Feat {
 		k := int64(len(m.t.Order))
-		want := int64(slices.Index(m.t.Order, msg.Feat))
 		m.st.FeatShift = ((want-r.Run)%k + k) % k
 		r = m.current()
 		r.Start = m.ms() // QA: the new Feat starts now (quick_on_your_feat's 30 minutes)
