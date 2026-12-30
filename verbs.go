@@ -30,6 +30,9 @@ package main
 //   - Garlic Breath (items/garlic.js 125-156, G429): the first Garlic eaten while
 //     the breath buff is off takes 1 mood per clove, at most 20, from every other
 //     player on the street, who hear "Something smells funky." (garlic_breath).
+//   - Bacon (items/bacon.js 108-121, I824): a Sniff of a Rasher of Bacon is told to every other
+//     player on the street, whose game adds "Something smells delicious." (bacon_sniff). It
+//     changes nobody's mood or energy but the sniffer's own.
 //   - Epic Blowout (locations/home.js 55-68, 197-218; #1307): a house party,
 //     a player's house interior (HOUSE_<id> or HOUSE_<id>_<floor>, a POL with
 //     !is_public; never the exterior HOME_<id> home street) with 12 players or
@@ -53,6 +56,7 @@ package main
 //	{"t":"charades_start","word":"…"}            the word the drinker chose (cleaned here)
 //	{"t":"verbs_influence","on":true}             one of the four party buffs is on (or none is)
 //	{"t":"garlic_breath","count":3}               the eater's game: Garlic eaten with no Garlic Breath on (garlic.js:130)
+//	{"t":"bacon_sniff"}                           the sniffer's game: a Rasher of Bacon sniffed
 //
 // Server to client:
 //
@@ -67,6 +71,7 @@ package main
 //	{"t":"charades_won","from":{…},"xp":50,"currants":250,"text":"…","oid":"charades_won:…"}   to the winner ("prize":false, 0 and 0: past the pair's daily count, prizes.go); owed until owed_ack (owe.go)
 //	{"t":"party_blowout","owner":7}                                                           to each player at the party
 //	{"t":"garlic_smell","from":{"id":7,"name":"Ada"},"count":3,"mood":3}                       to every other player on the eater's street
+//	{"t":"bacon_smell","from":{"id":7,"name":"Ada"}}                                          to the others on the sniffer's street, not across a block
 //
 // Rules kept from the source:
 //   - Not yourself ("You can't do that to yourself.", main.js:3166), not a
@@ -104,7 +109,9 @@ package main
 // is under the influence is that player's game's word (verbs_influence),
 // acceptable for a badge that moves nothing of value. GRODDLE_VERBS_DEV=1
 // uses the source's config.is_dev thresholds (3 players, 3 influenced,
-// home.js:198, 213) so four players can see a blowout in QA.
+// home.js:198, 213) so four players can see a blowout in QA. Bacon is told at most once a
+// minute a player (sniffing keeps the rasher, so nothing else would stop a flood of lines), and
+// not across a block (the source told everyone): unlike Garlic nothing is lost by not hearing it.
 
 import (
 	"crypto/rand"
@@ -135,6 +142,7 @@ const (
 	garlicMost     = 20                // garlic.js:131 Math.min(1 * msg.count, 20)
 	garlicCountMax = 1000              // ours: the count shown in the line, clamped
 	garlicFor      = 300 * time.Second // catalog_buffs.js buff_garlic_breath duration 300
+	baconEvery     = time.Minute       // ours: one line a minute from each player
 
 	verbTextSelf      = "You can't do that to yourself."                                                                        // main.js:3166
 	verbTextNotThere  = "You can't do that to a player that isn't there!"                                                       // main.js:3177
@@ -200,6 +208,7 @@ type verbs struct {
 	uses   *useAsker               // Random Kindness's points through the site's ledger
 	kind   map[string]*kindnessOut // bestows waiting for the target's verb_landed
 	breath map[int64]time.Time     // when each player's Garlic Breath began (garlic_breath)
+	bacon  map[int64]time.Time     // when each player's bacon was last told to a street (bacon_sniff)
 }
 
 // kindnessOut is one bestow the target's game has yet to answer.
@@ -213,7 +222,7 @@ func newVerbs(h *Hub) Module {
 	rand.Read(b[:])
 	return &verbs{h: h, boot: hex.EncodeToString(b[:]), dev: os.Getenv("GRODDLE_VERBS_DEV") == "1",
 		rates: map[int64]*bucket{}, games: map[int64]*charadesGame{}, high: map[int64]bool{}, blown: map[string]map[int64]bool{},
-		uses: newUseAsker(h, "verbs: Random Kindness"), kind: map[string]*kindnessOut{}, breath: map[int64]time.Time{}}
+		uses: newUseAsker(h, "verbs: Random Kindness"), kind: map[string]*kindnessOut{}, breath: map[int64]time.Time{}, bacon: map[int64]time.Time{}}
 }
 
 func (m *verbs) Register(r *Registry) {
@@ -222,6 +231,7 @@ func (m *verbs) Register(r *Registry) {
 	r.Handle("charades_start", m.charadesStart)
 	r.Handle("verbs_influence", m.influence)
 	r.Handle("garlic_breath", m.garlic)
+	r.Handle("bacon_sniff", m.sniffBacon)
 	r.OnChat(m.chat)
 	r.OnJoin(m.joined)
 	r.OnLeave(m.left)
@@ -734,4 +744,30 @@ func (m *verbs) garlic(cl *Client, frame json.RawMessage) {
 	}
 	m.h.BroadcastStreetLocked(street, map[string]any{"t": "garlic_smell", "from": verbWho(cl), "count": n, "mood": mood}, cl.ID())
 	log.Printf("verbs: %d has garlic breath on %s", cl.ID(), street)
+}
+
+// sniffBacon is bacon.js verbs.sniff 108-121: the others on the street hear who sniffed a Rasher of
+// Bacon. Told once a minute a player, and never between two players when one blocks the other.
+func (m *verbs) sniffBacon(cl *Client, _ json.RawMessage) {
+	street := cl.Street()
+	if street == "" {
+		return
+	}
+	now := m.h.Now()
+	for id, at := range m.bacon {
+		if now.Sub(at) >= baconEvery {
+			delete(m.bacon, id)
+		}
+	}
+	if _, told := m.bacon[cl.ID()]; told {
+		return
+	}
+	out := map[string]any{"t": "bacon_smell", "from": verbWho(cl)}
+	for _, o := range m.h.StreetLocked(street) {
+		if o.ID() == cl.ID() || blockedBetween(m.h, cl.ID(), o.ID()) {
+			continue
+		}
+		m.bacon[cl.ID()] = now
+		m.h.SendLocked(o, out)
+	}
 }

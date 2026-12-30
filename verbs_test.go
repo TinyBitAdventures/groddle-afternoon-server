@@ -692,3 +692,55 @@ func TestCharadesStartsOnlyWithAPotionTheLedgerTakes(t *testing.T) {
 		t.Fatal("a game started with nobody to guess")
 	}
 }
+
+// I824: bacon.js 108-121 through the server.
+func TestBaconIsSmeltByTheStreetOnceAMinute(t *testing.T) {
+	r := newVerbsRig(t)
+	ada, bo := r.pair()
+	cy, dee, eve := r.connect(11, "Cy"), r.connect(12, "Dee"), r.connect(13, "Eve")
+	r.joinAt(cy, verbsStreet, 4000)
+	r.joinAt(dee, "LA9OTHERSTREET1", 100)
+	r.joinAt(eve, verbsStreet, 200)
+	r.ign.ign[[2]int64{13, 7}] = true // Eve blocks Ada
+	all := []*Client{ada, bo, cy, dee, eve}
+	for _, cl := range all {
+		drain(cl)
+	}
+	heard := func() string {
+		out := ""
+		for _, cl := range all {
+			for _, m := range kinds(drain(cl), "bacon_smell") {
+				if from, _ := m["from"].(map[string]any); from["name"] != "Ada" || len(m) != 2 {
+					t.Fatalf("from Ada, and nothing else: %v", m)
+				}
+				out += cl.Name() + " "
+			}
+		}
+		return out
+	}
+
+	r.do(ada, map[string]any{"t": "bacon_sniff", "name": "Someone Else", "count": 500})
+	if got := heard(); got != "Bo Cy " {
+		t.Fatalf("the street smells it, not the sniffer, another street or across a block: %q", got)
+	}
+	for i := 0; i < 20; i++ {
+		r.do(ada, map[string]any{"t": "bacon_sniff"})
+	}
+	if got := heard(); got != "" {
+		t.Fatalf("a big stack fills no screen: %q", got)
+	}
+	// Coming back on a new socket doesn't start the minute over.
+	r.hub.Disconnect(ada)
+	ada = r.connect(7, "Ada")
+	all[0] = ada
+	r.joinAt(ada, verbsStreet, 100)
+	r.do(ada, map[string]any{"t": "bacon_sniff"})
+	if got := heard(); got != "" {
+		t.Fatalf("the minute started over: %q", got)
+	}
+	r.now = r.now.Add(baconEvery)
+	r.do(ada, map[string]any{"t": "bacon_sniff"})
+	if got := heard(); got != "Bo Cy " {
+		t.Fatalf("a minute later it is told again: %q", got)
+	}
+}
