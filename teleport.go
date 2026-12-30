@@ -119,6 +119,9 @@ func (s *Server) service(w http.ResponseWriter, r *http.Request) {
 	if call == "bans" {
 		limit = serviceMaxBans
 	}
+	if call == "chat_tell" {
+		limit = chatTellMost
+	}
 	body, err := io.ReadAll(io.LimitReader(r.Body, int64(limit)+1))
 	if err != nil || len(body) > limit {
 		answer(http.StatusBadRequest, status("bad"))
