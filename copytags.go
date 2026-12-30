@@ -45,10 +45,11 @@ package main
 //   - pole (#1861): a Note Pole's look {"size","pole","sign","flip"} (note_pole.js instancePropsChoices
 //     33-38, flip 90-122): each one of its own list (sizes, poles, signs), anything else its first; flip
 //     only when true. The look of a new pole is no words.
-//   - book: a Book's site key and cover colour {"key","cover"} (Austin 2026-12-12: a Book goes
+//   - book: a Book's site key and cover {"key","cover","pic"} (Austin 2026-12-12: a Book goes
 //     everywhere a normal item goes). The site keeps a Book's words, page writers and all, under its
 //     key (groddle-afternoon-site src/Books.php), so only the key travels: 16 lowercase hex, and a
-//     cover one of covers, left out when it is the first (blue). No key is no words.
+//     cover one of covers, left out when it is the first (blue), and a pic one of pics (I428: the item
+//     pictured on it, a class id). No key is no words.
 //
 // Words a class does not keep, words on a stack of more than one, or words that come out empty are
 // dropped: the copy goes without them, as before. Only the side giving a copy sends its words; a
@@ -104,6 +105,7 @@ type copyTagRules struct {
 	} `json:"note"`
 	Book struct {
 		Covers []string `json:"covers"`
+		Pics   []string `json:"pics"`
 	} `json:"book"`
 	Card struct {
 		Poems int64 `json:"poems"`
@@ -158,6 +160,7 @@ func copyTagBelow(raw json.RawMessage, n int64) int64 {
 type bookTag struct {
 	Key   string `json:"key"`
 	Cover string `json:"cover,omitempty"`
+	Pic   string `json:"pic,omitempty"`
 }
 
 // bookKey is a Book's site key: 16 lowercase hex ("" for anything else).
@@ -334,6 +337,11 @@ func (r *copyTagRules) clean(kind string, raw json.RawMessage, now time.Time) js
 		var cover string
 		if json.Unmarshal(m["cover"], &cover) == nil && len(r.Book.Covers) > 0 && cover != r.Book.Covers[0] && slices.Contains(r.Book.Covers, cover) {
 			v.Cover = cover
+		}
+		// I428: the item pictured on its cover, a class id the Encyclopedia shows and never a file.
+		var pic string
+		if json.Unmarshal(m["pic"], &pic) == nil && slices.Contains(r.Book.Pics, pic) {
+			v.Pic = pic
 		}
 		out = v
 	case "card":

@@ -189,6 +189,10 @@ func TestABookTravelsAsItsKey(t *testing.T) {
 	for _, c := range []struct{ in, want string }{
 		{`{"key":"0123456789abcdef","cover":"plum","title":"T","pages":[{"title":"p","body":"b","by":"player"}]}`, `{"key":"0123456789abcdef","cover":"plum"}`},
 		{`{"key":"0123456789abcdef","cover":"blue"}`, `{"key":"0123456789abcdef"}`},
+		// I428: the item pictured on its cover, by class id; a file, an address or no such item is dropped.
+		{`{"key":"0123456789abcdef","cover":"plum","pic":"cherry"}`, `{"key":"0123456789abcdef","cover":"plum","pic":"cherry"}`},
+		{`{"key":"0123456789abcdef","pic":"../cherry.webp"}`, `{"key":"0123456789abcdef"}`},
+		{`{"key":"0123456789abcdef","pic":"https://example.com/a.png"}`, `{"key":"0123456789abcdef"}`},
 		{`{"title":"T","pages":[{"title":"p","body":"b","by":"player"}]}`, ``},
 		{`{"key":"0123456789ABCDEF"}`, ``},
 	} {

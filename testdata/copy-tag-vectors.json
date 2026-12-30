@@ -1015,6 +1015,51 @@
   {
    "kind": "book",
    "in": {
+    "key": "0123456789abcdef",
+    "cover": "plum",
+    "pic": "cherry"
+   },
+   "out": {
+    "key": "0123456789abcdef",
+    "cover": "plum",
+    "pic": "cherry"
+   }
+  },
+  {
+   "kind": "book",
+   "in": {
+    "key": "0123456789abcdef",
+    "pic": "assets/sprites/icons/cherry.webp"
+   },
+   "out": {
+    "key": "0123456789abcdef"
+   }
+  },
+  {
+   "kind": "book",
+   "in": {
+    "key": "0123456789abcdef",
+    "pic": "https://example.com/a.png"
+   },
+   "out": {
+    "key": "0123456789abcdef"
+   }
+  },
+  {
+   "kind": "book",
+   "in": {
+    "key": "0123456789abcdef",
+    "pic": [
+     "cherry"
+    ]
+   },
+   "out": {
+    "key": "0123456789abcdef"
+   }
+  },
+  {
+   "kind": "book",
+   "in": {
     "key": "0123456789ABCDEF"
    },
    "out": null
