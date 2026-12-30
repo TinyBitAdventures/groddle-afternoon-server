@@ -31,6 +31,7 @@ type delivery struct {
 
 // deliveries: every kind the server sends (delivery_test.go).
 var deliveries = map[string]delivery{
+	"bacon_smell":            {deliverMoment, "a moment's effect on whoever is there (mood, a buff, a counter), as Glitch gave it to the players present; a dropped socket misses that one", ""},
 	"badge_news":             {deliverMoment, "a line for whoever is on the street, as Glitch told those present (I820); the badge is the earner's own save, so a line lost to a dropped socket costs nothing", ""},
 	"cracker_waiting":        {deliverAnswer, "the answer to this socket's own Pull: a page that lost its socket lost its own waiting cracker with it (the leave ends the pull)", ""},
 	"cracker_offer":          {deliverStreet, "a cracker waiting on the street; every join on that street is sent it again while it waits (cracker.go joined)", ""},
