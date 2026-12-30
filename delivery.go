@@ -294,6 +294,7 @@ var deliveries = map[string]delivery{
 	"home_refresh":           {deliverGame, "a step of a game under way, to those in it; a racer who drops has the module's grace to come back, and the end is owed (race_end) or acked (crown_reward, mayhem_reward)", ""},
 	"home_refused":           {deliverAnswer, "the answer to this socket's own request, decided in the same moment in the hub: a page that lost its socket asks again (or the act did nothing)", ""},
 	"home_restored":          {deliverAcked, "kept by its module until project_ack after the save, sent again on connect", ""},
+	"home_swap":              {deliverSite, "word that this player's home swap offers changed (home_swap.go): the offers, and a settled swap with its fee, are the site's (HomeSwap.php) and the page reads them as it loads", ""},
 	"home_tended":            {deliverSite, "settled at the site (HomeYard.php): the asker waits hello's wait (R26); the owner's game reads the acts it has not applied from the site (homes/yard waiting)", ""},
 	"home_tower_cancelled":   {deliverAcked, "kept by its module until project_ack after the save, sent again on connect", ""},
 	"home_tower_floor":       {deliverAcked, "kept by its module until project_ack after the save, sent again on connect", ""},

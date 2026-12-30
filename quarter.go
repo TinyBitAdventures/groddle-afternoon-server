@@ -307,6 +307,7 @@ func (m *quarter) Register(r *Registry) {
 		}
 		return 0
 	})
+	r.Provide("quarter.swapped", m.swapped) // home_swap.go: two players swapped homes at the site
 	r.Provide("quarter.look", m.look) // quarter_hidden.go: an owner showed or hid their name
 	// homes_smoke.go: who holds each lot of a block whose homes have a street front (Quarter lots and
 	// treehouses), or false for any other street, an apartment floor among them.
@@ -1021,17 +1022,8 @@ func (m *quarter) settle(id int64, kind string, call quarterCall, a quarterAnswe
 	if a.Lots == nil {
 		return
 	}
-	trees := false
 	for _, street := range changed {
 		log.Printf("quarter: %s %d on %s: %s", kind, id, street, a.Status)
-		m.h.BroadcastStreetLocked(street, m.lotsMsg(street), 0)
-		trees = trees || m.kindOf(street) == quarterKindTreehouse
 	}
-	if len(changed) > 0 {
-		m.ownersChanged()
-	}
-	// A treehouse's owner changed: every treehouse block hears the listing again.
-	if trees {
-		m.broadcastListing()
-	}
+	m.tellChanged(changed)
 }
