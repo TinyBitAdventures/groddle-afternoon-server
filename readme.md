@@ -130,6 +130,7 @@ Every shared system is a module in a file of its own, with its message kinds in 
 | File | System |
 |---|---|
 | `party.go` | Parties and party chat |
+| `swears.go` | Swear words in chat: ordinary swearing goes out as typed, only to the game of a player whose account asked; slurs, hate and anything about minors never do, and what is kept or logged is unchanged |
 | `party_spaces.go` | Party Spaces: a Party Pack opens one space for the party (spent through the site's ledger), with the shared clock, the Party ATM, party quoins and the creator's kick |
 | `party_persist.go` | Parties and Party Spaces through a restart (`-party-file`): parties, invites, kicked lists, each space's clock and spends; members back within 2 minutes rejoin their party and space; a space that expired while the server was down closes as it would have; a space that cannot come back, or a spend with no answer, is given back once through the site's `ledger/spend/refund` |
 | `group_hall_social_persist.go` | The group halls' open houses through a restart (`-hall-file`): a hall open to everyone stays open to the same end, its end timer re-armed on the first connect (or a second after the start); one that ended while the server was down is dropped; the last Global line per hall is kept so a restart does not announce it again |
