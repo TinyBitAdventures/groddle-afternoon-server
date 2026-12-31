@@ -37,8 +37,8 @@ func TestApartmentFloorsAreDataWithEightDoorsEach(t *testing.T) {
 			}
 		}
 	}
-	if floors != 10 {
-		t.Fatalf("Sabudana Drama Towers' four floors, Gregarious Towers' three and Egret Taun Towers' three: %d", floors)
+	if floors != 11 {
+		t.Fatalf("Sabudana Drama Towers' four floors, Gregarious Towers' four and Egret Taun Towers' three: %d", floors)
 	}
 	if d.Streets[aptGregarious2].Label != "Gregarious Towers, floor 2" || d.Streets[aptSabudana4].Label != "Sabudana Drama Towers, floor 4" {
 		t.Fatalf("labels: %q %q", d.Streets[aptGregarious2].Label, d.Streets[aptSabudana4].Label)
