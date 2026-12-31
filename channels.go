@@ -468,13 +468,18 @@ func (m *channels) send(id int64, msg any) {
 
 // broadcast sends msg to everyone in room but except (0: everyone).
 func (m *channels) broadcast(room string, msg any, except int64) {
+	m.broadcastFrom(room, msg, except, 0)
+}
+
+func (m *channels) broadcastFrom(room string, msg any, except, author int64) {
 	r := m.rooms[room]
 	if r == nil {
 		return
 	}
+	twoWay := isBuddyChat(room) && author > 0
 	ids := make([]int64, 0, len(r.members))
 	for id := range r.members {
-		if id != except {
+		if id != except && (!twoWay || id == author || !blockedBetween(m.h, id, author)) {
 			ids = append(ids, id)
 		}
 	}
@@ -756,7 +761,18 @@ func (m *channels) history(room string, viewer int64) []chanLine {
 	if r == nil {
 		return []chanLine{}
 	}
-	out := append([]chanLine{}, r.history...)
+	var out []chanLine
+	if isBuddyChat(room) && viewer > 0 {
+		out = make([]chanLine, 0, len(r.history))
+		for _, line := range r.history {
+			if line.ID > 0 && line.ID != viewer && blockedBetween(m.h, viewer, line.ID) {
+				continue
+			}
+			out = append(out, line)
+		}
+	} else {
+		out = append([]chanLine{}, r.history...)
+	}
 	sum, _ := m.h.ProvidedLocked("threads.summary").(func(int64, int64) *threadSum)
 	for i := range out {
 		if out[i].Lid > 0 {
@@ -829,7 +845,7 @@ func (m *channels) sayText(cl *Client, ch, text string) bool {
 	if line.Lid > 0 {
 		said["lid"] = line.Lid
 	}
-	m.broadcast(room, said, 0)
+	m.broadcastFrom(room, said, 0, id)
 	m.h.webRoomLocked(room, said, id) // web.go: the website's /chat/ readers of this channel
 	// chatlog.go, with its lid, so a deletion finds it (chatdelete.go).
 	m.h.logChatLineLocked("channel", room, id, cl.Name(), text, "", nil, line.Lid)

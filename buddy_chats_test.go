@@ -153,3 +153,63 @@ func TestBuddyChatIsNotLogged(t *testing.T) {
 		t.Fatal("a group's chat is logged as before")
 	}
 }
+
+// A private Buddy Chat enforces two-way block isolation on live game/web broadcasts and joined history:
+// if Alice blocks Mallory, Mallory does not receive Alice's live lines (game or web) or see them in history.
+func TestBuddyChatTwoWayBlockIsolation(t *testing.T) {
+	r := newLiveRig(t)
+	room := groupRoom(testBuddyChat)
+	alice := r.game(7, "Alice", lists{ign: []int64{9}})
+	bob := r.game(8, "Bob", lists{})
+	mallory := r.game(9, "Mallory", lists{})
+	malloryWeb := r.webIn(9, "Mallory", []int64{testBuddyChat}, nil)
+	for _, pair := range []struct {
+		cl *Client
+		id int64
+	}{{alice, 7}, {bob, 8}, {mallory, 9}} {
+		r.do(pair.cl, map[string]any{"t": "groups_watch", "token": r.groupsToken(pair.id, []int64{testBuddyChat}, "global")})
+		drain(pair.cl)
+	}
+	drain(malloryWeb)
+
+	r.do(alice, map[string]any{"t": "channel_join", "channel": room})
+	r.do(bob, map[string]any{"t": "channel_join", "channel": room})
+	drain(alice)
+	drain(bob)
+
+	r.do(alice, map[string]any{"t": "channel_say", "channel": room, "text": "alice private message"})
+	r.do(bob, map[string]any{"t": "channel_say", "channel": room, "text": "bob hello"})
+	drain(alice)
+	drain(bob)
+	// Mallory's web socket must not receive Alice's line, only Bob's.
+	webLines := kinds(drain(malloryWeb), "channel_said")
+	if len(webLines) != 1 || webLines[0]["text"] != "bob hello" {
+		t.Fatalf("expected Mallory web socket to see only Bob's line, got %v", webLines)
+	}
+
+	// Mallory joins after Alice spoke: history must hide Alice's line while keeping Bob's.
+	r.do(mallory, map[string]any{"t": "channel_join", "channel": room})
+	joined := kinds(drain(mallory), "channel_joined")
+	if len(joined) != 1 {
+		t.Fatalf("expected 1 channel_joined, got %d", len(joined))
+	}
+	raw, _ := json.Marshal(joined[0]["history"])
+	if strings.Contains(string(raw), "alice private message") {
+		t.Fatalf("blocked viewer received Alice's buddy chat history: %s", raw)
+	}
+	if !strings.Contains(string(raw), "bob hello") {
+		t.Fatalf("expected Bob's message in history: %s", raw)
+	}
+
+	// Alice speaks live while Mallory is in the room: Bob gets it, Mallory (game & web) does not.
+	r.do(alice, map[string]any{"t": "channel_say", "channel": room, "text": "alice live secret"})
+	if got := kinds(drain(bob), "channel_said"); len(got) != 1 || got[0]["text"] != "alice live secret" {
+		t.Fatalf("expected Bob to receive Alice's live line, got %v", got)
+	}
+	if got := kinds(drain(mallory), "channel_said"); len(got) != 0 {
+		t.Fatalf("blocked viewer received Alice's live buddy chat line: %v", got)
+	}
+	if got := kinds(drain(malloryWeb), "channel_said"); len(got) != 0 {
+		t.Fatalf("blocked web viewer received Alice's live buddy chat line: %v", got)
+	}
+}

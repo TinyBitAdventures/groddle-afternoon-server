@@ -299,7 +299,8 @@ func (h *Hub) webRoomSkipLocked(room string, msg any, author, skip int64) {
 	var b []byte
 	h.beginBroadcastLocked()
 	for _, cl := range h.webViewersLocked() {
-		if !cl.ww.readsRoom(room) || (skip > 0 && cl.id == skip) || (author > 0 && cl.id != author && h.ignoringLocked(cl.id, author)) {
+		blocked := author > 0 && cl.id != author && (h.ignoringLocked(cl.id, author) || (isBuddyChat(room) && h.ignoringLocked(author, cl.id)))
+		if !cl.ww.readsRoom(room) || (skip > 0 && cl.id == skip) || blocked {
 			continue
 		}
 		if b == nil {
