@@ -212,6 +212,7 @@ func TestSwearsGoOnlyToThoseWhoAsked(t *testing.T) {
 			t.Fatalf("the %s: %s", what, kept)
 		}
 	}
+	r.hub.chatlogOf().flush() // the log is written by its own goroutine
 	files, _ := filepath.Glob(filepath.Join(r.dir, "*"))
 	logged := ""
 	for _, f := range files {
