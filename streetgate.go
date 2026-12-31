@@ -73,7 +73,7 @@ var streetIndex, streetRefused, streetPlaces, streetHubs = func() (map[string]bo
 	for _, s := range t.Streets {
 		idx[s] = true
 	}
-	return withWaitingStreets(idx, waitingHomes), t.Refused, t.Places, t.Hubs
+	return withWaitingStreets(idx, waitingHomes), withWaitingLabHomes(t.Refused, waitingHomes), t.Places, t.Hubs
 }()
 
 // instanceIDRe is a module's instance id after its prefix (PARTY_, RACE_, CROWNS_, MAYHEM_, TRAIN_).
