@@ -385,3 +385,23 @@ func TestGiftSettledUsesHigherLiveReceiverLevel(t *testing.T) {
 		t.Fatalf("expected live receiver level 4 over stale save level 2, got %v", g["level"])
 	}
 }
+
+func TestGiftSettledUsesLiveLevelUpFromLevelsReached(t *testing.T) {
+	r := newGiftRig(t)
+	ada, bo := r.together()
+	// Receiver connected at level 2 and leveled up to 3 in-session before their save flushed.
+	bo.lvl = 2
+	r.hub.provided["levels.reached"] = func(id int64) int {
+		if id == 9 {
+			return 3
+		}
+		return 0
+	}
+	r.site.answer = giftAnswer{Status: "settled", Level: 2}
+	r.do(ada, map[string]any{"t": "gift_give", "to": 9, "item": map[string]any{"c": "cherry", "n": 1}})
+	r.settle()
+	g := only(t, drain(ada), "gift_given")
+	if g["level"] != float64(3) {
+		t.Fatalf("expected live levels.reached 3 over stale connect/save level 2, got %v", g["level"])
+	}
+}

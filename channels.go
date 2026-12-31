@@ -96,8 +96,8 @@ import (
 )
 
 const (
-	chanHistory      = 50 // lines each chat keeps for whoever opens it
-	chanWhoNames     = 30 // names a /who in a big channel lists before "and N others"
+	chanHistory      = 50  // lines each chat keeps for whoever opens it
+	chanWhoNames     = 500 // names a /who in a big channel lists before "and N others" (matches presenceMax)
 	chanMaxGroups    = 64 // group ids one token may carry (the site's limit is 20, config_prod.js:39 max_groups)
 	chanSayBurst     = 3
 	chanSayEvery     = time.Second

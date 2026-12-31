@@ -429,6 +429,13 @@ func TestRosterText(t *testing.T) {
 			t.Fatalf("%v: %q", c.names, got)
 		}
 	}
+	fortyFive := make([]string, 45)
+	for i := range fortyFive {
+		fortyFive[i] = fmt.Sprint("P", i)
+	}
+	if got := rosterText(fortyFive); strings.Contains(got, "others are here") || !strings.Contains(got, "P44 are here") {
+		t.Fatalf("45 players should not truncate: %q", got)
+	}
 	many := make([]string, chanWhoNames+4)
 	for i := range many {
 		many[i] = fmt.Sprint("P", i)

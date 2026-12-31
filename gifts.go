@@ -538,11 +538,17 @@ func (m *gifts) give(cl *Client, frame json.RawMessage) {
 				out["bag"], out["bagKey"] = bagOut, call.Bag.Key
 			}
 			if a.Status == "settled" {
-				// W201: if the receiver's persisted save lags behind their live level (e.g. mobile save timeout),
-				// use their live connected level so kindly_randomness ("Give to 5 Level 3, 4, or 5 Players") still credits.
+				// W201 + Dec 30 chat: if the receiver's persisted save or connect ticket lags behind their live
+				// in-session level-up, use the max of persisted save, connect ticket, and levels.reached so
+				// kindly_randomness ("Give to 5 Level 3, 4, or 5 Players") still credits reliably.
 				lvl := a.Level
 				if o := m.h.ClientLocked(to); o != nil && o.Level() > lvl {
 					lvl = o.Level()
+				}
+				if since, _ := m.h.ProvidedLocked("levels.reached").(func(int64) int); since != nil {
+					if r := since(to); r > lvl {
+						lvl = r
+					}
 				}
 				out["level"] = lvl
 			}
