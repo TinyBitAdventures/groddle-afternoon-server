@@ -59,11 +59,12 @@ type streetTable struct {
 	Streets []string          `json:"streets"`
 	Refused map[string]string `json:"refused"`
 	Places  map[string]string `json:"places"` // crowd_quests.go: "Hechey Track in Groddle Forest"
+	Hubs    map[string]string `json:"hubs"`   // crowd_quests.go: the region's id, for a link to the street
 }
 
 // streetIndex is every street of the game's index; streetRefused the ones it never shares, and why;
-// streetPlaces the shared ones' names with their region, for words said to players.
-var streetIndex, streetRefused, streetPlaces = func() (map[string]bool, map[string]string, map[string]string) {
+// streetPlaces the shared ones' names with their region, for words said to players, streetHubs their regions' ids.
+var streetIndex, streetRefused, streetPlaces, streetHubs = func() (map[string]bool, map[string]string, map[string]string, map[string]string) {
 	var t streetTable
 	if err := json.Unmarshal(streetsJSON, &t); err != nil || len(t.Streets) == 0 {
 		panic("realtime: data/streets.json: not a street table")
@@ -72,7 +73,7 @@ var streetIndex, streetRefused, streetPlaces = func() (map[string]bool, map[stri
 	for _, s := range t.Streets {
 		idx[s] = true
 	}
-	return withWaitingStreets(idx, waitingHomes), t.Refused, t.Places
+	return withWaitingStreets(idx, waitingHomes), t.Refused, t.Places, t.Hubs
 }()
 
 // instanceIDRe is a module's instance id after its prefix (PARTY_, RACE_, CROWNS_, MAYHEM_, TRAIN_).

@@ -122,7 +122,7 @@ func TestCrowdCallIsOneLineAnHour(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 	ok, why, said := r.call(ada, bo, crowdBlocks)
-	if !ok || why != "wait" || len(said) != 1 || said[0]["text"] != line || said[0]["name"] != "Ada" || said[0]["channel"] != "global" {
+	if !ok || why != "wait" || len(said) != 1 || said[0]["text"] != strings.Replace(line, streetPlaces[crowdStreet], "!##TS##!location|"+streetHubs[crowdStreet]+"#"+crowdStreet+"|"+streetPlaces[crowdStreet]+"!##TS##!", 1) || streetHubs[crowdStreet] == "" || said[0]["name"] != "Ada" || said[0]["channel"] != "global" {
 		t.Fatalf("ok %v why %q said %v", ok, why, said)
 	}
 	// Twice (a retry, a double press), and the other quest: nothing more is said in the hour.

@@ -15,7 +15,7 @@ package main
 // Server to client:
 //
 //	{"t":"crowd_quests","quests":{"play_musicblocks":{"n":3,"line":"…"}},"why":"","wait":0}
-//	        n: others online with that quest, never who. line: the words crowd_call would say from where you are.
+//	        n: others online with that quest, never who. line: the words crowd_call would say from where you are (its street goes out as a link).
 //	        why: "" you may call; "wait" you called within crowdEvery (wait: ms left); "place" nobody could come to
 //	        where you are; "global" you have not got Global Chat open; "suspended" the cone of silence.
 //	{"t":"crowd_called","quest":"play_musicblocks","ok":true}       said (ok false: it was not; a crowd_quests with why follows either way)
@@ -147,6 +147,17 @@ func crowdLine(cl *Client, q string) string {
 	return strings.Replace(crowdLines[q], "%", place, 1)
 }
 
+// crowdSaid is crowdLine as it goes out (I1363): the street is a link that opens the Map there, the wire text of
+// the game's own Create Link for Chat (js/chat-game-links.js gameLinkMarkup). The words read the same.
+func crowdSaid(cl *Client, q string) string {
+	line, key := crowdLine(cl, q), gStreet(cl.Street())
+	place, hub := streetPlaces[key], streetHubs[key]
+	if place == "" || hub == "" || len(place) > 80 || strings.ContainsAny(place, "|!") {
+		return line
+	}
+	return strings.Replace(line, "at "+place, "at !##TS##!location|"+hub+"#"+key+"|"+place+"!##TS##!", 1)
+}
+
 // mayCall is why cl may not call now ("" when they may), and how long until the hour is up.
 func (m *crowdQuests) mayCall(cl *Client) (string, time.Duration) {
 	if at, ok := m.called[cl.acct]; ok {
@@ -194,7 +205,7 @@ func (m *crowdQuests) call(cl *Client, frame json.RawMessage) {
 	ok := false
 	if why, _ := m.mayCall(cl); why == "" && m.have[cl.ID()][msg.Quest] {
 		say, _ := m.h.ProvidedLocked("channels.sayAs").(func(*Client, string, string) bool)
-		if ok = say != nil && say(cl, crowdChannel, crowdLine(cl, msg.Quest)); ok {
+		if ok = say != nil && say(cl, crowdChannel, crowdSaid(cl, msg.Quest)); ok {
 			now := m.h.Now()
 			for acct, at := range m.called {
 				if now.Sub(at) >= crowdEvery {
