@@ -126,14 +126,15 @@ func (m *projects) homeWriteAnswered(w *homeWrite, ok bool) {
 	})
 }
 
-// homeTell: everyone at the owner's home (the street, every floor of the house, the Tower's floors)
-// reads it again, as homes_street.go refresh "home" tells them when the owner changes it.
+// homeTell: everyone at the owner's home (the street, every floor of the house, the Tower's floors,
+// and any apartment, treehouse, estate or extra Quarter lot) reads it again, as homes_street.go refresh "home" tells them.
 func (m *projects) homeTell(w *homeWrite) {
 	id := strconv.FormatInt(w.Owner, 10)
 	streets := append([]string{homeStreetPrefix + id}, houseStreets(w.Owner)...)
 	for f := 0; f <= towerFloorsMax; f++ {
 		streets = append(streets, towerStreetPrefix+id+"_"+strconv.Itoa(f))
 	}
+	streets = append(streets, homeRoomStreets(m.h, w.Owner)...)
 	out := map[string]any{"t": "home_refresh", "owner": w.Owner, "what": "home", "job": w.Job}
 	for _, street := range streets {
 		for _, c := range m.h.StreetLocked(street) {

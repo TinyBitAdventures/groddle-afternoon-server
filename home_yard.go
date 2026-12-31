@@ -362,11 +362,10 @@ func (m *homeYard) act(cl *Client, frame json.RawMessage) {
 	})
 }
 
-// yardOwnersPatch: a Patch in a treehouse's yard, an apartment (W148) or a model home is its owner's to dig,
-// tend and plant (#1820); a visitor pets a Seedling in it. Its tree's verbs are kind "tree".
+// yardOwnersPatch: #2241 opened Patches in treehouses, apartments, and estates to visitors
+// (dig, tend, pet, plant — matching Home Streets, Back Yards, and Extra Quarter Lots).
 func yardOwnersPatch(kind, id, verb string) bool {
-	in, _ := homeThing(id)
-	return kind == "plot" && verb != "pet" && in != "" && in != placeHouse && in != placeLot
+	return false
 }
 
 // yardPlaceStreet is the street a visitor stands on for a thing's id, and the line for one who does

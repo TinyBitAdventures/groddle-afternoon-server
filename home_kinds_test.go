@@ -120,8 +120,8 @@ func TestHomeKindsMatrix(t *testing.T) {
 			if s, away := yardPlaceStreet(id, 7); s != street || away == "" || away == yardTextAway || away == yardTextBad {
 				t.Errorf("%s is at %q (%q)", id, s, away)
 			}
-			if yardOwnersPatch("plot", id, "dig") != (at.kind != placeHouse && at.kind != placeLot) {
-				t.Errorf("%s: whose Patch to dig", id)
+			if yardOwnersPatch("plot", id, "dig") {
+				t.Errorf("%s: visitors may dig Patches (#2241)", id)
 			}
 		}
 		if !yardAnimalRe.MatchString(thing+"a3") || !yardPlotRe.MatchString(thing+"patch:0") {

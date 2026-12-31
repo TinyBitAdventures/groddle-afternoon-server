@@ -98,7 +98,7 @@ const (
 	projectTextTowerLegacy = "Friends put things into this floor before floors could be cancelled, so it can't be." // ours
 )
 
-var homeJobRe = regexp.MustCompile(`^([hy])([0-9a-z]{1,8})-[0-9a-z]{1,4}-[0-9a-z]{1,2}$`)
+var homeJobRe = regexp.MustCompile(`^([hypctml])([0-9a-z]{1,8})-[0-9a-z]{1,4}-[0-9a-z]{1,2}(?:-([1-9][0-9]?))?$`)
 
 // towerJobRe is a Tower floor's id: t, the owner and the floor being built (3..9), base 36.
 var towerJobRe = regexp.MustCompile(`^t([0-9a-z]{1,8})-([3-9])$`)
@@ -143,12 +143,54 @@ func (m *projects) job(id string) (projJob, bool) {
 	return projJob{}, false
 }
 
-// homeStreetOf is where a restoration is offered: the home street, or the house for the back yard.
+// homeRestoreYard maps a restoration job id's prefix letter and optional room number
+// to its canonical yard name ("street", "back", "balcony", "bog_cellar:1", "tree", "model:1", "lot:1").
+func homeRestoreYard(letter, roomStr string) (string, bool) {
+	switch letter {
+	case "h":
+		return "street", roomStr == ""
+	case "y":
+		return "back", roomStr == ""
+	}
+	room := 0
+	if roomStr != "" {
+		room = homeRoomNumber(roomStr)
+		if room == 0 {
+			return "", false
+		}
+	}
+	for _, k := range roomKinds {
+		for yname, code := range k.Yards {
+			if code == letter {
+				if !k.hasRoom(room) {
+					return "", false
+				}
+				if room == 0 {
+					return yname, true
+				}
+				return yname + ":" + strconv.Itoa(room), true
+			}
+		}
+	}
+	return "", false
+}
+
+// homeStreetOf is where a restoration is offered: the home street, the house (back yard),
+// or the room street (APT_<id>[_<n>], TREE_<id>[_<n>], MODEL_<id>_<n>, LOT_<id>_<n>).
 func homeStreetOf(owner int64, yard string) string {
+	if owner <= 0 {
+		return ""
+	}
+	if yard == "street" {
+		return homeStreetPrefix + strconv.FormatInt(owner, 10)
+	}
 	if yard == "back" {
 		return houseStreetPrefix + strconv.FormatInt(owner, 10)
 	}
-	return homeStreetPrefix + strconv.FormatInt(owner, 10)
+	if kind, room := homeYardOf(yard); kind != "" {
+		return homeRoomStreet(kind, owner, room)
+	}
+	return ""
 }
 
 // towerFloorJob is a Tower floor's definition from its owner and the floor being built.
@@ -180,7 +222,8 @@ func (m *projects) homeJobOK(id string, j projJob) bool {
 	if sub == nil || j.Kind != "restore" || j.Owner <= 0 || strconv.FormatInt(j.Owner, 36) != sub[2] {
 		return false
 	}
-	if (j.Yard == "back") != (sub[1] == "y") {
+	wantYard, ok := homeRestoreYard(sub[1], sub[3])
+	if !ok || j.Yard != wantYard {
 		return false
 	}
 	rest, ok := m.t.Restorations[j.Proto]
@@ -196,13 +239,13 @@ func (m *projects) homeJobOK(id string, j projJob) bool {
 		}
 	}
 	street := homeStreetOf(j.Owner, j.Yard)
-	return j.Divisor == 1 && j.Street == street && len(j.Offer) == 1 && j.Offer[0] == street && j.Mult >= 1 && j.Mult <= 2
+	return street != "" && j.Divisor == 1 && j.Street == street && len(j.Offer) == 1 && j.Offer[0] == street && j.Mult >= 1 && j.Mult <= 2
 }
 
-// homeOffer is the restorations on a home street or in a house, and a Tower's floor under
-// construction on that floor, in id order (for project_sync).
+// homeOffer is the restorations on a home street, in a house, or in an apartment, treehouse,
+// estate or extra Quarter lot, and a Tower's floor under construction on that floor, in id order (for project_sync).
 func (m *projects) homeOffer(street string) []string {
-	owner, _ := homeOwner(street)
+	owner, _ := doorOwner(street)
 	if owner == 0 {
 		owner = towerOwner(street)
 	}
@@ -262,9 +305,9 @@ func (m *projects) homeJob(cl *Client, frame json.RawMessage) {
 		m.towerJob(cl, id, c)
 		return
 	}
-	yard := "street"
-	if c.Yard == "back" {
-		yard = "back"
+	yard := c.Yard
+	if yard == "" {
+		yard = "street"
 	}
 	rest := m.t.Restorations[c.Proto]
 	street := homeStreetOf(c.O, yard)
