@@ -76,23 +76,22 @@ func TestWaitingHomesFromTheDevelopmentFile(t *testing.T) {
 	}
 }
 
-// A home of the Testers' Lab that waits is in the index, and testers are the only ones let in.
-func TestAWaitingLabHomeIsForTestersOnly(t *testing.T) {
-	const home = "GM5NOWHOME00001"
-	if streetIndex[home] && os.Getenv(waitingHomesEnv) == "" {
-		t.Fatal("this server's own data names it")
-	}
-	add, err := parseWaitingHomes([]byte(`{"streets":{"GM5NOWHOME00001":{"lab":true,"entries":[]}}}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !withWaitingStreets(map[string]bool{}, add)[home] {
-		t.Error("the index does not have it")
-	}
-	if why := withWaitingLabHomes(map[string]string{}, add)[home]; why != labHomeClass {
-		t.Errorf("refused as %q", why)
-	}
-	if why := withWaitingLabHomes(map[string]string{}, map[string]waitingStreet{"GTJ11TPQUMO197U": {}})["GTJ11TPQUMO197U"]; why != "" {
-		t.Errorf("a street beside a new signpost is refused as %q", why)
+// The Lab's own Snowfall Quarter, under construction (the game's js/model-home.js LAB_STREET), and the homes behind its doors:
+// for testers alone, with no lot to claim.
+func TestTheLabsSnowyStreetIsForTestersAndSellsNothing(t *testing.T) {
+	gate := &streetGate{on: true}
+	m := newQuarter(NewHub(time.Now)).(*quarter)
+	for _, s := range []string{"GM5NOWSTREET001", "GM5NOWHOME00001", "GM5NOWHOME00002", "GM5NOWHOME00003"} {
+		if !streetIndex[s] || streetRefused[s] != labHomeClass {
+			t.Fatalf("%s: index %v, class %q", s, streetIndex[s], streetRefused[s])
+		}
+		for _, id := range []string{s, "L" + s[1:]} {
+			if why := gate.refusal(&Client{}, id); why != labHomeClass {
+				t.Errorf("%s: somebody who is no tester hears %q", id, why)
+			}
+		}
+		if _, ok := m.data.Streets[s]; ok {
+			t.Errorf("%s has lots to claim", s)
+		}
 	}
 }

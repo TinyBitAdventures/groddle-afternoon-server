@@ -7,9 +7,8 @@ package main
 // GRODDLE_WAITING_HOMES names a file that adds them, written by the game's `node tools/waiting-streets.mjs --local`
 // for groddle.localhost and nothing else:
 //
-//	{"streets": {"<tsid>": {"quarter": <a row of data/quarters.json>, "lab": false, "entries": [[x, y]]}}}
+//	{"streets": {"<tsid>": {"quarter": <a row of data/quarters.json>, "entries": [[x, y]]}}}
 //
-// "lab" is a home only the Testers' Lab leads to (labHomeClass): testers may join it and nobody else.
 // A row with no quarter only adds places to arrive (the parent street, beside its new signpost). Unset, which is how
 // live runs, nothing here does anything. A block that carries "waiting" in data/quarters.json itself (a build run too
 // early) is dropped as well: parseQuarterData.
@@ -25,7 +24,6 @@ const waitingHomesEnv = "GRODDLE_WAITING_HOMES"
 
 type waitingStreet struct {
 	Quarter *quarterBlockData `json:"quarter"`
-	Lab     bool              `json:"lab"`
 	Entries [][2]float64      `json:"entries"`
 }
 
@@ -76,21 +74,11 @@ func withWaitingBlocks(d quarterData, add map[string]waitingStreet) quarterData 
 
 func withWaitingStreets(index map[string]bool, add map[string]waitingStreet) map[string]bool {
 	for tsid, s := range add {
-		if s.Quarter != nil || s.Lab {
+		if s.Quarter != nil {
 			index[tsid] = true
 		}
 	}
 	return index
-}
-
-// withWaitingLabHomes puts the Lab's own among the streets the gate refuses to all but testers.
-func withWaitingLabHomes(refused map[string]string, add map[string]waitingStreet) map[string]string {
-	for tsid, s := range add {
-		if s.Lab {
-			refused[tsid] = labHomeClass
-		}
-	}
-	return refused
 }
 
 func withWaitingEntries(entries map[string][][2]float64, add map[string]waitingStreet) map[string][][2]float64 {
