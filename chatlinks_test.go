@@ -44,6 +44,20 @@ func TestChatLinksPassThrough(t *testing.T) {
 	}
 }
 
+// I1371: a route shared in chat carries its name as plain words, so the word filter reads it; its streets stay whole.
+func TestARouteLinksNameIsFiltered(t *testing.T) {
+	route := func(name string) string {
+		return "!##TS##!route|GIF12PMQ5121D68,GA5101HF7F429V5|Route: " + name + "!##TS##!"
+	}
+	if got := filterWords(cleanChat("try " + route("Meadow round"))); got != "try "+route("Meadow round") {
+		t.Fatalf("the word filter changed a route: %q", got)
+	}
+	got := filterWords(cleanChat(route("shit run")))
+	if strings.Contains(got, "shit") || !strings.HasPrefix(got, "!##TS##!route|GIF12PMQ5121D68,GA5101HF7F429V5|Route: ") || !strings.HasSuffix(got, " run!##TS##!") {
+		t.Fatalf("a rude route name went out as %q", got)
+	}
+}
+
 func TestChatCutNeverLeavesHalfALink(t *testing.T) {
 	link := "!##TS##!item|apple|Apple!##TS##!"
 	for pad := maxChat - len(link) - 5; pad <= maxChat; pad++ {
