@@ -351,7 +351,7 @@ func (h *Hub) Connect(c Claims) *Client {
 	h.inputAt[c.Sub] = h.now()
 	h.setConeLocked(c.Sub, c.Cone, c.Iat)
 	h.applyModClaimLocked(c.Sub, c.Mod, c.Iat) // moderation.go
-	hello := map[string]any{"t": "hello", "you": map[string]any{"id": cl.id, "name": cl.name}, "off": off, "wait": actAnswerWait().Milliseconds(), "look": true, "crowd": true, "halls": hallFeatures, "hallExtras": hallExtras && hallFeatures, "aptTowers": aptTowersOfHub(h), "upkeep": upkeepOfHub(h)}
+	hello := map[string]any{"t": "hello", "you": map[string]any{"id": cl.id, "name": cl.name}, "off": off, "wait": actAnswerWait().Milliseconds(), "look": true, "crowd": true, "raceAll": true, "halls": hallFeatures, "hallExtras": hallExtras && hallFeatures, "aptTowers": aptTowersOfHub(h), "upkeep": upkeepOfHub(h)}
 	if h.modConeLocked(c.Sub) {
 		hello["cone"] = true
 	}

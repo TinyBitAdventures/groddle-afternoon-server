@@ -265,6 +265,7 @@ func (m *cubiRaces) end(cl *Client, frame json.RawMessage) {
 		return // already off the street (it left with its owner, or ran out of time): nothing to say
 	}
 	r.ended = true
+	noteRaceLocked(m.h, "cubimal", "cubimal", "won") // race_log.go
 	full := float64(r.speed) * m.t.Race.PxPerSpeed * float64(r.secs)
 	run := m.h.Now().Sub(r.placedAt) - time.Duration(m.t.Race.WindUpMs)*time.Millisecond + cubiRaceSlack
 	byTime := float64(r.speed) * m.t.Race.PxPerSpeed * math.Max(0, run.Seconds())
@@ -292,6 +293,9 @@ func (m *cubiRaces) takeOff(r *cubiRacer) {
 	}
 	delete(m.races, r.id)
 	r.gone = true
+	if !r.ended {
+		noteRaceLocked(m.h, "cubimal", "cubimal", "off") // race_log.go
+	}
 	m.h.BroadcastStreetLocked(r.street, map[string]any{"t": "cubi_race_gone", "id": r.id}, r.owner)
 }
 

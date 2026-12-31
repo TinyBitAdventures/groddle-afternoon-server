@@ -73,7 +73,9 @@ package main
 // (why "no_item"); a challenge that never becomes a game gives it back as a
 // credit (refundTicket, why "race"), which covers the page putting it back.
 //
-// Ours: an open challenge belongs to the street it was made on (leaving that
+// Ours: a challenger may ask everybody online too, and then somebody on another street
+// may take it (race_everybody.go); how many races are played is counted (race_log.go);
+// an open challenge belongs to the street it was made on (leaving that
 // street or going offline withdraws it, and the ticket comes back);
 // accepting needs you on that street too; a member who drops has raceGrace
 // to come back before it counts as leaving; before GO, anyone leaving calls
@@ -86,6 +88,7 @@ package main
 // Client to server:
 //
 //	{"t":"race_challenge","course":"grab_em_good","ticket":"race_ticket"}  activated a ticket for that course (ticket: which; none: the course's own)
+//	  … "everybody":true                             and ask everybody online too (race_everybody.go)
 //	{"t":"race_accept","from":7}                    accept player 7's challenge
 //	{"t":"race_ready","match":"…"}                  Click to Start
 //	{"t":"race_grab","match":"…","i":3}             touched game quoin 3 (Grab 'Em Good)
@@ -238,6 +241,9 @@ type raceInvite struct {
 	full      bool
 	at        time.Time
 	stop      func() bool
+	everybody bool           // asked everybody online (race_everybody.go)
+	far       map[int64]bool // who took it from another street
+	unmet     bool           // nobody came in time (race_log.go)
 }
 
 type raceMember struct {
@@ -298,6 +304,7 @@ type races struct {
 	fates   map[int64]raceFate
 	newID   func() string
 	uses    *useAsker // the tickets, through the site's ledger (objects_uses.go)
+	calls   raceCalls // when everybody was last asked (race_everybody.go)
 }
 
 func init() { modules = append(modules, newRaces) }
@@ -326,6 +333,7 @@ func newRacesWith(h *Hub, courses map[string]*raceCourse) *races {
 		asks:    map[int64]*raceAsk{},
 		fates:   map[int64]raceFate{},
 		uses:    newUseAsker(h, "races: tickets"),
+		calls:   raceCalls{by: map[int64]time.Time{}},
 		newID: func() string {
 			b := make([]byte, 8)
 			rand.Read(b)
@@ -470,8 +478,9 @@ func raceTicket(course, ticket string) (string, bool) {
 
 func (m *races) challenge(cl *Client, frame json.RawMessage) {
 	var msg struct {
-		Course string `json:"course"`
-		Ticket string `json:"ticket"`
+		Course    string `json:"course"`
+		Ticket    string `json:"ticket"`
+		Everybody bool   `json:"everybody"`
 	}
 	if json.Unmarshal(frame, &msg) != nil || !courseRe.MatchString(msg.Course) || m.courses[msg.Course] == nil {
 		m.refuse(cl, "course", "That race is not in this remake yet.")
@@ -487,7 +496,7 @@ func (m *races) challenge(cl *Client, frame json.RawMessage) {
 		return
 	}
 	street := cl.Street()
-	if why, text := m.challengeBlock(cl, street); why != "" {
+	if why, text := m.challengeBlock(cl, street, msg.Everybody); why != "" {
 		m.refuse(cl, why, text)
 		return
 	}
@@ -500,7 +509,7 @@ func (m *races) challenge(cl *Client, frame json.RawMessage) {
 			}
 			return
 		}
-		if why, text := m.challengeBlock(cl, street); why != "" || cl.Street() != street {
+		if why, text := m.challengeBlock(cl, street, msg.Everybody); why != "" || cl.Street() != street {
 			// Moved, croaked or busy while the site answered: the ticket goes back, nothing happened.
 			m.uses.giveBack(use, cl.ID())
 			if cl.Online() {
@@ -511,12 +520,12 @@ func (m *races) challenge(cl *Client, frame json.RawMessage) {
 			}
 			return
 		}
-		m.open(cl, msg.Course, street, ticket, use)
+		m.open(cl, msg.Course, street, ticket, use, msg.Everybody)
 	})
 }
 
-// challengeBlock is why cl can't challenge street now ("" when it can).
-func (m *races) challengeBlock(cl *Client, street string) (string, string) {
+// challengeBlock is why cl can't challenge street now, or street and everybody online ("" when it can).
+func (m *races) challengeBlock(cl *Client, street string, everybody bool) (string, string) {
 	switch {
 	case !cl.Online():
 		return "gone", ""
@@ -528,6 +537,8 @@ func (m *races) challengeBlock(cl *Client, street string) (string, string) {
 		return "dead", raceTooDead
 	case street == "" || strings.HasPrefix(street, "RACE_"):
 		return "street", "You cannot start a race from here."
+	case everybody:
+		return m.callBlock(cl)
 	case len(m.h.StreetLocked(street)) <= 1:
 		// race_ticket.js:121: num_keys(getActivePlayers()) <= 1.
 		return "alone", "You need at least one other player here."
@@ -537,8 +548,8 @@ func (m *races) challengeBlock(cl *Client, street string) (string, string) {
 
 // open is games_invite_create (inc_games.js 2387-2419) once the ticket is spent: the street hears the
 // challenge and the challenger waits, told what the ledger took (use).
-func (m *races) open(cl *Client, course, street, ticket string, use map[string]any) {
-	inv := &raceInvite{from: refOf(cl), course: course, street: street, ticket: ticket, use: use, at: m.h.Now()}
+func (m *races) open(cl *Client, course, street, ticket string, use map[string]any, everybody bool) {
+	inv := &raceInvite{from: refOf(cl), course: course, street: street, ticket: ticket, use: use, at: m.h.Now(), everybody: everybody, far: map[int64]bool{}}
 	m.invites[cl.ID()] = inv
 	delete(m.fates, cl.ID()) // a new ticket: the last challenge's fate is told
 	from := cl.ID()
@@ -548,8 +559,14 @@ func (m *races) open(cl *Client, course, street, ticket string, use map[string]a
 	if use != nil {
 		waiting["use"] = use
 	}
+	if everybody {
+		waiting["everybody"] = true
+	}
 	m.h.SendLocked(cl, waiting)
 	m.h.BroadcastStreetLocked(street, m.challengedMsg(inv), cl.ID())
+	if everybody {
+		m.call(cl, inv)
+	}
 }
 
 // refundTicket gives a challenge's ticket back to the challenger's ledger (inc_games.js
@@ -568,6 +585,7 @@ func (m *races) expire(from int64, inv *raceInvite) {
 	if m.invites[from] != inv || inv.full {
 		return
 	}
+	inv.unmet = true
 	m.withdraw(from, "Not enough players accepted your challenge. Try again later?")
 }
 
@@ -580,6 +598,11 @@ func (m *races) withdraw(from int64, text string) {
 	delete(m.invites, from)
 	if inv.stop != nil {
 		inv.stop()
+	}
+	if inv.unmet {
+		noteRaceLocked(m.h, "race", inv.course, "nobody")
+	} else {
+		noteRaceLocked(m.h, "race", inv.course, "off")
 	}
 	m.setFate(from, inv.course, true)
 	m.refundTicket(inv)
@@ -624,8 +647,16 @@ func (m *races) accept(cl *Client, frame json.RawMessage) {
 		return
 	}
 	if cl.Street() != inv.street {
-		m.refuse(cl, "street", "You need to be on the same street as "+inv.from.Name+".")
-		return
+		if !inv.everybody || blockedBetween(m.h, cl.ID(), msg.From) {
+			m.refuse(cl, "street", "You need to be on the same street as "+inv.from.Name+".")
+			return
+		}
+		// race_everybody.go: everybody was asked, so they may come from another ordinary street.
+		if why, text := m.farBlock(cl); why != "" {
+			m.refuse(cl, why, text)
+			return
+		}
+		inv.far[cl.ID()] = true
 	}
 	inv.opponents = append(inv.opponents, refOf(cl))
 	m.joined[cl.ID()] = msg.From
@@ -689,6 +720,13 @@ func (m *races) start(from int64, inv *raceInvite) {
 			dead = append(dead, p)
 			continue
 		}
+		// race_everybody.go: one who came from another street, and went somewhere a race can't take them from.
+		if inv.far[p.ID] && oc.Street() != inv.street {
+			if why, text := m.farBlock(oc); why != "" {
+				m.h.SendLocked(oc, map[string]any{"t": "race_failed", "course": inv.course, "text": text, "refund": false})
+				continue
+			}
+		}
 		if len(here) < game.max {
 			here = append(here, p)
 		}
@@ -703,6 +741,7 @@ func (m *races) start(from int64, inv *raceInvite) {
 		}
 	}
 	if !made {
+		noteRaceLocked(m.h, "race", inv.course, "off")
 		m.setFate(from, inv.course, true)
 		for _, p := range here {
 			if oc := m.h.ClientLocked(p.ID); oc != nil {
@@ -721,6 +760,9 @@ func (m *races) start(from int64, inv *raceInvite) {
 	m.matches[id] = mt
 	// The ticket is spent: the challenge became a game (race_ticket.js:150).
 	m.setFate(from, inv.course, false)
+	if len(inv.far) > 0 {
+		noteRaceLocked(m.h, "race", inv.course, "far")
+	}
 	for i, p := range here {
 		mem := &raceMember{raceRef: p, slot: i}
 		mt.members = append(mt.members, mem)
@@ -1087,6 +1129,11 @@ func (m *races) end(mt *raceMatch, winner *raceRef, why string, left *raceRef) {
 		return
 	}
 	mt.status = "done"
+	if winner != nil {
+		noteRaceLocked(m.h, "race", mt.courseID, "won")
+	} else {
+		noteRaceLocked(m.h, "race", mt.courseID, "off")
+	}
 	for _, stop := range mt.timers {
 		stop()
 	}

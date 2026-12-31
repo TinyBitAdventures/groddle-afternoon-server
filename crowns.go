@@ -257,6 +257,7 @@ type crownInvite struct {
 	full      bool
 	at        time.Time
 	stop      func() bool
+	unmet     bool // too few came in time (race_log.go)
 }
 
 type crownMember struct {
@@ -290,6 +291,7 @@ type crownMatch struct {
 	life       func() bool
 	open       bool // made by the Crown Game Teleporter: others join it while it waits (crowns_teleporter.go)
 	closed     bool // ended for want of players or time: nobody joins it again
+	counted    bool // in the race record (race_log.go)
 }
 
 // crownsLedger is the site's ledger for a winner's currants: put them in, once per id.
@@ -620,6 +622,7 @@ func (m *crowns) expire(from int64, inv *crownInvite) {
 	if m.invites[from] != inv || inv.full {
 		return
 	}
+	inv.unmet = true
 	m.withdraw(from, "Not enough players accepted your challenge. Try again later?")
 }
 
@@ -632,6 +635,11 @@ func (m *crowns) withdraw(from int64, text string) {
 	delete(m.invites, from)
 	if inv.stop != nil {
 		inv.stop()
+	}
+	if inv.unmet {
+		noteRaceLocked(m.h, "crowns", "it_game", "nobody")
+	} else {
+		noteRaceLocked(m.h, "crowns", "it_game", "off")
 	}
 	m.setFate(from, true)
 	m.refundTicket(inv)
@@ -759,6 +767,7 @@ func (m *crowns) start(from int64, inv *crownInvite) {
 	m.setFate(from, !made)
 	if !made {
 		m.refundTicket(inv)
+		noteRaceLocked(m.h, "crowns", "it_game", "off")
 	}
 	for _, p := range dead {
 		if oc := m.h.ClientLocked(p.ID); oc != nil {
@@ -1212,6 +1221,14 @@ func (m *crowns) end(mt *crownMatch, winner *crownRef, why string) {
 		return
 	}
 	mt.status = "done"
+	// race_log.go: every round won, and a game that ended without one.
+	if winner != nil {
+		noteRaceLocked(m.h, "crowns", "it_game", "won")
+		mt.counted = true
+	} else if !mt.counted {
+		noteRaceLocked(m.h, "crowns", "it_game", "off")
+		mt.counted = true
+	}
 	for _, stop := range mt.timers {
 		stop()
 	}
@@ -1496,6 +1513,10 @@ func (m *crowns) ack(cl *Client, frame json.RawMessage) {
 func (m *crowns) forget(mt *crownMatch) {
 	if m.matches[mt.id] != mt {
 		return
+	}
+	if !mt.counted {
+		noteRaceLocked(m.h, "crowns", "it_game", "nobody") // race_log.go: a teleporter's game its players left before it began
+		mt.counted = true
 	}
 	for _, stop := range mt.timers {
 		stop()

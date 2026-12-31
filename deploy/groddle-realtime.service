@@ -40,6 +40,7 @@ ExecStart=/opt/groddle-realtime/groddle-realtime -addr 127.0.0.1:8793 -secret-fi
   -play-time-file /var/lib/groddle-realtime/realtime-play-time.json -graves-file /var/lib/groddle-realtime/realtime-graves.json \
   -feast-file /var/lib/groddle-realtime/realtime-feast.json -feast-day-file /var/lib/groddle-realtime/realtime-feast-day.json \
   -new-ur-table-file /var/lib/groddle-realtime/realtime-new-ur-table.json \
+  -race-log-file /var/lib/groddle-realtime/realtime-race-log.jsonl \
   -meteor-file /var/lib/groddle-realtime/realtime-meteor.json -pets-file /var/lib/groddle-realtime/realtime-pets.json \
   -owed-file /var/lib/groddle-realtime/realtime-owed.json -hall-file /var/lib/groddle-realtime/realtime-halls.json -hall-goals-file /var/lib/groddle-realtime/realtime-hall-goals.json -hall-shrine-file /var/lib/groddle-realtime/realtime-hall-shrines.json \
   -channels-file /var/lib/groddle-realtime/realtime-channels.json -chatlog-dir /var/lib/groddle-realtime/chatlog -chatlog-days 0 -health-dir /var/lib/groddle-realtime/health $GRODDLE_REALTIME_EXTRA
