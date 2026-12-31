@@ -83,7 +83,7 @@ func imEditService(h *Hub, body []byte) (int, any) {
 		return http.StatusNotFound, map[string]string{"status": "unknown"}
 	}
 
-	filtered := filterWords(rawText)
+	filtered, loose := filterWords(rawText), h.looseIM(rawText, c.From, c.To)
 	editedAt := c.Edited
 	if editedAt <= 0 {
 		editedAt = h.Now().UnixMilli()
@@ -116,7 +116,7 @@ func imEditService(h *Hub, body []byte) (int, any) {
 		if len(line.Revisions) > 50 {
 			line.Revisions = append([]chatRevision(nil), line.Revisions[len(line.Revisions)-50:]...)
 		}
-		line.Text = filtered
+		line.Text, line.loose = filtered, loose
 		line.Edited = editedAt
 		revs = append([]chatRevision(nil), line.Revisions...)
 		m.saveSoon()
@@ -163,7 +163,7 @@ func imEditService(h *Hub, body []byte) (int, any) {
 			out[key] = val
 		}
 		out["with"] = whoFor(other)
-		h.SendLocked(cl, out)
+		h.SendLocked(cl, h.wordsFor(cl, out, loose))
 	}
 	if cl := h.ClientLocked(c.From); cl != nil {
 		sendSide(cl, c.To)

@@ -129,7 +129,7 @@ func chatEditService(h *Hub, body []byte) (int, any) {
 		return http.StatusTooManyRequests, map[string]string{"status": "slow_down"}
 	}
 
-	filtered := filterWords(rawText)
+	filtered, loose := filterWords(rawText), looseWords(rawText)
 	editedAt := c.Edited
 	if editedAt <= 0 {
 		editedAt = h.Now().UnixMilli()
@@ -159,7 +159,7 @@ func chatEditService(h *Hub, body []byte) (int, any) {
 		if len(line.Revisions) > 50 {
 			line.Revisions = append([]chatRevision(nil), line.Revisions[len(line.Revisions)-50:]...)
 		}
-		line.Text = filtered
+		line.Text, line.loose = filtered, loose
 		line.Edited = editedAt
 		revs = append([]chatRevision(nil), line.Revisions...)
 	} else {
@@ -190,7 +190,7 @@ func chatEditService(h *Hub, body []byte) (int, any) {
 	if parent > 0 {
 		msg["parent"] = parent
 	}
-	ch.broadcast(room, msg, 0)
+	ch.broadcastSaid(room, msg, 0, loose)
 	h.webRoomLocked(room, msg, 0)
 
 	// Audit log + idempotent site persistence (catches edits of fresh lines still in the store queue).

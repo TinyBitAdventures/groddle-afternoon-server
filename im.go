@@ -196,6 +196,7 @@ type imLine struct {
 	R         reactions      `json:"r,omitempty"`         // reactions.go: the two players' reactions on it
 	// Parent is the line whose thread this replies in (threads.go), 0 for a line of the conversation.
 	Parent int64 `json:"parent,omitempty"`
+	loose  string // swears.go: its words for those who asked for them; in this process only, never in any JSON
 }
 
 // imConv is the conversation between A and B (A < B); index 0 is A's side, 1 is B's.
@@ -553,7 +554,7 @@ func (m *ims) sendAs(from int64, name string, to int64, raw string, parent int64
 	}
 	now := m.h.Now().UnixMilli()
 	c.Seq++
-	l := imLine{ID: c.Seq, From: from, Text: filterWords(text), At: now, Parent: parent}
+	l := imLine{ID: c.Seq, From: from, Text: filterWords(text), At: now, Parent: parent, loose: m.h.looseIM(text, from, to)}
 	c.Lines = append(c.Lines, l)
 	if len(c.Lines) > imKeep {
 		c.Lines = append([]imLine(nil), c.Lines[len(c.Lines)-imKeep:]...)
@@ -572,10 +573,10 @@ func (m *ims) sendAs(from int64, name string, to int64, raw string, parent int64
 // in), and every website socket of either (web.go) that has its lists, never across a block.
 func (m *ims) deliver(c *imConv, l imLine, from, to int64) {
 	if cl := m.h.ClientLocked(from); cl != nil {
-		m.h.SendLocked(cl, map[string]any{"t": "im", "with": m.who(c, to), "line": lineMsg(l), "unread": c.unread(from)})
+		m.h.SendLocked(cl, m.h.wordsFor(cl, map[string]any{"t": "im", "with": m.who(c, to), "line": lineMsg(l), "unread": c.unread(from)}, l.loose))
 	}
 	if tcl := m.ready(to); tcl != nil && m.sent[to] == tcl {
-		m.h.SendLocked(tcl, map[string]any{"t": "im", "with": m.who(c, from), "line": lineMsg(l), "unread": c.unread(to)})
+		m.h.SendLocked(tcl, m.h.wordsFor(tcl, map[string]any{"t": "im", "with": m.who(c, from), "line": lineMsg(l), "unread": c.unread(to)}, l.loose))
 	}
 	m.webIM(c, from, to, map[string]any{"t": "im", "line": lineMsg(l)}, true)
 }
@@ -640,7 +641,7 @@ func (m *ims) state(cl *Client) {
 	for _, c := range list {
 		lines := make([]map[string]any, 0, len(c.Lines))
 		for _, l := range c.Lines {
-			lines = append(lines, lineMsg(l))
+			lines = append(lines, m.h.wordsFor(cl, lineMsg(l), l.loose))
 		}
 		convs = append(convs, map[string]any{"with": m.who(c, c.other(id)), "lines": lines, "unread": c.unread(id)})
 	}

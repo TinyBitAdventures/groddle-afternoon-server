@@ -140,6 +140,7 @@ type chanLine struct {
 	Th        *threadSum     `json:"th,omitempty"`        // in a history sent to one player: its thread's replies as they may see them (threads.go)
 	Note      bool           `json:"note,omitempty"`      // the server's own notice (notice below): no speaker, shown as a note
 	Event     map[string]any `json:"event,omitempty"`     // events.go: optional interactive Host an Event card attached to channel_note
+	loose     string         // swears.go: its words for those who asked for them; in this process only, never in any JSON
 }
 
 type chanRoom struct {
@@ -472,6 +473,15 @@ func (m *channels) broadcast(room string, msg any, except int64) {
 }
 
 func (m *channels) broadcastFrom(room string, msg any, except, author int64) {
+	m.broadcastTo(room, except, author, func(id int64) { m.send(id, msg) })
+}
+
+// broadcastSaid is broadcastFrom for a said line, each member in their own words (swears.go).
+func (m *channels) broadcastSaid(room string, msg map[string]any, author int64, loose string) {
+	m.broadcastTo(room, 0, author, func(id int64) { m.send(id, m.h.wordsFor(m.h.ClientLocked(id), msg, loose)) })
+}
+
+func (m *channels) broadcastTo(room string, except, author int64, send func(id int64)) {
 	r := m.rooms[room]
 	if r == nil {
 		return
@@ -485,7 +495,7 @@ func (m *channels) broadcastFrom(room string, msg any, except, author int64) {
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	for _, id := range ids {
-		m.send(id, msg)
+		send(id)
 	}
 }
 
@@ -774,7 +784,11 @@ func (m *channels) history(room string, viewer int64) []chanLine {
 		out = append([]chanLine{}, r.history...)
 	}
 	sum, _ := m.h.ProvidedLocked("threads.summary").(func(int64, int64) *threadSum)
+	swears := m.h.swearsLocked(m.h.ClientLocked(viewer))
 	for i := range out {
+		if swears && out[i].loose != "" {
+			out[i].Text = out[i].loose
+		}
 		if out[i].Lid > 0 {
 			out[i].R = m.h.lineReactionsLocked(out[i].Lid, viewer)
 			if sum != nil {
@@ -833,7 +847,7 @@ func (m *channels) sayText(cl *Client, ch, text string) bool {
 		m.refuse(cl, chatSlowText(left))
 		return false
 	}
-	line := chanLine{ID: id, Name: cl.Name(), Text: filterWords(text), At: m.h.Now().UnixMilli()} // wordfilter.go: heard and kept filtered, logged as typed
+	line := chanLine{ID: id, Name: cl.Name(), Text: filterWords(text), At: m.h.Now().UnixMilli(), loose: looseWords(text)} // wordfilter.go: heard and kept filtered, logged as typed
 	line.Lid = m.h.chatLineIDLocked("channel", room, id, nil)                                     // reactions.go
 	r := m.rooms[room]
 	r.history = append(r.history, line)
@@ -845,7 +859,7 @@ func (m *channels) sayText(cl *Client, ch, text string) bool {
 	if line.Lid > 0 {
 		said["lid"] = line.Lid
 	}
-	m.broadcastFrom(room, said, 0, id)
+	m.broadcastSaid(room, said, id, line.loose)
 	m.h.webRoomLocked(room, said, id) // web.go: the website's /chat/ readers of this channel
 	// chatlog.go, with its lid, so a deletion finds it (chatdelete.go).
 	m.h.logChatLineLocked("channel", room, id, cl.Name(), text, "", nil, line.Lid)

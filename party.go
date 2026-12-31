@@ -660,12 +660,13 @@ func (m *parties) chatLine(cl *Client, frame json.RawMessage) {
 		}
 		to = append(to, mem.id)
 	}
+	loose := looseWords(text) // swears.go
 	// reactions.go: the line's id; the members it goes to have it.
 	if lid := m.h.chatLineIDLocked("party", p.chatlogID(cl.ID(), m.h.Now()), cl.ID(), to); lid > 0 {
 		out["lid"] = lid
 	}
 	for _, id := range to {
-		m.to(id, out)
+		m.to(id, m.h.wordsFor(m.h.ClientLocked(id), out, loose))
 	}
 	m.h.logChatLocked("party", p.chatlogID(cl.ID(), m.h.Now()), cl, text, "", to)
 }

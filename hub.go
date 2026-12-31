@@ -235,6 +235,10 @@ type Hub struct {
 	offAt   map[int64]int64
 	inputAt map[int64]time.Time
 
+	// swears.go: the players who are sent ordinary swearing uncovered, and when that was last said.
+	swears   map[int64]bool
+	swearsAt map[int64]int64
+
 	// The cone of silence's word for Local chat: the newest signed one per character (G480).
 	cones map[int64]coneWord
 
@@ -279,7 +283,7 @@ func NewHub(now func() time.Time) *Hub {
 		now = time.Now
 	}
 	h := &Hub{now: now, clients: map[int64]*Client{}, streets: map[string]map[int64]*Client{}, logins: map[int64]int64{}, handlers: map[string]func(*Client, json.RawMessage){}, afterFunc: realAfter, provided: map[string]any{},
-		webs: map[int64]map[*Client]bool{}, off: map[int64]bool{}, offAt: map[int64]int64{}, inputAt: map[int64]time.Time{}, cones: map[int64]coneWord{}, rates: map[int64]*connRate{}}
+		webs: map[int64]map[*Client]bool{}, off: map[int64]bool{}, offAt: map[int64]int64{}, swears: map[int64]bool{}, swearsAt: map[int64]int64{}, inputAt: map[int64]time.Time{}, cones: map[int64]coneWord{}, rates: map[int64]*connRate{}}
 	newOweBook(h).Register(&Registry{h: h}) // owe.go: results kept until the page acks them, for every module
 	for _, m := range modules {
 		m(h).Register(&Registry{h: h})
@@ -348,10 +352,11 @@ func (h *Hub) Connect(c Claims) *Client {
 	}
 	h.logins[cl.acct] = cl.id
 	off := h.setOffLocked(c.Sub, c.Off, c.Iat)
+	swears := h.setSwearsLocked(c.Sub, c.Swears, c.Iat)
 	h.inputAt[c.Sub] = h.now()
 	h.setConeLocked(c.Sub, c.Cone, c.Iat)
 	h.applyModClaimLocked(c.Sub, c.Mod, c.Iat) // moderation.go
-	hello := map[string]any{"t": "hello", "you": map[string]any{"id": cl.id, "name": cl.name}, "off": off, "wait": actAnswerWait().Milliseconds(), "look": true, "crowd": true, "raceAll": true, "halls": hallFeatures, "hallExtras": hallExtras && hallFeatures, "aptTowers": aptTowersOfHub(h), "upkeep": upkeepOfHub(h)}
+	hello := map[string]any{"t": "hello", "you": map[string]any{"id": cl.id, "name": cl.name}, "off": off, "wait": actAnswerWait().Milliseconds(), "look": true, "crowd": true, "raceAll": true, "swears": swears, "halls": hallFeatures, "hallExtras": hallExtras && hallFeatures, "aptTowers": aptTowersOfHub(h), "upkeep": upkeepOfHub(h)}
 	if h.modConeLocked(c.Sub) {
 		hello["cone"] = true
 	}
@@ -465,8 +470,9 @@ func (h *Hub) Handle(cl *Client, frame []byte) {
 		if lid := h.chatLineIDLocked("local", cl.street, cl.id, here); lid > 0 {
 			msg["lid"] = lid
 		}
-		h.queueLocked(cl, msg)
-		h.broadcastLocked(cl, msg)
+		loose := looseWords(text) // swears.go: for those who asked, and nobody else
+		h.queueLocked(cl, h.wordsFor(cl, msg, loose))
+		h.sayStreetLocked(cl, msg, loose)
 		h.logChatLocked("local", cl.street, cl, text, "", nil)
 		for _, fn := range h.onChat {
 			fn(cl, chatOneLine(shown))

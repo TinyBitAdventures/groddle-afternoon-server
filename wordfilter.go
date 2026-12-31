@@ -6,6 +6,7 @@ package main
 // code. A bad word in a chat line becomes a grawlix of the same length before
 // anyone hears it, "fuck" -> "#!@$", the spaces and punctuation around it
 // kept; the chat log keeps what was typed and marks the line (chatlog.go).
+// A player may ask to be sent ordinary swearing as it was typed (swears.go).
 //
 // The list is the game repo's public/js/word-filter-list.js, written here as
 // data/word-filter.json by its tools/build-word-filter.mjs (do not edit it by
@@ -52,17 +53,27 @@ type wordRuns struct {
 
 var wordFilter = mustWordFilter(wordFilterJSON)
 
-func mustWordFilter(raw []byte) *wordFilterRules {
-	var list struct {
-		Stems      []string `json:"stems"`
-		Suffixes   []string `json:"suffixes"`
-		Exact      []string `json:"exact"`
-		Inside     []string `json:"inside"`
-		Exceptions []string `json:"exceptions"`
-	}
+// wordFilterSuffixes are the list's, for the words that may show (swears.go).
+var wordFilterSuffixes = wordFilterList(wordFilterJSON).Suffixes
+
+type wordFilterFile struct {
+	Stems      []string `json:"stems"`
+	Suffixes   []string `json:"suffixes"`
+	Exact      []string `json:"exact"`
+	Inside     []string `json:"inside"`
+	Exceptions []string `json:"exceptions"`
+}
+
+func wordFilterList(raw []byte) wordFilterFile {
+	var list wordFilterFile
 	if err := json.Unmarshal(raw, &list); err != nil {
 		panic("data/word-filter.json: " + err.Error())
 	}
+	return list
+}
+
+func mustWordFilter(raw []byte) *wordFilterRules {
+	list := wordFilterList(raw)
 	norm := func(w string) string { return wordForms(lowerASCII(w))[0] }
 	r := &wordFilterRules{whole: map[string][][]int{}, exceptions: map[string]bool{}}
 	add := func(w string) {

@@ -209,6 +209,7 @@ func (h *Hub) setOffLocked(id int64, off bool, iat int64) bool {
 
 // forgetIdleLocked drops a character's presence inputs once no socket of theirs is left.
 func (h *Hub) forgetIdleLocked(id int64) {
+	h.forgetSwearsLocked(id)
 	if h.clients[id] == nil && len(h.webs[id]) == 0 {
 		if h.offAt[id] == 0 || h.now().Unix()-h.offAt[id] > 120 {
 			delete(h.off, id)

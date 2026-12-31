@@ -274,7 +274,7 @@ func (m *threads) reply(cl *Client, ch, room string, parent int64, text string) 
 		return
 	}
 	id := cl.ID()
-	line := chanLine{ID: id, Name: cl.Name(), Text: filterWords(text), At: m.h.Now().UnixMilli()}
+	line := chanLine{ID: id, Name: cl.Name(), Text: filterWords(text), At: m.h.Now().UnixMilli(), loose: looseWords(text)}
 	line = m.add(ch, room, parent, line)
 	m.h.logChatLineLocked("channel", room, id, cl.Name(), text, "", nil, line.Lid)
 }
@@ -358,7 +358,7 @@ func (m *threads) add(ch, room string, parent int64, line chanLine) chanLine {
 	}
 	said := map[string]any{"t": "thread_said", "channel": ch, "parent": parent, "line": out, "n": t.n, "last": reactBy{ID: line.ID, Name: line.Name}}
 	if c := m.channels(); c != nil {
-		c.broadcast(room, said, 0)
+		c.broadcastSaid(room, said, 0, line.loose)
 	}
 	m.h.webRoomLocked(room, said, line.ID)
 	if line.Lid > 0 {
@@ -410,6 +410,9 @@ func (m *threads) get(cl *Client, frame json.RawMessage) {
 				continue
 			}
 			r.R = m.h.lineReactionsLocked(r.Lid, id)
+			if r.loose != "" && m.h.swearsLocked(cl) {
+				r.Text = r.loose
+			}
 			lines = append(lines, r)
 		}
 	} else if m.known(room, parent) {

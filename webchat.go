@@ -120,7 +120,7 @@ func webSayService(h *Hub, body []byte) (int, any) {
 			return http.StatusTooManyRequests, map[string]string{"status": "slow_mode", "message": chatSlowText(left)}
 		}
 	}
-	line := chanLine{ID: c.Player, Name: name, Text: filterWords(text), At: h.Now().UnixMilli(), Web: true}
+	line := chanLine{ID: c.Player, Name: name, Text: filterWords(text), At: h.Now().UnixMilli(), Web: true, loose: looseWords(text)}
 	if c.Parent > 0 {
 		reply, ok := h.provided["threads.web"].(func(string, string, int64, bool, chanLine) chanLine)
 		if !ok {
@@ -147,7 +147,7 @@ func webSayService(h *Hub, body []byte) (int, any) {
 		said["lid"] = line.Lid
 	}
 	// The game names Live Help "help" whichever room it is (channels.go roomFor).
-	m.broadcast(room, said, 0)
+	m.broadcastSaid(room, said, 0, line.loose)
 	h.webRoomLocked(room, said, c.Player) // web.go: the other tabs on /chat/
 	h.logChatLineLocked("channel", room, c.Player, name, text, "", nil, line.Lid)
 	m.store(room, line, true)
