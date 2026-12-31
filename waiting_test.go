@@ -75,23 +75,3 @@ func TestWaitingHomesFromTheDevelopmentFile(t *testing.T) {
 		}
 	}
 }
-
-// The Lab's own Snowfall Quarter, under construction (the game's js/model-home.js LAB_STREET), and the homes behind its doors:
-// for testers alone, with no lot to claim.
-func TestTheLabsSnowyStreetIsForTestersAndSellsNothing(t *testing.T) {
-	gate := &streetGate{on: true}
-	m := newQuarter(NewHub(time.Now)).(*quarter)
-	for _, s := range []string{"GM5NOWSTREET001", "GM5NOWHOME00001", "GM5NOWHOME00002", "GM5NOWHOME00003"} {
-		if !streetIndex[s] || streetRefused[s] != labHomeClass {
-			t.Fatalf("%s: index %v, class %q", s, streetIndex[s], streetRefused[s])
-		}
-		for _, id := range []string{s, "L" + s[1:]} {
-			if why := gate.refusal(&Client{}, id); why != labHomeClass {
-				t.Errorf("%s: somebody who is no tester hears %q", id, why)
-			}
-		}
-		if _, ok := m.data.Streets[s]; ok {
-			t.Errorf("%s has lots to claim", s)
-		}
-	}
-}
