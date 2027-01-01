@@ -109,8 +109,8 @@ func TestStreetGateCountsFromTheGamesData(t *testing.T) {
 	for _, why := range streetRefused {
 		n[why]++
 	}
-	// tools/build-realtime-streets.mjs: 1567 streets (adding the street of winter model houses off Snullin Ballin with its four homes, Gregarious Towers' floor 4, the Testers' Lab's Snowfall Quarter and its three model homes, Doon Way Treehouses 1400, Isalan Interval 1500, Tii Street Treehouses 1400, Alakol Estates 1200 & 2200, Marylpole Mount 1300, Mien Evoke 1200, Isalan Interval 1400, Pasha's Place Treehouses 1200, Vuos Bosca Treehouses 1200, Alakol Estates 1100 & 2100, the model homes, Bog Apartments, and Tii Street Treehouses), 34 one-player instances and 10 held events, 5 quest rooms, 3 Tier-4 Weird Door lab rooms, no zone.
-	if len(streetIndex) != 1567 || n["lab_home"] != 2 || n["template"] != 44 || n["quest"] != 5 || n["held"] != 0 || n["lab"] != 3 || len(partyTemplates) != 8 {
+	// tools/build-realtime-streets.mjs: 1569 streets (adding the two blocks of Snowfall Quarter, the street of winter model houses off Snullin Ballin with its four homes, Gregarious Towers' floor 4, the Testers' Lab's Snowfall Quarter and its three model homes, Doon Way Treehouses 1400, Isalan Interval 1500, Tii Street Treehouses 1400, Alakol Estates 1200 & 2200, Marylpole Mount 1300, Mien Evoke 1200, Isalan Interval 1400, Pasha's Place Treehouses 1200, Vuos Bosca Treehouses 1200, Alakol Estates 1100 & 2100, the model homes, Bog Apartments, and Tii Street Treehouses), 34 one-player instances and 10 held events, 5 quest rooms, 3 Tier-4 Weird Door lab rooms, no zone.
+	if len(streetIndex) != 1569 || n["lab_home"] != 2 || n["template"] != 44 || n["quest"] != 5 || n["held"] != 0 || n["lab"] != 3 || len(partyTemplates) != 8 {
 		t.Fatalf("index %d, refused %v, party templates %d", len(streetIndex), n, len(partyTemplates))
 	}
 	for _, tpl := range partyTemplates {
