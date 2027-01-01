@@ -74,7 +74,8 @@ package main
 //     Sneezing Powder gives every other player on the street the Sneezing buff
 //     (21 s: a sneeze 0-8 s in and at 13 s, the bean at the end,
 //     catalog_buffs.js:2411-2445, player.js:2632-2652), refused over 15 players;
-//     Sparkle Powder +20 mood to every other player, refused over 10;
+//     Sparkle Powder +20 mood to every other player, refused over 10
+//     (not in a Party Space or an event hall, I1610, ours);
 //     Sneeze-O-Rama at 5 others, Sparkle Buddy at 7 (powders:sneezeorama,
 //     powders:sparkle_buddy).
 //
@@ -978,7 +979,9 @@ func (m *hiModule) powder(cl *Client, frame json.RawMessage) {
 	if msg.Cls == "sneezing_powder" {
 		limit = powderSneezeMax
 	}
-	if len(others)+1 > limit {
+	// I1610 (ours): a party is the place for Sparkle Powder, so a Party Space or an event hall has no limit on it.
+	party := msg.Cls == "sparkle_powder" && partyInstance(street)
+	if len(others)+1 > limit && !party {
 		m.h.SendLocked(cl, map[string]any{"t": "powder_spread", "cls": msg.Cls, "ok": false, "why": "crowd"})
 		return
 	}

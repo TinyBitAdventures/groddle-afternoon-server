@@ -357,3 +357,58 @@ func TestTheFileKeepsOnlyDoorsThatMayStand(t *testing.T) {
 func (r *portalRig) join(id int64, name, street string, x, y float64) *Client {
 	return joinAt(r.hub, id, name, street, x, y)
 }
+
+// I1604: going through a door swings it open for everyone else on its street (items/portal.js openDoor
+// 66-86), and nowhere else; a door that leads nowhere, is far away or is not there opens for nobody, and
+// one player opens at most one a second.
+func TestGoingThroughADoorOpensItForTheStreet(t *testing.T) {
+	r := newPortalRig(t, false)
+	ada := r.join(1, "Ada", "GSTREET1", 500, -80)
+	bo := r.join(2, "Bo", "GSTREET1", 2000, -80)
+	cy := r.join(3, "Cy", "GSTREET2", 100, 0)
+	first := r.pour(ada, nil)["door"].(map[string]any)["id"]
+	opens := func(cl *Client, street string, id any) {
+		send(r.hub, cl, map[string]any{"t": "portal_open", "street": street, "id": id})
+	}
+	for _, cl := range []*Client{ada, bo, cy} {
+		frames(cl)
+	}
+	// The world's first door has nowhere to go.
+	opens(ada, "GSTREET1", first)
+	noneOf(t, bo, "portal_opened")
+	// Cy's door on GSTREET2 pairs the two.
+	away := r.pour(cy, nil)["door"].(map[string]any)["id"]
+	for _, cl := range []*Client{ada, bo, cy} {
+		frames(cl)
+	}
+	opens(ada, "GSTREET1", first)
+	if got := lastOf(t, bo, "portal_opened"); got["id"] != first || got["street"] != "GSTREET1" {
+		t.Fatalf("Bo sees %v", got)
+	}
+	noneOf(t, ada, "portal_opened") // their own page opened it already
+	noneOf(t, cy, "portal_opened")  // the door they come out of stays shut
+	// Again at once: paced. A second later it opens again.
+	opens(ada, "GSTREET1", first)
+	noneOf(t, bo, "portal_opened")
+	r.advance(portalOpenEvery)
+	opens(ada, "GSTREET1", first)
+	lastOf(t, bo, "portal_opened")
+	// Too far off, a door of another street, a frame for another street, no such door.
+	r.advance(portalOpenEvery)
+	opens(bo, "GSTREET1", first)
+	opens(ada, "GSTREET1", away)
+	opens(ada, "GSTREET2", first)
+	opens(ada, "GSTREET1", 99)
+	send(r.hub, ada, map[string]any{"t": "portal_open", "id": "x"})
+	for _, cl := range []*Client{ada, bo, cy} {
+		noneOf(t, cl, "portal_opened")
+	}
+	// The chain is as it was: opening moves nothing.
+	if len(r.mod.doors) != 2 || r.mod.active != int64(away.(float64)) {
+		t.Fatalf("doors %d active %d", len(r.mod.doors), r.mod.active)
+	}
+	r.hub.Disconnect(ada)
+	if len(r.mod.openAt) != 0 {
+		t.Fatalf("openAt kept %v", r.mod.openAt)
+	}
+}

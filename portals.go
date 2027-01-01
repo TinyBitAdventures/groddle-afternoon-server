@@ -15,6 +15,9 @@ package main
 //     created."); every older door now leads to the new one; and every door but those two goes 10 s
 //     after it was made (events_add delete_portal, duration max(10 s - age, 0)). So a door stays
 //     until two more have been poured after it.
+//   - items/portal.js openDoor 66-86 and doorClosing 122-132: the door a player leaves by swings open and
+//     shuts 2 s after the last traveller, and the whole street sees it (I1604). The door they arrive at
+//     stays shut.
 //   - items/portal.js verbs.enter: anyone may enter a door that has somewhere to go; the trip is the
 //     player's own teleport (pc.teleportToLocation to the door's target), here made by the player's
 //     own page to the street and spot it was told.
@@ -22,9 +25,11 @@ package main
 // Client to server:
 //
 //	{"t":"portal_pour","street":"G…","x":512,"y":-80,"tag":"d3"}   the pour's 2.5 s ended where the game stood the door
+//	{"t":"portal_open","street":"G…","id":3}                       going through that door, before the trip starts (I1604)
 //
 // Server to client:
 //
+//	{"t":"portal_opened","street":"G…","id":3}                     to everyone else there: it swings open (the page shuts it)
 //	{"t":"portal_poured","tag":"d3","ok":true,"door":Door,"use":{…}}   to the pourer (ok false: "why", "message"; nothing used)
 //	{"t":"portal_doors","street":"G…","doors":[Door]}                 a street's doors: to everyone there when they change,
 //	                                                                    and to a player joining a street that has any
@@ -67,6 +72,8 @@ const (
 	portalDeleteAfter = 10 * time.Second // groups/portal.js set_active_portal: 10*1000 from the door's making
 	portalPourEvery   = 2 * time.Second
 	portalSpotSlack   = 250.0
+	portalOpenEvery   = time.Second // I1604, ours: a player opens at most one door a second for the others
+	portalOpenReach   = 400.0       // I1604, ours: how far from it, as this server last saw them (a click, and the lag)
 
 	portalTextWhere = "You can't pour this potion here." // potion_chris.js canPour
 	portalTextSlow  = "Slow down a little."
@@ -105,6 +112,7 @@ type portals struct {
 	active int64 // portal_group.active: the newest door
 	doors  map[int64]*portalDoor
 	pourAt map[int64]time.Time
+	openAt map[int64]time.Time // I1604: when each player last opened a door
 	path   string
 	saveAt bool
 	armed  bool // the doors loaded from the file have their timers
@@ -113,7 +121,7 @@ type portals struct {
 func init() { modules = append(modules, newPortals) }
 
 func newPortals(h *Hub) Module {
-	m := &portals{h: h, uses: newUseAsker(h, "portals: Door Drinks"), doors: map[int64]*portalDoor{}, pourAt: map[int64]time.Time{}, armed: true}
+	m := &portals{h: h, uses: newUseAsker(h, "portals: Door Drinks"), doors: map[int64]*portalDoor{}, pourAt: map[int64]time.Time{}, openAt: map[int64]time.Time{}, armed: true}
 	if m.path = statePath(portalsFileForTest, portalsFileFlag, "realtime-portals.json"); m.path != "" {
 		if err := m.load(); err != nil {
 			log.Printf("portals %s: %v (the doors are kept in memory only)", m.path, err)
@@ -125,8 +133,9 @@ func newPortals(h *Hub) Module {
 
 func (m *portals) Register(r *Registry) {
 	r.Handle("portal_pour", m.pour)
+	r.Handle("portal_open", m.open)
 	r.OnJoin(m.joined)
-	r.OnDisconnect(func(cl *Client) { delete(m.pourAt, cl.ID()) })
+	r.OnDisconnect(func(cl *Client) { delete(m.pourAt, cl.ID()); delete(m.openAt, cl.ID()) })
 	r.OnShutdown(func() { m.save() })
 	// For tests and other modules: the doors on a street and the newest door's id.
 	r.Provide("portals.count", func(street string) int { return len(m.on(street)) })
@@ -199,6 +208,33 @@ func (m *portals) pour(cl *Client, frame json.RawMessage) {
 		m.h.SendLocked(cl, ok)
 		log.Printf("portals: %d poured door %d on %s (%d doors in the chain)", cl.ID(), d.ID, street, len(m.doors))
 	})
+}
+
+// open tells the rest of the street that a door swings open for cl (I1604). It is only a picture: the trip
+// is the player's own teleport, and a door that leads nowhere does not open (items/portal.js verbs.enter).
+func (m *portals) open(cl *Client, frame json.RawMessage) {
+	var msg struct {
+		Street string `json:"street"`
+		ID     int64  `json:"id"`
+	}
+	if json.Unmarshal(frame, &msg) != nil {
+		return
+	}
+	street := cl.Street()
+	d := m.doors[msg.ID]
+	if d == nil || street == "" || d.Street != street || d.Target == nil || (msg.Street != "" && msg.Street != street) {
+		return
+	}
+	x, y := cl.Pos()
+	if math.Abs(d.X-x) > portalOpenReach || math.Abs(d.Y-y) > portalOpenReach {
+		return
+	}
+	now := m.h.Now()
+	if at, ok := m.openAt[cl.ID()]; ok && now.Sub(at) < portalOpenEvery {
+		return
+	}
+	m.openAt[cl.ID()] = now
+	m.h.BroadcastStreetLocked(street, map[string]any{"t": "portal_opened", "street": street, "id": d.ID}, cl.ID())
 }
 
 // place is create_portal + set_active_portal: the new door leads to the door active before it, every

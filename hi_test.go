@@ -596,3 +596,52 @@ func TestPowderRefusedInACrowdAndPaced(t *testing.T) {
 	send(r.hub, ada, map[string]any{"t": "powder_spread", "cls": "krazy_salts"})
 	noneOf(t, ada, "powder_spread")
 }
+
+// I1610: a Party Space and an event hall have no limit on Sparkle Powder; a street keeps Glitch's 10, and
+// Sneezing Powder its 15 everywhere.
+func TestSparklePowderHasNoCrowdLimitAtAParty(t *testing.T) {
+	for _, c := range []struct {
+		street, cls string
+		players     int
+		ok          bool
+	}{
+		{"PARTY_0123456789ABCDEF", "sparkle_powder", 11, true},
+		{"PARTY_0123456789ABCDEF", "sparkle_powder", 71, true},
+		{eventStreetPrefix + "0123456789ABCDEF", "sparkle_powder", 30, true},
+		{"GHITEST", "sparkle_powder", 10, true},
+		{"GHITEST", "sparkle_powder", 11, false},
+		{"PARTY_0123456789ABCDEF", "sneezing_powder", 15, true},
+		{"PARTY_0123456789ABCDEF", "sneezing_powder", 16, false},
+	} {
+		r := newHiRig(t, "")
+		var all []*Client
+		for i := 1; i <= c.players; i++ {
+			cl := r.join(int64(i), "P", float64(i*10), 1)
+			goTo(r.hub, cl, c.street, float64(i*10), 500)
+			all = append(all, cl)
+		}
+		for _, cl := range all {
+			frames(cl)
+		}
+		send(r.hub, all[0], map[string]any{"t": "powder_spread", "cls": c.cls})
+		got := lastOf(t, all[0], "powder_spread")
+		if got["ok"] != c.ok {
+			t.Fatalf("%s, %d on %s: %v", c.cls, c.players, c.street, got)
+		}
+		if !c.ok {
+			if got["why"] != "crowd" {
+				t.Fatalf("refused for %v", got["why"])
+			}
+			noneOf(t, all[1], "powder_caught")
+			continue
+		}
+		if got["players"].(float64) != float64(c.players-1) {
+			t.Fatalf("reached %v of %d", got["players"], c.players-1)
+		}
+		for _, cl := range all[1:] {
+			if caught := lastOf(t, cl, "powder_caught"); caught["cls"] != c.cls {
+				t.Fatalf("caught %v", caught)
+			}
+		}
+	}
+}

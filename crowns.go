@@ -82,7 +82,8 @@ package main
 // Ours: an open challenge belongs to its street; a member who drops has
 // crownsGrace to come back (a holder who drops passes the crown at once, as
 // playerLeft does on logout); a game that falls under three before GO is
-// called off (nobody else can join a ticket instance); Play Again counts as
+// called off (nobody else can join a ticket instance), and its ticket comes
+// back when that was not the holder's doing (I1605, ticketBack); Play Again counts as
 // clicking start for the next round (the source showed the start button
 // again), and members who have not chosen when the next countdown begins
 // are taken out of the game; a match ends by itself after crownsMaxLife.
@@ -139,7 +140,9 @@ package main
 //	{"t":"crown_state","match":"…","round":1,"it":7,"locked":800,"clock":true,"scores":[{"id","name","ms"}],"locks":[true,…]}
 //	{"t":"crown_tag","match":"…","from":7,"to":8,"fromName":"Ada","toName":"Bo", …State}
 //	{"t":"crown_lock","match":"…","i":2,"id":8,"name":"Bo","locked":true,"x":0,"y":0, …State}
-//	{"t":"crown_end","match":"…","round":1,"winner":{"id","name"}|null,"why":"won|short|empty|timeout","scores":[…],"seconds":12}
+//	{"t":"crown_end","match":"…","round":1,"winner":{"id","name"}|null,"why":"won|short|empty|timeout|restart","scores":[…],"seconds":12}
+//	  … "refund":true,"ticket":"race_ticket_it_game","oid":"crown_end:…"}   to the ticket's holder alone, owed until owed_ack
+//	                                                                    (owe.go): it ended before the first GO and not through them (I1605)
 //	{"t":"crown_left","match":"…","round":1,"seconds":12}              you left a running game: your crown time
 //	{"t":"crown_removed","match":"…","text":"You were removed from the game due to inactivity."}
 //	{"t":"crown_reward","id":"crowns-<match>-<round>-<player>","match":"…","round":1,"xp":200,"currants":50}
@@ -292,6 +295,9 @@ type crownMatch struct {
 	open       bool // made by the Crown Game Teleporter: others join it while it waits (crowns_teleporter.go)
 	closed     bool // ended for want of players or time: nobody joins it again
 	counted    bool // in the race record (race_log.go)
+
+	ticket *crownInvite // the challenge whose ticket bought it, until the first GO or the end (I1605, ticketBack)
+	madeAt time.Time
 }
 
 // crownsLedger is the site's ledger for a winner's currants: put them in, once per id.
@@ -408,6 +414,12 @@ func (m *crowns) Register(r *Registry) {
 	r.OnRestart(func() {
 		for from := range m.invites { // the ones that would start in the notice too
 			m.withdraw(from, restartOffText)
+		}
+		// I1605: a ticket's game still waiting for Click to Start can't have one now (ready), so it is off too.
+		for _, mt := range m.matches {
+			if mt.status == "waiting" && mt.ticket != nil {
+				m.end(mt, nil, "restart")
+			}
 		}
 	})
 	r.Handle("crown_ack", m.ack)
@@ -599,6 +611,27 @@ func (m *crowns) refundTicket(inv *crownInvite) {
 	inv.use = nil
 }
 
+// ticketBack gives the ticket of a game that ends before its first GO back to its holder (I1605, as
+// races.go ticketBack) and says whom it went to, once a match (0 for nobody). It stays spent when the
+// holder left, is away from the arena (crownsGrace running) or never clicked start in their two minutes.
+func (m *crowns) ticketBack(mt *crownMatch) int64 {
+	inv := mt.ticket
+	mt.ticket = nil
+	if inv == nil || (mt.status != "waiting" && mt.status != "soon" && mt.status != "countdown") {
+		return 0
+	}
+	mem := mt.member(inv.from.ID)
+	if mem == nil || mem.gone || mem.grace != nil {
+		return 0
+	}
+	// countdown moves ready over to playing.
+	if !mem.ready && !mem.playing && m.h.Now().Sub(mt.madeAt) >= crownsAutoLeave {
+		return 0
+	}
+	m.refundTicket(inv)
+	return inv.from.ID
+}
+
 // open is games_invite_create (inc_games.js 2387-2419) once the ticket is spent: the street hears the
 // challenge and the challenger waits, told what the ledger took (use).
 func (m *crowns) open(cl *Client, street string, use map[string]any) {
@@ -786,7 +819,8 @@ func (m *crowns) start(from int64, inv *crownInvite) {
 	for m.matches[id] != nil || !crownsMatchRe.MatchString(id) {
 		id = m.newID()
 	}
-	mt := &crownMatch{id: id, street: crownsStreet(id), status: "waiting", round: 1, locks: make([]time.Time, len(m.a.Locks))}
+	mt := &crownMatch{id: id, street: crownsStreet(id), status: "waiting", round: 1, locks: make([]time.Time, len(m.a.Locks)),
+		ticket: inv, madeAt: m.h.Now()}
 	m.matches[id] = mt
 	for i, p := range here {
 		mem := &crownMember{crownRef: p, slot: i}
@@ -1016,6 +1050,7 @@ func (m *crowns) goNow(mt *crownMatch) {
 		return
 	}
 	mt.status = "running"
+	mt.ticket = nil // GO: the ticket bought its game
 	for _, o := range mt.members {
 		o.spendOp = ""
 	}
@@ -1220,6 +1255,7 @@ func (m *crowns) end(mt *crownMatch, winner *crownRef, why string) {
 	if mt.status == "done" {
 		return
 	}
+	backTo := m.ticketBack(mt)
 	mt.status = "done"
 	// race_log.go: every round won, and a game that ended without one.
 	if winner != nil {
@@ -1252,7 +1288,11 @@ func (m *crowns) end(mt *crownMatch, winner *crownRef, why string) {
 		if winner != nil {
 			msg["winner"] = *winner
 		}
-		if oc := m.h.ClientLocked(mem.ID); oc != nil {
+		if backTo != 0 && mem.ID == backTo {
+			// Owed: this end carries the ticket, so a page that drops now still hears it, once.
+			msg["refund"], msg["ticket"] = true, crownsTicket
+			m.h.OweLocked(mem.ID, "crown_end", mt.id, msg)
+		} else if oc := m.h.ClientLocked(mem.ID); oc != nil {
 			m.h.SendLocked(oc, msg)
 		}
 		m.refundUnstarted(mt, mem)
@@ -1268,7 +1308,7 @@ func (m *crowns) end(mt *crownMatch, winner *crownRef, why string) {
 	} else {
 		log.Printf("crowns %s round %d: over (%s)", mt.id, mt.round, why)
 	}
-	if why == "short" || why == "empty" || why == "timeout" {
+	if why == "short" || why == "empty" || why == "timeout" || why == "restart" {
 		// Nobody can play again in a game that ran out of players or time.
 		mt.closed = true
 		for _, mem := range mt.members {

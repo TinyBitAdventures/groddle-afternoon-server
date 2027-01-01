@@ -80,7 +80,8 @@ package main
 // accepting needs you on that street too; a member who drops has raceGrace
 // to come back before it counts as leaving; before GO, anyone leaving calls
 // the game off for the rest (in the source the others waited on, but nobody
-// else can ever join a ticket instance); the countdown runs the full 4 s
+// else can ever join a ticket instance), and when that was not the ticket
+// holder's doing their ticket comes back (I1605, ticketBack); the countdown runs the full 4 s
 // overlay (startCountdown starts the game at 3 s, 688, under a 4 s overlay;
 // the remake's countdown shows READY? 3 2 1 GO over 4 s); a match ends by
 // itself after raceMaxLife.
@@ -116,8 +117,9 @@ package main
 //	{"t":"race_grabbed","match":"…","i":3,"id":7,"name":"Ada","x":0,"y":0,"base":10,"crowd":2,
 //	    "scores":[{"id":7,"name":"Ada","score":1}],"remaining":70,"shards":[{"id":8,"x":0,"y":0,"pct":0.31}]}
 //	{"t":"race_grab_refused","match":"…","i":3,"why":"gone|far|street|unknown|slow|state"}
-//	{"t":"race_end","match":"…","winner":{"id":7,"name":"Ada"}|null,"why":"won|left|idle|timeout|short","prize":true|false (a win: paid, or past the pair's daily count, prizes.go),
+//	{"t":"race_end","match":"…","winner":{"id":7,"name":"Ada"}|null,"why":"won|left|idle|timeout|short|restart","prize":true|false (a win: paid, or past the pair's daily count, prizes.go),
 //	    "left":{"id":8,"name":"Bo"},"scores":[…],"remaining":0,"total":71,"oid":"race_end:…"}   owed to each racer still in it until owed_ack (owe.go)
+//	  … "refund":true,"ticket":"race_ticket"          to the ticket's holder alone: it ended before GO and not through them (I1605)
 //
 // A shard's amount is max(round(base * the receiver's own multiplier * pct), 1)
 // (quoin.js 107-118), worked out by the receiver as the rest of its rewards.
@@ -270,6 +272,8 @@ type raceMatch struct {
 	scores               map[int64]int
 	timers               []func() bool
 	life                 func() bool
+	ticket               *raceInvite // the challenge whose ticket bought it, until GO or the end (I1605, ticketBack)
+	madeAt               time.Time
 	// The Great Hog Haul: what each racer carries ("bait", "pig"), and the sacks and Piggies gone.
 	carry      map[int64]string
 	baitsTaken map[int]bool
@@ -352,6 +356,12 @@ func (m *races) Register(r *Registry) {
 	r.OnRestart(func() {
 		for from := range m.invites { // the ones that would start in the notice too
 			m.withdraw(from, restartOffText)
+		}
+		// I1605: a race still waiting for Click to Start can't have one now (ready), so it is off too.
+		for _, mt := range m.matches {
+			if mt.status == "waiting" {
+				m.end(mt, nil, "restart", nil)
+			}
 		}
 	})
 	r.Handle("race_pending", m.pending)
@@ -595,6 +605,27 @@ func (m *races) refundTicket(inv *raceInvite) {
 	inv.use = nil
 }
 
+// ticketBack gives the ticket of a race that ends before GO back to its holder (I1605, ours: Glitch kept
+// it, race_ticket.js:150) and says which ticket, once a match ("" for none). It stays spent when the end
+// was the holder's doing: they left, are away from the arena (raceGrace running), or never clicked start
+// in their two minutes. Otherwise a Race Ticket could be rolled until a favourite race came up.
+//
+// The fate stays "spent" (start): race_end, owed until the page saves it, is the one thing that hands the
+// ticket over, and the ledger's credit is the receipt for it.
+func (m *races) ticketBack(mt *raceMatch) (int64, string) {
+	inv := mt.ticket
+	mt.ticket = nil
+	if inv == nil || (mt.status != "waiting" && mt.status != "soon" && mt.status != "countdown") {
+		return 0, ""
+	}
+	mem := m.member(mt, inv.from.ID)
+	if mem == nil || mem.gone || mem.grace != nil || (!mem.ready && m.h.Now().Sub(mt.madeAt) >= raceAutoLeave) {
+		return 0, ""
+	}
+	m.refundTicket(inv)
+	return inv.from.ID, inv.ticket
+}
+
 // expire is games_invite_timeout (inc_games.js 2421-2454).
 func (m *races) expire(from int64, inv *raceInvite) {
 	if m.invites[from] != inv || inv.full {
@@ -791,9 +822,10 @@ func (m *races) start(from int64, inv *raceInvite) {
 		id = m.newID()
 	}
 	mt := &raceMatch{id: id, street: raceStreet(id), courseID: inv.course, course: c, game: game, status: "waiting",
-		taken: map[int]bool{}, scores: map[int64]int{}, carry: map[int64]string{}, baitsTaken: map[int]bool{}, pigsTaken: map[int]bool{}}
+		taken: map[int]bool{}, scores: map[int64]int{}, carry: map[int64]string{}, baitsTaken: map[int]bool{}, pigsTaken: map[int]bool{},
+		ticket: inv, madeAt: m.h.Now()}
 	m.matches[id] = mt
-	// The ticket is spent: the challenge became a game (race_ticket.js:150).
+	// The ticket is spent: the challenge became a game (race_ticket.js:150). ticketBack may still return it.
 	m.setFate(from, inv.course, false)
 	if len(inv.far) > 0 {
 		noteRaceLocked(m.h, "race", inv.course, "far")
@@ -949,6 +981,7 @@ func (m *races) countdown(mt *raceMatch) {
 		now := m.h.Now()
 		mt.status = "running"
 		mt.startedAt = now
+		mt.ticket = nil // GO: the ticket bought its race
 		for _, mem := range mt.members {
 			if len(mt.course.Spawns) > 0 {
 				sp := mt.course.Spawns[mem.slot%len(mt.course.Spawns)]
@@ -1163,6 +1196,7 @@ func (m *races) end(mt *raceMatch, winner *raceRef, why string, left *raceRef) {
 	if mt.status == "done" {
 		return
 	}
+	backTo, backTicket := m.ticketBack(mt)
 	mt.status = "done"
 	if winner != nil {
 		noteRaceLocked(m.h, "race", mt.courseID, "won")
@@ -1211,6 +1245,9 @@ func (m *races) end(mt *raceMatch, winner *raceRef, why string, left *raceRef) {
 			own := make(map[string]any, len(msg)+1)
 			for k, v := range msg {
 				own[k] = v
+			}
+			if backTicket != "" && mem.ID == backTo {
+				own["refund"], own["ticket"] = true, backTicket
 			}
 			m.h.OweLocked(mem.ID, "race_end", mt.id, own)
 		}

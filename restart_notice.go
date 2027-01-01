@@ -10,7 +10,8 @@ package main
 //	{"t":"restart_notice","in":0}    it was called off
 //
 // and from then on no new trade, race, Game of Crowns or Math Mayhem starts (restartHoldLocked). Challenges
-// still looking for players are withdrawn, their tickets given back; what is already running plays on. The
+// still looking for players are withdrawn, and a ticket's game still waiting for Click to Start is called off
+// (I1605), their tickets given back; what is already running plays on. The
 // server does not stop itself: the script restarts it when the time is up. When no restart comes
 // (a deploy that failed), the hold ends by itself restartGrace later.
 //
