@@ -87,7 +87,7 @@ import (
 )
 
 const (
-	toyClickEvery  = 200 * time.Millisecond
+	toyClickEvery  = 70 * time.Millisecond // a tune played fast keeps every note; only a flood is dropped
 	toyRejoinGrace = 2 * time.Minute
 	toyJarTick     = 200 * time.Millisecond
 

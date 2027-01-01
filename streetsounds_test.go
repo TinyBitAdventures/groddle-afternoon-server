@@ -81,9 +81,9 @@ func TestStreetSoundIsCheckedAndLimited(t *testing.T) {
 	// Too soon after the last one: dropped. A refused one does not hold up the next.
 	r.now = r.now.Add(time.Second)
 	r.play(ada, "key2")
-	r.now = r.now.Add(100 * time.Millisecond)
+	r.now = r.now.Add(40 * time.Millisecond)
 	r.play(ada, "key3")
-	r.now = r.now.Add(100 * time.Millisecond)
+	r.now = r.now.Add(40 * time.Millisecond)
 	r.play(ada, "key4")
 	got := soundsOf(bo)
 	if len(got) != 2 || got[0]["event"] != "key2" || got[1]["event"] != "key4" {
