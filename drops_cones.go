@@ -90,7 +90,7 @@ func (m *drops) meltIn(s *groundStack, d time.Duration) {
 
 // melt is onMelt (or a cup's destroy): the stack is gone for everyone.
 func (m *drops) melt(s *groundStack) {
-	if m.stacks[s.ID] != s || m.site == nil {
+	if m.stacks[s.ID] != s || m.site == nil || s.Open { // I1613: set out on a table for guests, it keeps as it did there
 		return
 	}
 	if s.picking != 0 || s.eating || s.melting {

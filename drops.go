@@ -159,6 +159,13 @@ package main
 //	ground_dropped of a merged drop: "stack": null (the rest, if any, comes as ground_added), "item": what
 //	left the pack, "into": the stack it joined; the stack it joined comes again as ground_added, its new count.
 //
+// "Guests may take this" (I1613, ours): a thing the owner set on their own table, opened to guests. The
+// owner's game sends it as a drop with "open": true where it lies; the site takes it out of the owner's
+// belongings as any drop, so the first to pick it up has it and it can't be in two places. Only the owner,
+// only indoors in their own home, never in an attic or a store. It lies on its own (nothing joins it), its
+// owner standing beside it does not hold it back, and moving it along the floor ends it. Turning it off is
+// the owner's whole pickup of it (Decoration Mode's claim), refused like any when a guest was first.
+//
 // Ours: a stack takes only from its own dropper (Austin 2026-11-24: each keeps its dropper for the return
 // after dropKeep, so nobody's goods change hands or go home to someone else); not
 // on public or home streets (two players' stacks: Austin's call); stacks with wear or words never merge.
@@ -264,6 +271,7 @@ const (
 	dropTextFloatPlace  = "Mid-air placement only works in your own home street or rooms."
 	dropTextFloatCap    = "You can float up to 40 items in one home room or street."
 	dropTextFloatBounds = "You can only float items inside walkable room bounds and within reach."
+	dropTextOpenPlace   = "Guests can't take things from here." // ours, I1613
 	dropTextFloatSkill  = "You need Nudgery III (Steward) to place items in mid-air."
 )
 
@@ -419,6 +427,7 @@ type groundStack struct {
 	T      json.RawMessage // one copy's own words (copytags.go), as the dropper's game sent them, checked
 	X, Y   float64
 	Float  bool // I357: explicitly placed in mid-air via Nudgery III (owned homes only)
+	Open   bool // I1613: set on the owner's own table with "Guests may take this" on
 	By     int64
 	ByName string
 	At     time.Time
@@ -445,6 +454,9 @@ func (s *groundStack) view() map[string]any {
 	if s.Float {
 		out["float"] = true
 	}
+	if s.Open {
+		out["open"] = true
+	}
 	if s.fed > 0 {
 		out["fed"] = s.fed
 	}
@@ -462,6 +474,7 @@ type dropRow struct {
 	X      float64         `json:"x"`
 	Y      float64         `json:"y"`
 	Float  bool            `json:"float,omitempty"`
+	Open   bool            `json:"open,omitempty"`
 	C      string          `json:"c"`
 	N      int             `json:"n"`
 	R      *int            `json:"r,omitempty"`
@@ -477,6 +490,7 @@ type dropCall struct {
 	X      int       `json:"x"`
 	Y      int       `json:"y"`
 	Float  bool      `json:"float,omitempty"`
+	Open   bool      `json:"open,omitempty"` // I1613: the owner's own, on their table, for the first guest
 	Item   tradeItem `json:"item"`
 	Into   string    `json:"into,omitempty"` // a like stack on a house or Tower floor it joins (below its pile)
 	Max    int       `json:"max,omitempty"`  // the class's pile there (pileMax), with Into
@@ -880,7 +894,8 @@ func (m *drops) addRow(row dropRow) *groundStack {
 	if !dropOpRe.MatchString(row.ID) || !dropShared(row.Street) || row.N < 1 || m.stacks[row.ID] != nil {
 		return m.stacks[row.ID]
 	}
-	s := &groundStack{ID: row.ID, Street: row.Street, C: row.C, N: row.N, R: row.R, X: row.X, Y: row.Y, Float: row.Float, By: row.By, ByName: row.Name, At: time.Unix(row.At, 0)}
+	s := &groundStack{ID: row.ID, Street: row.Street, C: row.C, N: row.N, R: row.R, X: row.X, Y: row.Y, Float: row.Float, Open: row.Open, By: row.By, ByName: row.Name, At: time.Unix(row.At, 0)}
+	s.unlocked = s.Open // I1613: the owner beside it does not hold it back, they said anyone may take it
 	if len(row.T) > 0 {
 		// The site's stored words, checked again as any are (a stack that lay through a rules change).
 		it := tradeItem{C: row.C, N: row.N, T: row.T}
@@ -925,7 +940,9 @@ func (m *drops) stateMsg(street string) map[string]any {
 	}
 	// #891: notes lie here with their words (drops_notes.go); a game that does not see this keeps its own.
 	// "presents": a wrapped Gift Box goes down for everyone here (a game asks before it sends one).
-	return map[string]any{"t": "ground_state", "street": street, "stacks": list, "notes": true, "presents": dropHomeOwner(street) == 0 && !dropHallClub(street)}
+	return map[string]any{"t": "ground_state", "street": street, "stacks": list, "notes": true, "presents": dropHomeOwner(street) == 0 && !dropHallClub(street),
+		// "open": this server keeps what the owner lets guests take off a table (I1613); the game shows the switch only then.
+		"open": dropIndoors(street)}
 }
 
 func (m *drops) sendState(cl *Client) {
@@ -1010,6 +1027,7 @@ func (m *drops) dropFrame(cl *Client, frame json.RawMessage) {
 		Into  string     `json:"into"`  // the like stack it was set on (Decoration Mode); none: the nearest within dropMergeRadius
 		Merge *bool      `json:"merge"` // false: on its own (HandOfDecorator.as shouldMerge 1656-1670 sent no_merge off a stack)
 		Float bool       `json:"float"` // I357: explicit opt-in Nudgery III mid-air placement (owned homes only)
+		Open  bool       `json:"open"`  // I1613: "Guests may take this" on a thing on the owner's own table
 		// A wrapped Gift Box: what is inside, and the dropper's own id for it.
 		Box    []tradeItem `json:"box"`
 		BoxRef string      `json:"boxRef"`
@@ -1036,6 +1054,11 @@ func (m *drops) dropFrame(cl *Client, frame json.RawMessage) {
 	}
 	if !dropShared(street) {
 		m.refuseDrop(cl, ref, "private", dropTextPrivate)
+		return
+	}
+	// I1613: only the owner opens a thing on their table, and only inside their own home.
+	if msg.Open && (msg.Float || !dropIndoors(street) || dropHomeOwner(street) != cl.ID()) {
+		m.refuseDrop(cl, ref, "open_place", dropTextOpenPlace)
 		return
 	}
 	it := *msg.Item
@@ -1158,7 +1181,12 @@ func (m *drops) dropFrame(cl *Client, frame json.RawMessage) {
 		m.refuseDrop(cl, ref, "store", dropTextStore)
 		return
 	}
-	call := dropCall{Op: "drop-" + m.newID(), ID: cl.ID(), Street: dropSiteStreet(street), X: int(math.Round(x)), Y: int(math.Round(y)), Float: floated, Item: it, Box: box}
+	// I1613: nor in an attic or a treehouse's store, where nobody else may pick up; nor a rare item, which stays its owner's.
+	if msg.Open && (ownerOnlyStack(street, x, y) || cls.Rare) {
+		m.refuseDrop(cl, ref, "open_place", dropTextOpenPlace)
+		return
+	}
+	call := dropCall{Op: "drop-" + m.newID(), ID: cl.ID(), Street: dropSiteStreet(street), X: int(math.Round(x)), Y: int(math.Round(y)), Float: floated, Open: msg.Open, Item: it, Box: box}
 	if present && giftRefRe.MatchString(msg.BoxRef) {
 		call.Ref = msg.BoxRef
 	}
@@ -1166,7 +1194,7 @@ func (m *drops) dropFrame(cl *Client, frame json.RawMessage) {
 	// On a house or Tower floor it joins a like stack there (the header, "Merging").
 	// Floated drops stay at their exact mid-air coordinates instead of merging onto floor piles.
 	var into *groundStack
-	if !floated {
+	if !floated && !msg.Open {
 		into = m.mergeTarget(street, from, it, float64(call.X), float64(call.Y), msg.Into, msg.Merge == nil || *msg.Merge)
 	}
 	if into != nil {
@@ -1205,7 +1233,7 @@ func (m *drops) dropFrame(cl *Client, frame json.RawMessage) {
 						t = noteDropTag(*note, from, name)
 					}
 				}
-				s = m.addRow(dropRow{ID: call.Op, By: from, Name: name, Street: street, X: float64(call.X), Y: float64(call.Y), Float: floated, C: it.C, N: it.N, R: it.R, T: t, At: m.h.Now().Unix()})
+				s = m.addRow(dropRow{ID: call.Op, By: from, Name: name, Street: street, X: float64(call.X), Y: float64(call.Y), Float: floated, Open: msg.Open, C: it.C, N: it.N, R: it.R, T: t, At: m.h.Now().Unix()})
 				if s != nil {
 					out["stack"] = s.view()
 				}
@@ -1284,7 +1312,7 @@ func (m *drops) mergeTarget(street string, by int64, it tradeItem, x, y float64,
 		return nil
 	}
 	like := func(s *groundStack) bool {
-		return s != nil && s.Street == street && s.C == it.C && s.R == nil && len(s.T) == 0 && !s.Float && s.picking == 0 && !s.eating && !s.melting &&
+		return s != nil && s.Street == street && s.C == it.C && s.R == nil && len(s.T) == 0 && !s.Float && !s.Open && s.picking == 0 && !s.eating && !s.melting &&
 			s.N < limit && s.By == by
 	}
 	if named != "" {
@@ -1458,6 +1486,12 @@ func (m *drops) moveFrame(cl *Client, frame json.RawMessage) {
 				s.X, s.Y = float64(*a.X), float64(*a.Y)
 			} else {
 				s.X, s.Y = x, y
+			}
+			if s.Open { // I1613: set down somewhere else, it is an ordinary stack on the floor again
+				s.Open = false
+				if after, _, ok := groundTimer(s.C); ok {
+					m.meltIn(s, after)
+				}
 			}
 			log.Printf("drops: %d moved %s on %s to %.0f,%.0f", by, s.ID, s.Street, s.X, s.Y)
 			m.h.BroadcastStreetLocked(s.Street, map[string]any{"t": "ground_added", "stack": s.view()}, 0)
