@@ -61,7 +61,7 @@ package main
 //	{"t":"feat_ended","run":n,"feat":"…","total":n,"goal":n,"tier":0-3,"count":n,"top":[…]}       to everyone: the day is over (tier 0: failed)
 //	{"t":"feat_board","which":"run"|"last","run":n,"feat":"…","count":n,"rows":[…],"partial":bool}  to the asker: the whole list (board)
 //	{"t":"feat_first","id":"feat-f-<feat>-<player>","feat":"…","run":n,"counters":[{"counter","n"}],"grants":[…],"remaining":n|-1}
-//	{"t":"feat_run_first","feat":"…","run":n,"remaining":n|-1}      #1120: the first count this run of a Feat put into before (the vog_text only)
+//	{"t":"feat_run_first","id":"feat-f-<run>-<feat>-<player>","feat":"…","run":n,"counters":[{"counter","n"}],"grants":[…],"remaining":n|-1}   #1120/#2286: the first count this run of a Feat put into before (owed, counts feats:contributed per run)
 //	{"t":"feat_reward","id":"feat-r-<run>-<feat>-<player>","feat":"…","run":n,"place":n,"count":n,"tier":n,"total":n,"goal":n,"mine":n,"scale":x,
 //	     "rewards":{"xp","currants","mood","energy","favor":[…]},"items":[{"c","n"}],"counters":[…],"grants":[…]}
 //
@@ -1296,27 +1296,36 @@ func (m *feats) count(run *featRun, id int64, name string, n int64) {
 	if !slices.Contains(m.st.Ever[id], run.Feat) {
 		m.first(run, id, def, now)
 		m.save()
+	} else if firstThisRun {
+		m.runFirst(run, id, now)
+		m.save()
 	} else {
-		if firstThisRun {
-			m.runFirst(run, id)
-		}
 		m.saveSoon()
 	}
 	m.progressSoon()
 }
 
-// runFirst (#1120): a player's first count in a run of a Feat they have put into before is told the
-// vog_text too. inc_feats.js 53-84 says it on the first contribution only, and in Glitch each Feat ran
-// once, so the first ever was the first of its run; here Feats come round every 11 days and Ever keeps
-// them, so a returning contributor heard nothing all run. Only the line: the badges and the quick grant
-// stay with the first contribution ever (first). Sent to the player's socket, not owed: the count is
-// kept by the run, and a line lost with a dropped socket costs nothing.
-func (m *feats) runFirst(run *featRun, id int64) {
-	cl := m.h.ClientLocked(id)
-	if cl == nil {
-		return
+// runFirst (#1120, #2286): a player's first count in a repeat run of a Feat they have put into before.
+// Keeps Ever/Rewarded gating epics_contributed and epics_completed in first(), while counting
+// feats:contributed once per run (and quick_on_your_feat inside 30 minutes) through an owed run-scoped
+// feat_run_first so rotating-Feat players can earn Feater of Glory (17) through Famous Featologist (253).
+// Even def.Elsewhere (makeup_feat_redux) counts here on repeat runs, since game.js only counts it once ever.
+func (m *feats) runFirst(run *featRun, id int64, now int64) {
+	counters := []map[string]any{{"counter": "feats:contributed", "n": 1}}
+	grants := []string{}
+	if now-run.Start <= m.t.QuickMs {
+		grants = append(grants, "quick_on_your_feat")
 	}
-	m.h.SendLocked(cl, map[string]any{"t": "feat_run_first", "feat": run.Feat, "run": run.Run, "remaining": m.vogRemaining(run)})
+	fid := fmt.Sprintf("feat-f-%s-%d-%d", strconv.FormatInt(run.Run, 36), m.featIndex(run.Feat), id)
+	m.owe(id, fid, map[string]any{
+		"t":         "feat_run_first",
+		"id":        fid,
+		"feat":      run.Feat,
+		"run":       run.Run,
+		"counters":  counters,
+		"grants":    grants,
+		"remaining": m.vogRemaining(run),
+	})
 }
 
 // vogRemaining is what the vog_text says is left (inc_feats.js 76-79: said while the total is at or

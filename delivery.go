@@ -350,6 +350,7 @@ var deliveries = map[string]delivery{
 	"moved":                  {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"name_colour":            {deliverStreet, "how a name looks; the site has every pick and a page asks for them all when it opens", ""},
 	"new_ur":                 {deliverAnswer, "the answer to this socket's own request, decided in the same moment in the hub: a page that lost its socket asks again (or the act did nothing)", ""},
+	"new_ur_fireworks":       {deliverMoment, "admin-triggered New Ur fireworks burst broadcast to players on the street or online; a dropped socket misses that one", ""},
 	"new_ur_pop":             {deliverAnswer, "the answer to this socket's own request, decided in the same moment in the hub: a page that lost its socket asks again (or the act did nothing)", ""},
 	"new_ur_popped":          {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"new_ur_toast":           {deliverAnswer, "the answer to this socket's own request, decided in the same moment in the hub: a page that lost its socket asks again (or the act did nothing)", ""},

@@ -524,6 +524,19 @@ func (m *races) challenge(cl *Client, frame json.RawMessage) {
 	})
 }
 
+// inOtherGame reports whether cl is in a Game of Crowns or Math Mayhem match.
+func (m *races) inOtherGame(cl *Client, street string) bool {
+	if strings.HasPrefix(street, "CROWNS_") || strings.HasPrefix(street, "MAYHEM_") {
+		return true
+	}
+	for _, game := range []string{"crowns.busy", "mayhem.busy"} {
+		if in, _ := m.h.ProvidedLocked(game).(func(int64) bool); in != nil && in(cl.ID()) {
+			return true
+		}
+	}
+	return false
+}
+
 // challengeBlock is why cl can't challenge street now, or street and everybody online ("" when it can).
 func (m *races) challengeBlock(cl *Client, street string, everybody bool) (string, string) {
 	switch {
@@ -535,7 +548,9 @@ func (m *races) challengeBlock(cl *Client, street string, everybody bool) (strin
 		return "busy", "You are already racing!"
 	case inNaraka(street):
 		return "dead", raceTooDead
-	case street == "" || strings.HasPrefix(street, "RACE_"):
+	case m.inOtherGame(cl, street):
+		return "busy", raceFarRacing
+	case street == "" || strings.HasPrefix(street, "RACE_") || street == testerLabStreet || streetRefused[gStreet(street)] != "":
 		return "street", "You cannot start a race from here."
 	case everybody:
 		return m.callBlock(cl)
@@ -710,20 +725,35 @@ func (m *races) start(from int64, inv *raceInvite) {
 	c := m.courses[inv.course]
 	game := raceGames[c.Game]
 	var here, dead []raceRef
+	type raceDrop struct {
+		ref  raceRef
+		text string
+	}
+	var dropped []raceDrop
 	for _, p := range append([]raceRef{inv.from}, inv.opponents...) {
 		oc := m.h.ClientLocked(p.ID)
 		if oc == nil || m.matchOf[p.ID] != nil {
 			continue
 		}
+		st := oc.Street()
 		// Croaked while the start ran: the teleport into the instance fails (see the header).
-		if inNaraka(oc.Street()) {
+		if inNaraka(st) {
 			dead = append(dead, p)
 			continue
 		}
+		// Moved into Crowns, Mayhem, Testers' Lab, or a refused street while the start ran.
+		if m.inOtherGame(oc, st) {
+			dropped = append(dropped, raceDrop{ref: p, text: raceFarRacing})
+			continue
+		}
+		if st == "" || strings.HasPrefix(st, "RACE_") || st == testerLabStreet || streetRefused[gStreet(st)] != "" {
+			dropped = append(dropped, raceDrop{ref: p, text: raceFarQuiet})
+			continue
+		}
 		// race_everybody.go: one who came from another street, and went somewhere a race can't take them from.
-		if inv.far[p.ID] && oc.Street() != inv.street {
+		if inv.far[p.ID] && st != inv.street {
 			if why, text := m.farBlock(oc); why != "" {
-				m.h.SendLocked(oc, map[string]any{"t": "race_failed", "course": inv.course, "text": text, "refund": false})
+				dropped = append(dropped, raceDrop{ref: p, text: text})
 				continue
 			}
 		}
@@ -738,6 +768,11 @@ func (m *races) start(from int64, inv *raceInvite) {
 	for _, p := range dead {
 		if oc := m.h.ClientLocked(p.ID); oc != nil {
 			m.h.SendLocked(oc, map[string]any{"t": "race_failed", "course": inv.course, "text": raceTooDead, "refund": p.ID == from && !made})
+		}
+	}
+	for _, d := range dropped {
+		if oc := m.h.ClientLocked(d.ref.ID); oc != nil {
+			m.h.SendLocked(oc, map[string]any{"t": "race_failed", "course": inv.course, "text": d.text, "refund": d.ref.ID == from && !made})
 		}
 	}
 	if !made {

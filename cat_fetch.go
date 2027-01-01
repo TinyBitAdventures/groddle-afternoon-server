@@ -256,6 +256,9 @@ func (m *catFetch) give(cl *Client, s *catFetchState) bool {
 func (m *catFetch) answer(street string, s *catFetchState) {
 	now := m.h.Now()
 	s.x0, s.y0, s.t0 = catFetchCatX, catFetchCatY, now
+	if s.by != 0 && !slices.Contains(s.round, s.by) {
+		s.round = append(s.round, s.by)
+	}
 	if s.throws >= catFetchThrows {
 		s.mode, s.kind, s.ms = "nap", "", catFetchNap.Milliseconds()
 		m.arm(s, catFetchNap, func() { m.roll(street, s) })
@@ -264,9 +267,6 @@ func (m *catFetch) answer(street string, s *catFetchState) {
 	}
 	spot := catFetchSpots[s.throws]
 	s.throws++
-	if !slices.Contains(s.round, s.by) {
-		s.round = append(s.round, s.by)
-	}
 	s.mode, s.kind = "free", "throw"
 	s.fly(spot, m.rand())
 	m.away(street, s)

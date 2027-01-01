@@ -543,10 +543,25 @@ func (m *hiModule) sync(cl *Client, _ json.RawMessage) {
 	m.sendState(cl)
 }
 
+func hiDaily(p *hiPlayer) map[string]int {
+	return map[string]int{"saidHi": len(p.SaidHi), "jackpot": len(p.Jackpot)}
+}
+
 func (m *hiModule) sendState(cl *Client) {
 	p := m.player(cl.ID(), cl.Name())
-	m.h.SendLocked(cl, map[string]any{"t": "hi_state", "day": m.today(), "variant": m.variantOf(p), "butler": m.butlerRoll(p),
-		"board": m.board(), "yesterday": m.st.Tracker.Yesterday, "held": p.Held})
+	msg := map[string]any{"t": "hi_state", "day": m.today(), "variant": m.variantOf(p), "butler": m.butlerRoll(p),
+		"board": m.board(), "yesterday": m.st.Tracker.Yesterday, "held": p.Held, "daily": hiDaily(p)}
+	var grant []string
+	if len(p.Jackpot) >= hiMightyCount {
+		grant = append(grant, "hi_and_mighty")
+	}
+	if len(p.SaidHi) >= hiButterflyCount {
+		grant = append(grant, "social_butterfly")
+	}
+	if len(grant) > 0 {
+		msg["grant"] = grant
+	}
+	m.h.SendLocked(cl, msg)
 }
 
 func (m *hiModule) ack(cl *Client, frame json.RawMessage) {
@@ -609,6 +624,7 @@ func (m *hiModule) say(cl *Client, frame json.RawMessage) {
 			t.Infectors[variant][cl.ID()]++
 			m.changed()
 		}
+		out["daily"] = hiDaily(me)
 		m.h.SendLocked(cl, out)
 		return
 	}
@@ -621,6 +637,7 @@ func (m *hiModule) say(cl *Client, frame json.RawMessage) {
 			activity = `You got the daily hi sign "` + name + `"!`
 		}
 		out["activity"] = activity
+		out["daily"] = hiDaily(me)
 		m.h.SendLocked(cl, out)
 		if street != "" {
 			m.h.BroadcastStreetLocked(street, map[string]any{"t": "hi_emoted", "id": cl.ID(), "variant": variant, "target": 0}, cl.ID())
@@ -685,6 +702,7 @@ func (m *hiModule) say(cl *Client, frame json.RawMessage) {
 	out["target"] = map[string]any{"id": target.ID(), "name": target.Name()}
 	out["infected"], out["bonus"], out["mood"] = infected, bonus, mood
 	out["counters"], out["grant"], out["activity"] = counters, grant, activity
+	out["daily"] = hiDaily(me)
 	m.h.SendLocked(cl, out)
 	var theirCounters [][2]any
 	if infected {
@@ -750,7 +768,8 @@ func (m *hiModule) bonus(a, b int64, variant string) {
 		if cl := m.h.ClientLocked(self); cl != nil {
 			m.h.SendLocked(cl, map[string]any{"t": "hi_bonus", "variant": variant, "color": hiVariantColors[variant],
 				"other": map[string]any{"id": other, "name": m.nameOf(other)}, "mood": mood,
-				"counters": [][2]any{{"hi_jackpot:" + strconv.FormatInt(other, 10), 1}}, "grant": grant})
+				"counters": [][2]any{{"hi_jackpot:" + strconv.FormatInt(other, 10), 1}}, "grant": grant,
+				"daily": hiDaily(p)})
 		}
 	}
 }
