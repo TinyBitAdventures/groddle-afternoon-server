@@ -70,13 +70,19 @@ func TestWebChatGroupNoticesAreTheMembersOnly(t *testing.T) {
 	r.do(ada, map[string]any{"t": "channel_join", "channel": "group:12"})
 	r.do(ada, map[string]any{"t": "channel_who", "channel": "group:12"})
 	r.do(ada, map[string]any{"t": "channel_leave", "channel": "group:12"})
-	// Joining and leaving; the roster is the asker's alone, and one's own coming and going is no news to them.
-	got := webNotes(in)
-	if len(got) != 2 || got[0]["text"] != "Ada has joined" || got[1]["text"] != "Ada has left" || got[0]["channel"] != "group:12" || got[0]["at"] == nil {
+	// A chat opened and closed is no news to anybody, and the roster is the asker's alone.
+	if got := webNotes(in); len(got) != 0 {
 		t.Fatalf("a member's page got %v", got)
 	}
 	if a, b := webNotes(blocker), webNotes(own); len(a) != 0 || len(b) != 0 {
 		t.Fatalf("one who blocks Ada got %v, Ada's own page %v", a, b)
+	}
+	// Somebody joining the group itself is (group_member.go).
+	groupMemberService(r.hub, []byte(`{"group":12,"player":3,"name":"Ed","what":"joined"}`))
+	for _, page := range []*Client{in, blocker, own} {
+		if n := webNotes(page); len(n) != 1 || n[0]["text"] != "Ed joined the group." || n[0]["channel"] != "group:12" || n[0]["at"] == nil {
+			t.Fatalf("a member's page got %v", n)
+		}
 	}
 	// Appear offline: nobody hears a hidden player come or go.
 	r.hub.mu.Lock()

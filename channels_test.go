@@ -304,8 +304,8 @@ func TestChannelsGroupChatIsForMembers(t *testing.T) {
 	if n := chanNotes(drain(b)); fmt.Sprint(n) != "[group:12: Ada is here]" {
 		t.Fatalf("b: %v", n)
 	}
-	if n := chanNotes(drain(a)); fmt.Sprint(n) != "[group:12: Bo has joined]" {
-		t.Fatalf("a told: %v", n)
+	if n := chanNotes(drain(a)); len(n) != 0 {
+		t.Fatalf("a hears nothing of a chat opening: %v", n)
 	}
 	// Cy is not a member: the room stays shut, whatever Cy asks.
 	r.send(c, map[string]any{"t": "channel_join", "channel": "group:12"})
@@ -344,7 +344,7 @@ func TestChannelsGroupChatIsForMembers(t *testing.T) {
 	if n := chanNotes(drain(b)); fmt.Sprint(n) != "[group:12: Ada and Bo are here]" {
 		t.Fatalf("who: %v", n)
 	}
-	// Bo leaves the group on the site: the next list closes the chat, and Ada hears it.
+	// Bo leaves the group on the site: the next list closes the chat.
 	r.now = r.now.Add(10 * time.Second)
 	r.watch(b, []int64{7}, "global", "")
 	got := drain(b)
@@ -354,8 +354,8 @@ func TestChannelsGroupChatIsForMembers(t *testing.T) {
 	if st := chanKind(got, "groups_status"); fmt.Sprint(st[0]["open"]) != "[]" {
 		t.Fatalf("b open: %v", st)
 	}
-	if n := chanNotes(drain(a)); fmt.Sprint(n) != "[group:12: Bo has left]" {
-		t.Fatalf("a told: %v", n)
+	if n := chanNotes(drain(a)); len(n) != 0 {
+		t.Fatalf("a hears it from the site's call (group_member.go), not from a chat closing: %v", n)
 	}
 	r.send(a, map[string]any{"t": "channel_say", "channel": "group:12", "text": "gone?"})
 	drain(a)
@@ -389,9 +389,9 @@ func TestChannelsReloadKeepsChatsAndOfflineLeavesThem(t *testing.T) {
 	if s := chanKind(drain(b2), "channel_said"); len(s) != 1 {
 		t.Fatal("the new socket hears")
 	}
-	// Bo goes offline: every chat is left (groups_logout), the group hears it.
+	// Bo goes offline: every chat is left (groups_logout), and the group hears nothing: they are in it still (group_member.go).
 	r.hub.Disconnect(b2)
-	if n := chanNotes(drain(a)); fmt.Sprint(n) != "[group:3: Bo has left]" {
+	if n := chanNotes(drain(a)); len(n) != 0 {
 		t.Fatalf("offline: %v", n)
 	}
 	if len(r.m.open[2]) != 0 || r.m.watch[2] != nil || r.m.rooms["global"].members[2] {

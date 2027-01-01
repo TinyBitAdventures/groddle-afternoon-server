@@ -30,7 +30,7 @@ package main
 //	{"t":"channel_left","channel":"group:12"}                                                      you left, or may no longer be there
 //	{"t":"channel_said","channel":"global","id":7,"name":"Ada","text":"hi","at":1730000000000,"lid":…}  to everyone in it, you too; lid the line's id for reactions
 //	        ("web":true on a line said from the website, webchat.go; history lines carry it too)
-//	{"t":"channel_note","channel":"group:12","text":"Ada has joined"}                              the source's lines from "God"
+//	{"t":"channel_note","channel":"group:12","text":"Ada joined the group."}                       the server's lines (group_member.go)
 //	{"t":"channel_note","channel":"global","text":"…","at":…}                                      a server notice (notice: the featured street project, projects_featured.go);
 //	        kept in the chat's history as {"note":true,"text":"…","at":…} (id 0, no name); every notice but a
 //	        roster reaches the website's /chat/ readers of that chat too, live only (webNote)
@@ -98,7 +98,7 @@ import (
 const (
 	chanHistory      = 50  // lines each chat keeps for whoever opens it
 	chanWhoNames     = 500 // names a /who in a big channel lists before "and N others" (matches presenceMax)
-	chanMaxGroups    = 64 // group ids one token may carry (the site's limit is 20, config_prod.js:39 max_groups)
+	chanMaxGroups    = 64  // group ids one token may carry (the site's limit is 20, config_prod.js:39 max_groups)
 	chanSayBurst     = 3
 	chanSayEvery     = time.Second
 	chanJoinBurst    = 12
@@ -160,13 +160,14 @@ type chanWatch struct {
 }
 
 type channels struct {
-	h      *Hub
-	secret []byte
-	watch  map[int64]*chanWatch
-	rooms  map[string]*chanRoom
-	open   map[int64]map[string]string // player -> the chat as the game names it -> its room
-	rates  map[string]*bucket
-	slow   *chatSlow // chat_slow.go
+	memberLines map[[2]int64][]int64 // group_member.go: when a player last joined or left a group, by [player, group]
+	h           *Hub
+	secret      []byte
+	watch       map[int64]*chanWatch
+	rooms       map[string]*chanRoom
+	open        map[int64]map[string]string // player -> the chat as the game names it -> its room
+	rates       map[string]*bucket
+	slow        *chatSlow // chat_slow.go
 
 	rosterFor int64 // who a roster is being made for (names): you are in your own, hidden or not
 
@@ -731,12 +732,8 @@ func (m *channels) joinRoom(cl *Client, ch, room string) {
 	}
 	m.send(id, map[string]any{"t": "channel_joined", "channel": ch, "history": m.history(room, id)})
 	if isGroupRoom(room) && !isBuddyChat(room) {
-		// The one joining hears who is there; everyone there hears they joined.
+		// The one opening it hears who is there. Nobody hears them come or go: that line is for the group itself (group_member.go).
 		m.send(id, map[string]any{"t": "channel_note", "channel": ch, "text": rosterText(m.names(room, id))})
-		if !m.h.OffLocked(id) { // presence.go: nobody hears a hidden player come
-			m.broadcast(room, map[string]any{"t": "channel_note", "channel": ch, "text": cl.Name() + " has joined"}, id)
-			m.webNote(room, cl.Name()+" has joined", m.h.Now().UnixMilli(), nil, id)
-		}
 	}
 	r.members[id] = true
 	if m.open[id] == nil {
@@ -750,10 +747,6 @@ func (m *channels) leaveRoom(cl *Client, ch, room string, tell bool) {
 	id := cl.ID()
 	if r := m.rooms[room]; r != nil && r.members[id] {
 		delete(r.members, id)
-		if isGroupRoom(room) && !isBuddyChat(room) && !m.h.OffLocked(id) {
-			m.broadcast(room, map[string]any{"t": "channel_note", "channel": ch, "text": cl.Name() + " has left"}, id)
-			m.webNote(room, cl.Name()+" has left", m.h.Now().UnixMilli(), nil, id)
-		}
 	}
 	if open := m.open[id]; open != nil {
 		delete(open, ch)
@@ -850,7 +843,7 @@ func (m *channels) sayText(cl *Client, ch, text string) bool {
 		return false
 	}
 	line := chanLine{ID: id, Name: cl.Name(), Text: filterWords(text), At: m.h.Now().UnixMilli(), loose: looseWords(text)} // wordfilter.go: heard and kept filtered, logged as typed
-	line.Lid = m.h.chatLineIDLocked("channel", room, id, nil)                                     // reactions.go
+	line.Lid = m.h.chatLineIDLocked("channel", room, id, nil)                                                              // reactions.go
 	r := m.rooms[room]
 	r.history = append(r.history, line)
 	if over := len(r.history) - chanHistory; over > 0 {
