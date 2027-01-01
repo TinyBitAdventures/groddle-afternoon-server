@@ -30,7 +30,9 @@ import (
 	"encoding/json"
 	"flag"
 	"log"
+	"maps"
 	"math"
+	"slices"
 	"sort"
 	"time"
 )
@@ -148,7 +150,7 @@ func (o *objects) record(ob *liveObj) *objRec {
 		TickAt: msOf(ob.tickAt), Due: msOf(ob.due), UsesDay: ob.usesDay, Lag: ob.lag, HoldEnd: msOf(ob.holdEnd),
 		IncEgg: ob.incEgg, IncBy: ob.incBy, IncEnd: msOf(ob.incEnd), Costume: ob.costume, Food: ob.food, Guano: ob.guano, Piles: pilesRecord(ob),
 		Name: ob.userName, Namer: ob.namer, NamedAt: msOf(ob.namedAt), GoneDay: ob.goneDay, GoneWhy: ob.goneWhy, LifeUsed: ob.lifeUsed, Sung: ob.sung,
-		Crops: ob.crops, Plops: ob.plops}
+		Crops: maps.Clone(ob.crops), Plops: slices.Clone(ob.plops)}
 	if ob.spot.kind == "tree" {
 		r.ResetAt = ob.tendEnd // when its pet and water open again (trees.go)
 	}
@@ -527,11 +529,9 @@ func (o *objects) save() bool {
 		}
 		f.Streets[street] = recs
 	}
-	b, err := json.Marshal(f)
-	if err == nil {
-		err = writeStateSoon(o.path, b)
-	}
-	if err != nil {
+	if err := writeStateFuncSoon(o.path, func() ([]byte, error) {
+		return json.Marshal(f)
+	}); err != nil {
 		log.Printf("objects %s: %v", o.path, err)
 		return false
 	}

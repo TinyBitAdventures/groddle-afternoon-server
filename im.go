@@ -86,6 +86,7 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -878,14 +879,37 @@ func (m *ims) saveSoon() {
 	})
 }
 
-func (m *ims) save() bool {
-	if m.path == "" {
-		return true
+func cloneReactions(rs reactions) reactions {
+	if rs == nil {
+		return nil
 	}
-	m.prune()
+	out := make(reactions, len(rs))
+	for i, r := range rs {
+		out[i] = reaction{E: r.E, By: slices.Clone(r.By)}
+	}
+	return out
+}
+
+func cloneIMConv(c *imConv) *imConv {
+	if c == nil {
+		return nil
+	}
+	cp := *c
+	if c.Lines != nil {
+		cp.Lines = make([]imLine, len(c.Lines))
+		for i, l := range c.Lines {
+			l.Revisions = slices.Clone(l.Revisions)
+			l.R = cloneReactions(l.R)
+			cp.Lines[i] = l
+		}
+	}
+	return &cp
+}
+
+func (m *ims) snapshot() imFile {
 	f := imFile{V: 1, Convs: make([]*imConv, 0, len(m.convs))}
 	for _, c := range m.convs {
-		f.Convs = append(f.Convs, c)
+		f.Convs = append(f.Convs, cloneIMConv(c))
 	}
 	sort.Slice(f.Convs, func(i, j int) bool {
 		if f.Convs[i].A != f.Convs[j].A {
@@ -893,11 +917,18 @@ func (m *ims) save() bool {
 		}
 		return f.Convs[i].B < f.Convs[j].B
 	})
-	b, err := json.Marshal(f)
-	if err == nil {
-		err = writeStateSoon(m.path, b)
+	return f
+}
+
+func (m *ims) save() bool {
+	if m.path == "" {
+		return true
 	}
-	if err != nil {
+	m.prune()
+	f := m.snapshot()
+	if err := writeStateFuncSoon(m.path, func() ([]byte, error) {
+		return json.Marshal(f)
+	}); err != nil {
 		log.Printf("im %s: %v", m.path, err) // never the text
 		return false
 	}

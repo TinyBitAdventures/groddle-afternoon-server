@@ -137,6 +137,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -578,6 +579,120 @@ func (m *feats) load() error {
 	return nil
 }
 
+func cloneFeatRun(r *featRun) *featRun {
+	if r == nil {
+		return nil
+	}
+	cp := *r
+	cp.idx = nil
+	if r.Players != nil {
+		cp.Players = make([]*featEntry, len(r.Players))
+		for i, e := range r.Players {
+			if e != nil {
+				ce := *e
+				cp.Players[i] = &ce
+			}
+		}
+	}
+	cp.Seen = maps.Clone(r.Seen)
+	cp.Carry = maps.Clone(r.Carry)
+	if r.Ids != nil {
+		cp.Ids = make(map[int64][]*featReport, len(r.Ids))
+		for k, list := range r.Ids {
+			if list == nil {
+				cp.Ids[k] = nil
+				continue
+			}
+			out := make([]*featReport, len(list))
+			for i, rep := range list {
+				if rep != nil {
+					cr := *rep
+					out[i] = &cr
+				}
+			}
+			cp.Ids[k] = out
+		}
+	}
+	if r.Said != nil {
+		cp.Said = make(map[string][]int64, len(r.Said))
+		for k, v := range r.Said {
+			cp.Said[k] = slices.Clone(v)
+		}
+	}
+	cp.Steps = maps.Clone(r.Steps)
+	return &cp
+}
+
+func cloneFeatState(st *featState) *featState {
+	if st == nil {
+		return nil
+	}
+	cp := &featState{
+		Run:       cloneFeatRun(st.Run),
+		Shift:     st.Shift,
+		FeatShift: st.FeatShift,
+		DaysSince: st.DaysSince,
+		Flies:     maps.Clone(st.Flies),
+	}
+	if st.Last != nil {
+		l := *st.Last
+		l.Top = slices.Clone(st.Last.Top)
+		l.All = slices.Clone(st.Last.All)
+		cp.Last = &l
+	}
+	if st.Ever != nil {
+		cp.Ever = make(map[int64][]string, len(st.Ever))
+		for k, v := range st.Ever {
+			cp.Ever[k] = slices.Clone(v)
+		}
+	}
+	if st.Rewarded != nil {
+		cp.Rewarded = make(map[int64][]string, len(st.Rewarded))
+		for k, v := range st.Rewarded {
+			cp.Rewarded[k] = slices.Clone(v)
+		}
+	}
+	if st.Credits != nil {
+		cp.Credits = make(map[string]*featCredit, len(st.Credits))
+		for k, v := range st.Credits {
+			if v != nil {
+				c := *v
+				c.Msg = slices.Clone(v.Msg)
+				cp.Credits[k] = &c
+			} else {
+				cp.Credits[k] = nil
+			}
+		}
+	}
+	if st.Owed != nil {
+		cp.Owed = make(map[int64][]featOwed, len(st.Owed))
+		for k, list := range st.Owed {
+			if list == nil {
+				cp.Owed[k] = nil
+				continue
+			}
+			out := make([]featOwed, len(list))
+			for i, o := range list {
+				out[i] = featOwed{ID: o.ID, Msg: slices.Clone(o.Msg)}
+			}
+			cp.Owed[k] = out
+		}
+	}
+	if st.Days != nil {
+		cp.Days = make(map[string][]int64, len(st.Days))
+		for k, v := range st.Days {
+			cp.Days[k] = slices.Clone(v)
+		}
+	}
+	if st.FirstStreets != nil {
+		cp.FirstStreets = make(map[int64][]string, len(st.FirstStreets))
+		for k, v := range st.FirstStreets {
+			cp.FirstStreets[k] = slices.Clone(v)
+		}
+	}
+	return cp
+}
+
 // save writes the whole state now; false when it could not (it stays in memory).
 func (m *feats) save() bool {
 	if m.saveStop != nil {
@@ -588,11 +703,10 @@ func (m *feats) save() bool {
 	if m.path == "" {
 		return true
 	}
-	b, err := json.Marshal(m.st)
-	if err == nil {
-		err = writeStateSoon(m.path, b)
-	}
-	if err != nil {
+	snap := cloneFeatState(m.st)
+	if err := writeStateFuncSoon(m.path, func() ([]byte, error) {
+		return json.Marshal(snap)
+	}); err != nil {
 		log.Printf("feats %s: %v", m.path, err)
 		return false
 	}

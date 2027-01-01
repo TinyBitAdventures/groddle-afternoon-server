@@ -753,7 +753,10 @@ func newObjects(h *Hub) Module {
 }
 
 func (o *objects) Register(r *Registry) {
-	r.Handle("obj_sync", o.kept(o.handleSync))
+	r.Handle("obj_sync", func(cl *Client, frame json.RawMessage) {
+		o.resume()
+		o.handleSync(cl, frame)
+	})
 	r.Handle("obj_act", o.kept(o.handleAct))
 	r.Handle("obj_note", o.handleNote) // a refused harvest whose fruit was already out of the pack (objects_harvests.go)
 	r.OnConnect(func(*Client) { o.resume() })
@@ -980,14 +983,16 @@ func (o *objects) get(street string, spot *objSpot) *liveObj {
 			o.armPigs()
 		}
 	}
-	if spot.kind == "pig" {
-		o.pigBackIfDue(ob) // G605: a gone Piggy is back after the game day turned (objects_pigs_gone.go)
+	if spot.kind == "pig" && o.pigBackIfDue(ob) {
+		o.saveSoon() // G605: a gone Piggy is back after the game day turned (objects_pigs_gone.go)
 	}
-	if ob.ascended() {
-		o.creatureBackIfDue(ob) // W147 (objects_life.go)
+	if ob.ascended() && o.creatureBackIfDue(ob) {
+		o.saveSoon() // W147 (objects_life.go)
 	}
 	if spot.kind == "tree" {
-		o.newDay(ob)
+		if o.newDay(ob) {
+			o.saveSoon()
+		}
 		// A rooked tree whose fruit push is not running (a restart, or a change since it settled).
 		if !ob.dead && ob.rookStop == nil && !ob.rookSteady && o.rooked(street, spot.id) {
 			o.armRookFruit(street, ob, rookFruitEvery)
@@ -998,18 +1003,22 @@ func (o *objects) get(street string, spot *objSpot) *liveObj {
 	}
 	if spot.kind == "chicken" || spot.kind == "butterfly" || spot.kind == "pig" || spot.kind == "kitty" {
 		// Rooked: it lies where the Rook struck it until it is revived (objects_creatures.go rookHoldCreature).
-		if o.rookHoldCreature(street, ob) && ob.trip != nil {
-			// A Piggy on its way to food stops there and walks on when revived: its trip's clock moved.
-			o.armTrip(street, ob)
+		if o.rookHoldCreature(street, ob) {
+			if ob.trip != nil {
+				// A Piggy on its way to food stops there and walks on when revived: its trip's clock moved.
+				o.armTrip(street, ob)
+			}
+			o.saveSoon()
 		}
 	}
 	if spot.kind == "wood" && ob.day < o.today() {
 		// A new game day: everyone may harvest it again (canHarvest by intervals[today]).
 		ob.day, ob.woodBy = o.today(), nil
+		o.saveSoon()
 	}
-	if spot.kind == "wood" {
+	if spot.kind == "wood" && woodCareExpire(&ob.treeCore, &ob.woodCare, o.h.Now().UnixMilli()) {
 		// Its care marks clear 10 minutes after both were set (onNeedsReset), on no day.
-		woodCareExpire(&ob.treeCore, &ob.woodCare, o.h.Now().UnixMilli())
+		o.saveSoon()
 	}
 	return ob
 }

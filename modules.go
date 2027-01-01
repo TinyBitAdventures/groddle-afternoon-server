@@ -2,6 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"reflect"
+	"runtime"
+	"strings"
 	"time"
 )
 
@@ -161,10 +164,46 @@ func (h *Hub) After(d time.Duration, fn func()) (stop func() bool) {
 		defer func() {
 			hold := time.Since(lockedAt)
 			h.mu.Unlock()
-			noteSlowHubLock("timer", wait, hold)
+			if wait >= hubLagWarn || hold >= hubLagWarn {
+				noteSlowHubLock("timer:"+timerKind(fn), wait, hold)
+			}
 		}()
 		fn()
 	})
+}
+
+var timerPkgPrefix = func() string {
+	if f := runtime.FuncForPC(reflect.ValueOf(realAfter).Pointer()); f != nil {
+		name := f.Name()
+		if i := strings.LastIndex(name, "."); i >= 0 {
+			return name[:i+1]
+		}
+	}
+	return "main."
+}()
+
+func timerKind(fn func()) string {
+	if fn == nil {
+		return "unknown"
+	}
+	v := reflect.ValueOf(fn)
+	if !v.IsValid() || v.IsNil() {
+		return "unknown"
+	}
+	f := runtime.FuncForPC(v.Pointer())
+	if f == nil {
+		return "unknown"
+	}
+	name := f.Name()
+	name = strings.TrimPrefix(name, timerPkgPrefix)
+	if i := strings.LastIndex(name, "/"); i >= 0 {
+		name = name[i+1:]
+	}
+	name = strings.TrimPrefix(name, "main.")
+	if name == "" {
+		return "unknown"
+	}
+	return name
 }
 
 func realAfter(d time.Duration, fn func()) func() bool { return time.AfterFunc(d, fn).Stop }

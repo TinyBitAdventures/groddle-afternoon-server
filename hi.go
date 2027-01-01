@@ -109,6 +109,7 @@ import (
 	"errors"
 	"flag"
 	"log"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"os"
@@ -1067,15 +1068,100 @@ func (m *hiModule) changed() {
 	})
 }
 
+func cloneHiWinner(w hiWinner) hiWinner {
+	if w.Top != nil {
+		top := *w.Top
+		w.Top = &top
+	}
+	return w
+}
+
+func cloneHiRecord(r *hiRecord) *hiRecord {
+	if r == nil {
+		return nil
+	}
+	cp := *r
+	return &cp
+}
+
+func cloneHiState(st *hiState) *hiState {
+	if st == nil {
+		return nil
+	}
+	cp := &hiState{
+		Tracker: hiTracker{
+			Day:       st.Tracker.Day,
+			Counts:    maps.Clone(st.Tracker.Counts),
+			Yesterday: cloneHiWinner(st.Tracker.Yesterday),
+		},
+	}
+	if st.Players != nil {
+		cp.Players = make(map[int64]*hiPlayer, len(st.Players))
+		for k, p := range st.Players {
+			if p == nil {
+				cp.Players[k] = nil
+				continue
+			}
+			p2 := *p
+			p2.Pcs = maps.Clone(p.Pcs)
+			p2.PcsYesterday = maps.Clone(p.PcsYesterday)
+			p2.SaidHi = maps.Clone(p.SaidHi)
+			p2.Jackpot = maps.Clone(p.Jackpot)
+			cp.Players[k] = &p2
+		}
+	}
+	if st.Tracker.Infectors != nil {
+		cp.Tracker.Infectors = make(map[string]map[int64]int, len(st.Tracker.Infectors))
+		for k, v := range st.Tracker.Infectors {
+			cp.Tracker.Infectors[k] = maps.Clone(v)
+		}
+	}
+	if st.Tracker.Records != nil {
+		cp.Tracker.Records = make([]map[string]int64, len(st.Tracker.Records))
+		for i, row := range st.Tracker.Records {
+			cp.Tracker.Records[i] = maps.Clone(row)
+		}
+	}
+	if st.Tracker.History != nil {
+		cp.Tracker.History = make(map[int64]hiDayRow, len(st.Tracker.History))
+		for k, row := range st.Tracker.History {
+			cp.Tracker.History[k] = hiDayRow{
+				Winner: cloneHiWinner(row.Winner),
+				Counts: maps.Clone(row.Counts),
+			}
+		}
+	}
+	if st.Locs != nil {
+		cp.Locs = make(map[string]*hiLoc, len(st.Locs))
+		for k, loc := range st.Locs {
+			if loc == nil {
+				cp.Locs[k] = nil
+				continue
+			}
+			l2 := &hiLoc{
+				Alltime: cloneHiRecord(loc.Alltime),
+				Daily:   cloneHiRecord(loc.Daily),
+			}
+			if loc.History != nil {
+				l2.History = make(map[string]*hiRecord, len(loc.History))
+				for hk, hr := range loc.History {
+					l2.History[hk] = cloneHiRecord(hr)
+				}
+			}
+			cp.Locs[k] = l2
+		}
+	}
+	return cp
+}
+
 func (m *hiModule) save() bool {
 	if m.path == "" || !m.dirty {
 		return true
 	}
-	b, err := json.Marshal(m.st)
-	if err == nil {
-		err = writeStateSoon(m.path, b)
-	}
-	if err != nil {
+	snap := cloneHiState(m.st)
+	if err := writeStateFuncSoon(m.path, func() ([]byte, error) {
+		return json.Marshal(snap)
+	}); err != nil {
 		log.Printf("hi %s: %v", m.path, err)
 		return false
 	}

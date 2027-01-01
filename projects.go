@@ -108,10 +108,12 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"maps"
 	"math"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -777,6 +779,199 @@ func (m *projects) flushSave() {
 	}
 }
 
+func cloneTradeGoods(g tradeGoods) tradeGoods {
+	out := tradeGoods{Currants: g.Currants}
+	if g.Items != nil {
+		out.Items = make([]tradeItem, len(g.Items))
+		for i, it := range g.Items {
+			cp := tradeItem{C: it.C, N: it.N, T: slices.Clone(it.T)}
+			if it.R != nil {
+				r := *it.R
+				cp.R = &r
+			}
+			out.Items[i] = cp
+		}
+	}
+	return out
+}
+
+func cloneProjJob(j *projJob) *projJob {
+	if j == nil {
+		return nil
+	}
+	cp := *j
+	cp.Offer = slices.Clone(j.Offer)
+	cp.Phases = slices.Clone(j.Phases)
+	cp.Connecting = slices.Clone(j.Connecting)
+	cp.Options = slices.Clone(j.Options)
+	return &cp
+}
+
+func cloneProjRow(r *projRow) *projRow {
+	if r == nil {
+		return nil
+	}
+	cp := *r
+	cp.Got = maps.Clone(r.Got)
+	cp.held = nil
+	if r.Per != nil {
+		cp.Per = make([]projPhaseRec, len(r.Per))
+		for i, p := range r.Per {
+			cp.Per[i] = projPhaseRec{
+				Mine:  slices.Clone(p.Mine),
+				Votes: maps.Clone(p.Votes),
+			}
+		}
+	}
+	if r.Hall != nil {
+		h := *r.Hall
+		cp.Hall = &h
+	}
+	if r.Gave != nil {
+		cp.Gave = make(map[int64]map[string]int64, len(r.Gave))
+		for k, v := range r.Gave {
+			cp.Gave[k] = maps.Clone(v)
+		}
+	}
+	cp.Hung = slices.Clone(r.Hung)
+	if r.UpStart != nil {
+		u := *r.UpStart
+		cp.UpStart = &u
+	}
+	if r.ByReq != nil {
+		cp.ByReq = make(map[string]map[int64]int64, len(r.ByReq))
+		for k, v := range r.ByReq {
+			cp.ByReq[k] = maps.Clone(v)
+		}
+	}
+	return &cp
+}
+
+func cloneProjFeatured(f *projFeatured) *projFeatured {
+	if f == nil {
+		return nil
+	}
+	cp := *f
+	cp.Back = cloneProjFeatured(f.Back)
+	return &cp
+}
+
+func cloneProjState(st *projState) *projState {
+	if st == nil {
+		return nil
+	}
+	cp := &projState{
+		Rest:         maps.Clone(st.Rest),
+		SeasonTold:   maps.Clone(st.SeasonTold),
+		TowerCancels: maps.Clone(st.TowerCancels),
+		Seq:          st.Seq,
+		Featured:     cloneProjFeatured(st.Featured),
+		TowerLegacy:  maps.Clone(st.TowerLegacy),
+		Towers:       maps.Clone(st.Towers),
+	}
+	if st.Jobs != nil {
+		cp.Jobs = make(map[string]*projRow, len(st.Jobs))
+		for k, v := range st.Jobs {
+			cp.Jobs[k] = cloneProjRow(v)
+		}
+	}
+	if st.Gives != nil {
+		cp.Gives = make(map[string]*projGive, len(st.Gives))
+		for k, v := range st.Gives {
+			if v != nil {
+				g := *v
+				cp.Gives[k] = &g
+			} else {
+				cp.Gives[k] = nil
+			}
+		}
+	}
+	if st.Credits != nil {
+		cp.Credits = make(map[string]*projCredit, len(st.Credits))
+		for k, v := range st.Credits {
+			if v != nil {
+				c := *v
+				c.Goods = cloneTradeGoods(v.Goods)
+				c.Msg = slices.Clone(v.Msg)
+				cp.Credits[k] = &c
+			} else {
+				cp.Credits[k] = nil
+			}
+		}
+	}
+	if st.Owed != nil {
+		cp.Owed = make(map[int64][]projOwed, len(st.Owed))
+		for k, list := range st.Owed {
+			if list == nil {
+				cp.Owed[k] = nil
+				continue
+			}
+			out := make([]projOwed, len(list))
+			for i, o := range list {
+				out[i] = projOwed{ID: o.ID, Msg: slices.Clone(o.Msg)}
+			}
+			cp.Owed[k] = out
+		}
+	}
+	if st.Halls != nil {
+		cp.Halls = make(map[string]*hallAsk, len(st.Halls))
+		for k, v := range st.Halls {
+			if v != nil {
+				a := *v
+				a.names = nil
+				if v.Back != nil {
+					a.Back = make([]hallBack, len(v.Back))
+					for i, b := range v.Back {
+						a.Back[i] = hallBack{User: b.User, Items: maps.Clone(b.Items), Currants: b.Currants}
+					}
+				}
+				cp.Halls[k] = &a
+			} else {
+				cp.Halls[k] = nil
+			}
+		}
+	}
+	if st.Homes != nil {
+		cp.Homes = make(map[string]*projJob, len(st.Homes))
+		for k, v := range st.Homes {
+			cp.Homes[k] = cloneProjJob(v)
+		}
+	}
+	if st.Seasons != nil {
+		cp.Seasons = make(map[string]*projJob, len(st.Seasons))
+		for k, v := range st.Seasons {
+			cp.Seasons[k] = cloneProjJob(v)
+		}
+	}
+	if st.Upkeep != nil {
+		u := *st.Upkeep
+		u.Last = maps.Clone(st.Upkeep.Last)
+		cp.Upkeep = &u
+	}
+	if st.HomeWrites != nil {
+		cp.HomeWrites = make(map[string]*homeWrite, len(st.HomeWrites))
+		for k, v := range st.HomeWrites {
+			if v != nil {
+				w := *v
+				cp.HomeWrites[k] = &w
+			} else {
+				cp.HomeWrites[k] = nil
+			}
+		}
+	}
+	if st.Bells != nil {
+		cp.Bells = make(map[int64]*projBells, len(st.Bells))
+		for k, v := range st.Bells {
+			if v != nil {
+				cp.Bells[k] = &projBells{On: maps.Clone(v.On), Rung: maps.Clone(v.Rung)}
+			} else {
+				cp.Bells[k] = nil
+			}
+		}
+	}
+	return cp
+}
+
 // save writes the whole state; false when it could not (it stays in memory).
 func (m *projects) save() bool {
 	if m.saveStop != nil {
@@ -787,11 +982,10 @@ func (m *projects) save() bool {
 	if m.path == "" {
 		return true
 	}
-	b, err := json.Marshal(m.st)
-	if err == nil {
-		err = writeStateSoon(m.path, b)
-	}
-	if err != nil {
+	snap := cloneProjState(m.st)
+	if err := writeStateFuncSoon(m.path, func() ([]byte, error) {
+		return json.Marshal(snap)
+	}); err != nil {
 		log.Printf("projects %s: %v", m.path, err)
 		return false
 	}

@@ -218,10 +218,15 @@ func (o *objects) freshPig(ob *liveObj) {
 
 // wakePigs makes every Piggy of a street live: their clocks start (get arms the tick timer).
 func (o *objects) wakePigs(street string) {
+	woke := false
 	for _, spot := range o.spots(street) {
 		if spot.kind == "pig" && o.streets[street][spot.id] == nil {
 			o.get(street, spot)
+			woke = true
 		}
+	}
+	if woke {
+		o.saveSoon()
 	}
 }
 
