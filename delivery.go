@@ -45,6 +45,7 @@ var deliveries = map[string]delivery{
 	"cracker_toy":            {deliverOwed, "the puller's toy from a Glitchmas Cracker (the ledger credits it) and the cracker the ledger used", ""},
 	"cracker_note":           {deliverOwed, "the helper's joke or fun fact from a Glitchmas Cracker (the ledger credits it)", ""},
 	"crown_state":            {deliverGame, "a step of a game or a talk under way, to those in it; a player who drops has the module's grace to come back, and the end is owed (race_end), acked (crown_reward, mayhem_reward) or site-kept", ""},
+	"fetch_state":            {deliverStreet, "what a street shows; the street's snapshot on the next join (or sync) draws it again", ""},
 	"greeter_new_players":    {deliverAnswer, "the answer to a greeter's own request for the list; asking again makes it anew", ""},
 	"mayhem_state":           {deliverGame, "a step of a game or a talk under way, to those in it; a player who drops has the module's grace to come back, and the end is owed (race_end), acked (crown_reward, mayhem_reward) or site-kept", ""},
 	"crown_go":               {deliverGame, "a step of a game or a talk under way, to those in it; a player who drops has the module's grace to come back, and the end is owed (race_end), acked (crown_reward, mayhem_reward) or site-kept", ""},
