@@ -164,6 +164,10 @@ const (
 	featDayMax      = 100_000 // the most players one day keeps (a bound)
 
 	featDonationWhy = "feat_donation" // LedgerSpend.php's why for a donation Feat's spend
+
+	// Pace end-of-Feat ledger payouts so 100+ contributor Feats do not burst Kinsta into HTTP 429s.
+	featCreditMaxInFlight = 2
+	featCreditPace        = 250 * time.Millisecond
 )
 
 // featDonationRe is a donation's spend id (LedgerSpend.php opId; the game's feats-mp.js donationOp).
@@ -417,7 +421,15 @@ type feats struct {
 	saveAt      bool             // a save is due
 	saveStop    func() bool
 	dayAt       string           // the UTC day players were last counted for (noteDay)
-	boardAt    map[string]int64 // #1526: "<player>:<which>" -> ms of the last feat_board answered
+	boardAt     map[string]int64 // #1526: "<player>:<which>" -> ms of the last feat_board answered
+	// Paced payout queue for end-of-Feat currant credits so large Feats never burst the site's rate limit.
+	creditInFlight    int
+	creditMaxInFlight int
+	creditQueue       []*featCredit
+	creditQueued      map[string]bool
+	creditNextAt      time.Time
+	creditTimer       func() bool
+	creditPace        time.Duration
 }
 
 func newFeats(h *Hub) Module {
@@ -458,7 +470,13 @@ func newFeatsWith(h *Hub, t featTable, path string) *feats {
 	if t.GameDayMs <= 0 {
 		t.GameDayMs = 4 * 60 * 60 * 1000
 	}
-	m := &feats{h: h, t: t, st: newFeatState(), path: path, spawn: func(fn func()) { go fn() }, buckets: map[int64]map[string]*featBucket{}}
+	pace := featCreditPace
+	maxInFlight := featCreditMaxInFlight
+	if testing.Testing() {
+		pace = 0
+		maxInFlight = 0
+	}
+	m := &feats{h: h, t: t, st: newFeatState(), path: path, spawn: func(fn func()) { go fn() }, buckets: map[int64]map[string]*featBucket{}, creditQueued: map[string]bool{}, creditPace: pace, creditMaxInFlight: maxInFlight}
 	m.pace = newOwedPacer(h, m.owedItems)
 	if path != "" {
 		if err := m.load(); err != nil {
@@ -1441,6 +1459,52 @@ func (m *feats) end(r *featRun) {
 	}
 	m.save()
 	for _, c := range asks {
+		m.enqueueCredit(c)
+	}
+}
+
+func (m *feats) enqueueCredit(c *featCredit) {
+	if c == nil || c.busy || m.st.Credits[c.ID] != c {
+		return
+	}
+	if m.creditQueued == nil {
+		m.creditQueued = map[string]bool{}
+	}
+	if m.creditQueued[c.ID] {
+		return
+	}
+	m.creditQueued[c.ID] = true
+	m.creditQueue = append(m.creditQueue, c)
+	m.drainCredits()
+}
+
+func (m *feats) drainCredits() {
+	for (m.creditMaxInFlight <= 0 || m.creditInFlight < m.creditMaxInFlight) && len(m.creditQueue) > 0 {
+		c := m.creditQueue[0]
+		if c == nil || c.busy || m.st.Credits[c.ID] != c {
+			m.creditQueue = m.creditQueue[1:]
+			if c != nil {
+				delete(m.creditQueued, c.ID)
+			}
+			continue
+		}
+		if m.creditPace > 0 {
+			now := m.h.Now()
+			if now.Before(m.creditNextAt) {
+				if m.creditTimer == nil {
+					wait := m.creditNextAt.Sub(now)
+					m.creditTimer = m.h.After(wait, func() {
+						m.creditTimer = nil
+						m.drainCredits()
+					})
+				}
+				return
+			}
+			m.creditNextAt = now.Add(m.creditPace)
+		}
+		m.creditQueue = m.creditQueue[1:]
+		delete(m.creditQueued, c.ID)
+		m.creditInFlight++
 		m.askCredit(c)
 	}
 }
@@ -1457,6 +1521,10 @@ func (m *feats) askCredit(c *featCredit) {
 
 func (m *feats) credited(c *featCredit, a ledgerAnswer) {
 	c.busy = false
+	if m.creditInFlight > 0 {
+		m.creditInFlight--
+	}
+	defer m.drainCredits()
 	if m.st.Credits[c.ID] != c {
 		return
 	}
@@ -1475,11 +1543,11 @@ func (m *feats) credited(c *featCredit, a ledgerAnswer) {
 		m.saveDebounced()
 	default:
 		c.tries++
-		wait := min(time.Minute, time.Second<<min(c.tries, 6))
+		wait := min(time.Minute, time.Second<<min(c.tries, 6)) + time.Duration(c.Player%5)*300*time.Millisecond
 		log.Printf("feat reward %s: no ledger answer (try %d): again in %s", c.ID, c.tries, wait)
 		m.h.After(wait, func() {
 			if m.st.Credits[c.ID] == c && !c.busy {
-				m.askCredit(c)
+				m.enqueueCredit(c)
 			}
 		})
 	}
@@ -1599,7 +1667,7 @@ func (m *feats) connected(cl *Client) {
 	}
 	for _, c := range m.st.Credits {
 		if c.Player == cl.ID() && !c.busy {
-			m.askCredit(c)
+			m.enqueueCredit(c)
 		}
 	}
 }

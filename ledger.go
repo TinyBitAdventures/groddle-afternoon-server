@@ -281,6 +281,10 @@ func (l *httpLedger) void(r *tradeRecord) ledgerAnswer {
 	return l.call(ledgerRouteVoid, map[string]any{"trade": r.Trade, "ids": r.IDs})
 }
 
+// errRateLimited marks an HTTP 429 from the site's reverse proxy so call() stops immediately
+// instead of amplifying a rate-limit burst with rapid back-to-back retries.
+var errRateLimited = errors.New("rate limited")
+
 // call posts one signed call, trying again (same body) while no answer comes.
 func (l *httpLedger) call(route string, payload any) ledgerAnswer {
 	body, _ := json.Marshal(payload)
@@ -293,6 +297,9 @@ func (l *httpLedger) call(route string, payload any) ledgerAnswer {
 			return a
 		}
 		log.Printf("trade ledger: %s: %v", route, err)
+		if errors.Is(err, errRateLimited) {
+			break
+		}
 	}
 	return ledgerAnswer{}
 }
@@ -318,6 +325,9 @@ func (l *httpLedger) once(route string, body []byte) (ledgerAnswer, error) {
 		case "settled", "refused", "void":
 			return a, nil
 		}
+	}
+	if res.StatusCode == http.StatusTooManyRequests {
+		return ledgerAnswer{}, fmt.Errorf("%w: HTTP %d: %.200s", errRateLimited, res.StatusCode, raw)
 	}
 	return ledgerAnswer{}, fmt.Errorf("HTTP %d: %.200s", res.StatusCode, raw)
 }

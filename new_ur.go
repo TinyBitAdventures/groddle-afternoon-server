@@ -41,9 +41,12 @@ package main
 // posted late, and the midnights are worked out again from the clock.
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log"
+	"net/http"
 	"sort"
 	"time"
 )
@@ -62,6 +65,8 @@ const (
 	// Bubbly's Toast: who it reaches, how often.
 	newUrToastReach = 400.0
 	newUrToastEvery = 3 * time.Second
+	// Admin on-demand fireworks cooldown (prevents accidental double clicks).
+	newUrFireworksCooldown = 3 * time.Second
 )
 
 // newUrPopColours are the poppers' colours: the Toy Vendor's mix and the four Elements.
@@ -125,22 +130,27 @@ func newUrEve(now time.Time) ([]time.Time, int) {
 }
 
 type newUr struct {
-	h       *Hub
-	told    map[string]bool          // "<year>:<lead>" lines posted
-	shown   map[int64]bool           // midnights (unix s) broadcast
-	seen    map[int64]map[int64]bool // midnight (unix s) -> characters connected when it came
-	popAt   map[int64]time.Time      // each character's last pop
-	toastAt map[int64]time.Time      // each character's last toast
-	timer   func() bool
+	h             *Hub
+	told          map[string]bool          // "<year>:<lead>" lines posted
+	shown         map[int64]bool           // midnights (unix s) broadcast
+	seen          map[int64]map[int64]bool // midnight (unix s) -> characters connected when it came
+	popAt         map[int64]time.Time      // each character's last pop
+	toastAt       map[int64]time.Time      // each character's last toast
+	fireworksLast time.Time                // last admin on-demand fireworks trigger
+	timer         func() bool
 }
 
-func init() { modules = append(modules, newNewUr) }
+func init() {
+	modules = append(modules, newNewUr)
+	serviceHandlers["fireworks"] = adminFireworks
+}
 
 func newNewUr(h *Hub) Module {
 	return &newUr{h: h, told: map[string]bool{}, shown: map[int64]bool{}, seen: map[int64]map[int64]bool{}, popAt: map[int64]time.Time{}, toastAt: map[int64]time.Time{}}
 }
 
 func (m *newUr) Register(r *Registry) {
+	r.Provide("new_ur.self", m)
 	r.Handle("new_ur_sync", func(cl *Client, _ json.RawMessage) { m.sendState(cl) })
 	r.Handle("new_ur_pop", m.pop)
 	r.Handle("new_ur_toast", m.toast)
@@ -326,4 +336,79 @@ func (m *newUr) wake() {
 // newUrKey names one of a year's notices.
 func newUrKey(year int, lead time.Duration) string {
 	return fmt.Sprintf("%d:%s", year, lead)
+}
+
+// adminFireworks triggers an immediate fireworks + sparkle burst for everyone on one street
+// (when street is set) or every game socket online (when street is empty).
+// Signed service call: POST /ws?call=fireworks (groddle-afternoon-site src/AdminFireworks.php).
+func adminFireworks(h *Hub, body []byte) (int, any) {
+	var c struct {
+		Street string `json:"street"`
+		Party  *bool  `json:"party"`
+	}
+	if json.Unmarshal(body, &c) != nil {
+		return http.StatusBadRequest, map[string]string{"status": "bad"}
+	}
+	if c.Street != "" && !streetRe.MatchString(c.Street) {
+		return http.StatusBadRequest, map[string]string{"status": "bad"}
+	}
+	party := true
+	if c.Party != nil {
+		party = *c.Party
+	}
+
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	m, _ := h.ProvidedLocked("new_ur.self").(*newUr)
+	if m == nil {
+		return http.StatusInternalServerError, map[string]string{"status": "bad"}
+	}
+	now := h.Now()
+	if !m.fireworksLast.IsZero() && now.Sub(m.fireworksLast) < newUrFireworksCooldown {
+		return http.StatusOK, map[string]any{"status": "busy"}
+	}
+	var rb [8]byte
+	_, _ = rand.Read(rb[:])
+	id := "fw-" + hex.EncodeToString(rb[:])
+	m.fireworksLast = now
+
+	msg := map[string]any{
+		"t":     "new_ur_fireworks",
+		"id":    id,
+		"now":   now.UnixMilli(),
+		"party": party,
+	}
+	scope := "all"
+	var targets []*Client
+	if c.Street != "" {
+		scope = "street"
+		msg["street"] = c.Street
+		for _, cl := range h.StreetLocked(c.Street) {
+			if !cl.web {
+				targets = append(targets, cl)
+			}
+		}
+	} else {
+		for _, cl := range h.clients {
+			if !cl.web {
+				targets = append(targets, cl)
+			}
+		}
+	}
+	b, _ := json.Marshal(msg)
+	if len(targets) > 0 {
+		h.beginBroadcastLocked()
+		for _, cl := range targets {
+			h.pushLocked(cl, b)
+		}
+		h.endBroadcastLocked()
+	}
+	log.Printf("new ur: an administrator fired fireworks (%s, scope %s, street %q, party %v) for %d online", id, scope, c.Street, party, len(targets))
+	return http.StatusOK, map[string]any{
+		"status":  "sent",
+		"id":      id,
+		"scope":   scope,
+		"party":   party,
+		"players": len(targets),
+	}
 }
