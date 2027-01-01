@@ -125,6 +125,8 @@ type newUrTable struct {
 	eatAt    map[int64]time.Time
 	uses     *useAsker
 	path     string
+	saveAt   bool
+	saveStop func() bool
 	ending   func() bool
 	starting func() bool
 }
@@ -182,7 +184,7 @@ func (m *newUrTable) Register(r *Registry) {
 		delete(m.layAt, cl.ID())
 		delete(m.eatAt, cl.ID())
 	})
-	r.OnShutdown(func() { m.saveSoon() })
+	r.OnShutdown(m.flushSave)
 }
 
 func isNewUrTableStreet(street string) bool {
@@ -471,13 +473,44 @@ func (m *newUrTable) broadcast(msg map[string]any, except int64) {
 	}
 }
 
-// saveSoon writes the table off the hub lock (statewrite.go).
-func (m *newUrTable) saveSoon() {
+// save writes the table off the hub lock (statewrite.go).
+func (m *newUrTable) save() {
 	if m.path == "" {
 		return
 	}
 	b, _ := json.Marshal(m.s)
 	if err := writeStateSoon(m.path, b); err != nil {
 		log.Printf("new ur table %s: %v", m.path, err)
+	}
+}
+
+// saveSoon coalesces rapid party-table lays and bites in production while keeping test writes immediate.
+func (m *newUrTable) saveSoon() {
+	if m.path == "" {
+		return
+	}
+	if stateSaveDebounce <= 0 {
+		m.save()
+		return
+	}
+	if m.saveAt {
+		return
+	}
+	m.saveAt = true
+	m.saveStop = m.h.After(stateSaveDebounce, func() {
+		m.saveAt = false
+		m.saveStop = nil
+		m.save()
+	})
+}
+
+func (m *newUrTable) flushSave() {
+	if m.saveStop != nil {
+		m.saveStop()
+		m.saveStop = nil
+	}
+	if m.saveAt {
+		m.saveAt = false
+		m.save()
 	}
 }

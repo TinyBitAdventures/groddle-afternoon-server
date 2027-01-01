@@ -38,6 +38,7 @@ import (
 	"net/http"
 	"os"
 	"sort"
+	"testing"
 	"time"
 )
 
@@ -75,15 +76,74 @@ type raceLog struct {
 	since string
 	sums  map[raceLogKey]int
 	lines int
+
+	// Async append writer in production so noteRaceLocked never does file I/O under h.mu.
+	ch   chan []byte
+	done chan struct{}
 }
 
 func newRaceLog(h *Hub) Module {
 	l := &raceLog{h: h, path: statePath(raceLogFileForTest, raceLogFileFlag, "realtime-race-log.jsonl"), sums: map[raceLogKey]int{}}
 	l.load()
+	if l.path != "" && !testing.Testing() {
+		l.startWriter()
+	}
 	return l
 }
 
-func (l *raceLog) Register(r *Registry) { r.Provide("races.log", l) }
+func (l *raceLog) startWriter() {
+	if l.ch != nil || l.path == "" {
+		return
+	}
+	ch := make(chan []byte, 256)
+	done := make(chan struct{})
+	l.ch = ch
+	l.done = done
+	path := l.path
+	go func() {
+		defer close(done)
+		for line := range ch {
+			f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+			if err == nil {
+				_, err = f.Write(line)
+				for err == nil {
+					select {
+					case more, ok := <-ch:
+						if !ok {
+							_ = f.Close()
+							return
+						}
+						_, err = f.Write(more)
+					default:
+						goto closeFile
+					}
+				}
+			closeFile:
+				if cerr := f.Close(); err == nil {
+					err = cerr
+				}
+			}
+			if err != nil {
+				log.Printf("race log %s: %v", path, err)
+			}
+		}
+	}()
+}
+
+func (l *raceLog) close() {
+	if l.ch == nil {
+		return
+	}
+	ch, done := l.ch, l.done
+	l.ch = nil
+	close(ch)
+	<-done
+}
+
+func (l *raceLog) Register(r *Registry) {
+	r.Provide("races.log", l)
+	r.OnShutdown(l.close)
+}
 
 func (l *raceLog) today() string { return l.h.Now().UTC().Format(raceLogDay) }
 
@@ -172,9 +232,19 @@ func noteRaceLocked(h *Hub, kind, course, end string) {
 		return
 	}
 	b, _ := json.Marshal(raceLogLine{Day: k.day, Kind: kind, Course: course, End: end, N: 1})
+	line := append(b, '\n')
+	if l.ch != nil {
+		select {
+		case l.ch <- line:
+			l.lines++
+		default:
+			log.Printf("race log %s: write queue full (count kept in memory)", l.path)
+		}
+		return
+	}
 	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if err == nil {
-		_, err = f.Write(append(b, '\n'))
+		_, err = f.Write(line)
 		if cerr := f.Close(); err == nil {
 			err = cerr
 		}

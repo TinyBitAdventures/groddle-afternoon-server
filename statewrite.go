@@ -36,10 +36,11 @@ type stateWriter struct {
 	pending map[string][]byte // newest state per file, not yet written
 	busy    map[string]bool   // a goroutine is writing this file
 	inPlace bool              // write at once in the caller (go test, unless a test asks otherwise)
+	diskSem chan struct{}     // serializes fsync+rename across files to avoid ext4 jbd2 barriers
 }
 
 func newStateWriter(inPlace bool) *stateWriter {
-	w := &stateWriter{pending: map[string][]byte{}, busy: map[string]bool{}, inPlace: inPlace}
+	w := &stateWriter{pending: map[string][]byte{}, busy: map[string]bool{}, inPlace: inPlace, diskSem: make(chan struct{}, 1)}
 	w.idle = sync.NewCond(&w.mu)
 	return w
 }
@@ -73,11 +74,23 @@ func (w *stateWriter) put(path string, b []byte) error {
 func (w *stateWriter) run(path string) {
 	w.mu.Lock()
 	for {
+		if _, ok := w.pending[path]; !ok {
+			delete(w.busy, path)
+			w.idle.Broadcast()
+			w.mu.Unlock()
+			return
+		}
+		w.mu.Unlock()
+		// Acquire the disk slot first, then grab the newest state so updates that arrived while
+		// another file was fsyncing coalesce into a single write.
+		w.diskSem <- struct{}{}
+		w.mu.Lock()
 		b, ok := w.pending[path]
 		if !ok {
 			delete(w.busy, path)
 			w.idle.Broadcast()
 			w.mu.Unlock()
+			<-w.diskSem
 			return
 		}
 		delete(w.pending, path)
@@ -85,6 +98,7 @@ func (w *stateWriter) run(path string) {
 		if err := writeFileSynced(path, b); err != nil {
 			log.Printf("state %s: %v", path, err)
 		}
+		<-w.diskSem
 		w.mu.Lock()
 	}
 }

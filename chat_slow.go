@@ -186,6 +186,7 @@ func chatRestoreService(h *Hub, body []byte) (int, any) {
 			h2 = h2[over:]
 		}
 		r.history = h2
+		m.markHistoryDirty(c.Room)
 	}
 	return http.StatusOK, map[string]any{"status": "ok", "held": held}
 }

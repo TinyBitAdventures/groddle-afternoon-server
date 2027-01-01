@@ -56,7 +56,7 @@ func (m *channels) initHistory() {
 	if !testing.Testing() {
 		var tick func()
 		tick = func() {
-			m.saveHistory()
+			m.saveHistoryIfDirty()
 			m.h.After(chanHistorySaveEvery, tick)
 		}
 		m.h.After(chanHistorySaveEvery, tick)
@@ -212,6 +212,29 @@ func (m *channels) historyBytes() ([]byte, error) {
 	return json.Marshal(f)
 }
 
+// markHistoryDirty notes that a persisted channel room's lines or reactions changed.
+func (m *channels) markHistoryDirty(room string) {
+	if chanRooms[room] {
+		m.histDirty = true
+	}
+}
+
+// markChannelHistoryDirtyLocked notifies the channels module when another module mutates a
+// channel room's persisted history or reactions.
+func (h *Hub) markChannelHistoryDirtyLocked(room string) {
+	if ch, _ := h.provided["channels.self"].(*channels); ch != nil {
+		ch.markHistoryDirty(room)
+	}
+}
+
+// saveHistoryIfDirty skips marshaling on the 5 s timer when no channel room changed.
+func (m *channels) saveHistoryIfDirty() bool {
+	if m.histPath == "" || !m.histDirty {
+		return true
+	}
+	return m.saveHistory()
+}
+
 // saveHistory writes the channels' lines when they changed since the last save; false when it could not.
 func (m *channels) saveHistory() bool {
 	if m.histPath == "" {
@@ -220,6 +243,7 @@ func (m *channels) saveHistory() bool {
 	m.adoptHistory()
 	b, err := m.historyBytes()
 	if err == nil && bytes.Equal(b, m.histSaved) {
+		m.histDirty = false
 		return true
 	}
 	if err == nil {
@@ -230,6 +254,7 @@ func (m *channels) saveHistory() bool {
 		return false
 	}
 	m.histSaved = b
+	m.histDirty = false
 	return true
 }
 

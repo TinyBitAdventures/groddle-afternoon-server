@@ -162,6 +162,7 @@ func chatEditService(h *Hub, body []byte) (int, any) {
 		line.Text, line.loose = filtered, loose
 		line.Edited = editedAt
 		revs = append([]chatRevision(nil), line.Revisions...)
+		ch.markHistoryDirty(room)
 	} else {
 		prevText = c.Prev
 		prevAt = c.PrevAt

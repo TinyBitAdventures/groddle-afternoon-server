@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"testing"
 	"time"
 	"unicode"
 )
@@ -38,7 +39,7 @@ import (
 //	{"t":"joined","player":Player}
 //	{"t":"left","id":7}
 //	{"t":"looked","id":7,"look":{…}}                   Ada changed her outfit (hello's "look": this server takes "look")
-//	{"t":"moved","id":7,"x":0,"y":0,"dir":1,"anim":"walk"}
+//	{"t":"moved","id":7,"x":0,"y":0,"dir":1,"anim":"walk","ts":1730000000123}
 //	{"t":"said","id":7,"name":"Ada","text":"hi","at":1730000000000,"lid":1730000000123}  text through the word filter (wordfilter.go); lid the line's id for reactions (reactions.go)
 //	{"t":"typing","id":7}                              Ada is typing a Local chat line: "…" over her for typingShow
 //	{"t":"emoted","id":7,"e":"wave"}
@@ -385,9 +386,30 @@ func (h *Hub) Disconnect(cl *Client) {
 	h.closeLocked(cl, 0)
 }
 
+// hubLagWarn logs slow hub lock waits or holds at most once per hubLagLogEvery in production.
+const (
+	hubLagWarn     = 50 * time.Millisecond
+	hubLagLogEvery = 30 * time.Second
+)
+
+var hubLagLogAt atomic.Int64
+
+func noteSlowHubLock(kind string, wait, hold time.Duration) {
+	if testing.Testing() || (wait < hubLagWarn && hold < hubLagWarn) {
+		return
+	}
+	now := time.Now().UnixNano()
+	prev := hubLagLogAt.Load()
+	if now-prev < int64(hubLagLogEvery) || !hubLagLogAt.CompareAndSwap(prev, now) {
+		return
+	}
+	log.Printf("hub lag: kind=%s wait=%dms hold=%dms", kind, wait.Milliseconds(), hold.Milliseconds())
+}
+
 // Handle acts on one frame from a client.
 func (h *Hub) Handle(cl *Client, frame []byte) {
-	defer healthNoteLag(time.Now()) // health.go: the slowest frame a minute (deferred first, so it runs after the unlock)
+	start := time.Now()
+	defer healthNoteLag(start) // health.go: the slowest frame a minute (deferred first, so it runs after the unlock)
 	var m struct {
 		T      string          `json:"t"`
 		Street string          `json:"street"`
@@ -403,8 +425,15 @@ func (h *Hub) Handle(cl *Client, frame []byte) {
 		h.reply(cl, "bad_frame", "That message was not JSON.")
 		return
 	}
+	lockStart := time.Now()
 	h.mu.Lock()
-	defer h.mu.Unlock()
+	lockedAt := time.Now()
+	wait := lockedAt.Sub(lockStart)
+	defer func() {
+		hold := time.Since(lockedAt)
+		h.mu.Unlock()
+		noteSlowHubLock(m.T, wait, hold)
+	}()
 	if cl.closed {
 		return
 	}
@@ -444,7 +473,7 @@ func (h *Hub) Handle(cl *Client, frame []byte) {
 		}
 		cl.player.X, cl.player.Y, cl.player.Dir, cl.player.Anim = nx, ny, sign(m.Dir), word(m.Anim, cl.player.Anim)
 		cl.recordPos(now, nx, ny)
-		h.broadcastEphemeralLocked(cl, map[string]any{"t": "moved", "id": cl.id, "x": cl.player.X, "y": cl.player.Y, "dir": cl.player.Dir, "anim": cl.player.Anim})
+		h.broadcastEphemeralLocked(cl, map[string]any{"t": "moved", "id": cl.id, "x": cl.player.X, "y": cl.player.Y, "dir": cl.player.Dir, "anim": cl.player.Anim, "ts": now.UnixMilli()})
 	case "chat":
 		text := cleanChatLines(m.Text) // chat_lines.go
 		if cl.street == "" || text == "" {

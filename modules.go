@@ -154,8 +154,15 @@ func (h *Hub) Now() time.Time { return h.now() }
 // After runs fn with the hub lock held once d has passed. Tests replace h.afterFunc.
 func (h *Hub) After(d time.Duration, fn func()) (stop func() bool) {
 	return h.afterFunc(d, func() {
+		lockStart := time.Now()
 		h.mu.Lock()
-		defer h.mu.Unlock()
+		lockedAt := time.Now()
+		wait := lockedAt.Sub(lockStart)
+		defer func() {
+			hold := time.Since(lockedAt)
+			h.mu.Unlock()
+			noteSlowHubLock("timer", wait, hold)
+		}()
 		fn()
 	})
 }

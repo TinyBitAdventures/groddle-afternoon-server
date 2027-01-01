@@ -233,8 +233,23 @@ func (m *newUr) pop(cl *Client, frame json.RawMessage) {
 	for _, o := range close {
 		isNear[o.ID()] = true
 	}
-	for _, o := range all {
-		m.h.SendLocked(o, map[string]any{"t": "new_ur_popped", "id": cl.ID(), "name": cl.Name(), "x": cl.player.X, "y": cl.player.Y, "c": msg.C, "near": isNear[o.ID()]})
+	if len(all) > 0 {
+		var bNear, bFar []byte
+		if len(close) > 0 {
+			bNear, _ = json.Marshal(map[string]any{"t": "new_ur_popped", "id": cl.ID(), "name": cl.Name(), "x": cl.player.X, "y": cl.player.Y, "c": msg.C, "near": true})
+		}
+		if len(all) > len(close) {
+			bFar, _ = json.Marshal(map[string]any{"t": "new_ur_popped", "id": cl.ID(), "name": cl.Name(), "x": cl.player.X, "y": cl.player.Y, "c": msg.C, "near": false})
+		}
+		m.h.beginBroadcastLocked()
+		for _, o := range all {
+			if isNear[o.ID()] {
+				m.h.pushLocked(o, bNear)
+			} else {
+				m.h.pushLocked(o, bFar)
+			}
+		}
+		m.h.endBroadcastLocked()
 	}
 	m.h.SendLocked(cl, map[string]any{"t": "new_ur_pop", "ok": true, "near": len(close)})
 }

@@ -173,6 +173,7 @@ type channels struct {
 	// channels_persist.go: the channel rooms' lines across a restart (#1613).
 	histPath  string
 	histSaved []byte                  // the file's content as last written
+	histDirty bool                    // true when a channel room's lines or reactions changed since last save
 	histRx    map[int64]chanHistoryRx // loaded lines not yet handed to the reactions module
 }
 
@@ -272,6 +273,7 @@ func (m *channels) noticeEvent(room, text string, event map[string]any) {
 	if over := len(r.history) - chanHistory; over > 0 {
 		r.history = append([]chanLine{}, r.history[over:]...)
 	}
+	m.markHistoryDirty(room)
 	// Each member gets it under the name they opened the chat by (Live Help's two rooms are both "help").
 	ids := make([]int64, 0, len(r.members))
 	for id := range r.members {
@@ -854,6 +856,7 @@ func (m *channels) sayText(cl *Client, ch, text string) bool {
 	if over := len(r.history) - chanHistory; over > 0 {
 		r.history = append([]chanLine{}, r.history[over:]...)
 	}
+	m.markHistoryDirty(room)
 	// chat_send_msg: everyone in it, the speaker too.
 	said := map[string]any{"t": "channel_said", "channel": ch, "id": id, "name": line.Name, "text": line.Text, "at": line.At}
 	if line.Lid > 0 {

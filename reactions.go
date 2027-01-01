@@ -538,6 +538,9 @@ func (m *reacts) applyReact(cl *Client, msg reactFrame, l *reactLine) {
 	if l.kind == "channel" || l.kind == "thread" {
 		// chatstore.go: a channel or group line's reactions are kept on the site with it.
 		m.h.storeChatLocked(chatEntry{K: "react", Lid: msg.Line, R: storeReactions(l.r)})
+		if l.kind == "channel" {
+			m.h.markChannelHistoryDirtyLocked(l.where)
+		}
 	}
 	m.tell(msg.Line, l, to)
 }

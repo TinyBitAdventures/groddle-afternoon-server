@@ -201,15 +201,54 @@ type creditOutbox struct {
 	journal     *creditJournal // nil: memory only
 	compacting  bool
 	compactAdds []creditEvent
+
+	// Async journal writer (enabled in production by startJournalWriter): add/flushOnce only
+	// touch memory under o.mu while one background goroutine batches writes, syncs and compactions.
+	jAsync   bool
+	jPending []creditLine
+	jWake    chan struct{}
+	jStop    bool
+	jDone    chan struct{}
 }
 
 func newCreditOutbox(site creditSite) *creditOutbox {
 	return &creditOutbox{site: site, sleep: time.Sleep, wake: make(chan struct{}, 1)}
 }
 
-// add queues one event (any goroutine; it never blocks on the site).
-func (o *creditOutbox) add(ev creditEvent) {
+// startJournalWriter moves journal disk writes and compaction off add()/flushOnce() onto a single
+// background goroutine so callers (such as Hub.Handle / credits.tick under h.mu) never block on I/O.
+func (o *creditOutbox) startJournalWriter() {
 	o.mu.Lock()
+	if o.jAsync || o.journal == nil {
+		o.mu.Unlock()
+		return
+	}
+	o.jAsync = true
+	o.jWake = make(chan struct{}, 1)
+	o.jDone = make(chan struct{})
+	o.mu.Unlock()
+	go o.runJournal()
+}
+
+// closeJournal drains any queued journal lines to disk and fsyncs before shutdown exits.
+func (o *creditOutbox) closeJournal() {
+	o.mu.Lock()
+	if !o.jAsync {
+		o.mu.Unlock()
+		return
+	}
+	o.jStop = true
+	done := o.jDone
+	wake := o.jWake
+	o.mu.Unlock()
+	select {
+	case wake <- struct{}{}:
+	default:
+	}
+	<-done
+}
+
+func (o *creditOutbox) addLocked(ev creditEvent) {
 	if len(o.queue) >= creditQueueMax {
 		o.queue = o.queue[1:]
 		o.dropped++
@@ -219,17 +258,130 @@ func (o *creditOutbox) add(ev creditEvent) {
 	}
 	o.queue = append(o.queue, ev)
 	if o.journal != nil {
-		if err := o.journal.write(creditLine{Add: &ev}, false); err != nil {
-			log.Printf("credits journal: %v (credit %s kept in memory only)", err, ev.ID)
-		}
-		if o.compacting {
-			o.compactAdds = append(o.compactAdds, ev)
+		if o.jAsync {
+			e := ev
+			o.jPending = append(o.jPending, creditLine{Add: &e})
+		} else {
+			if err := o.journal.write(creditLine{Add: &ev}, false); err != nil {
+				log.Printf("credits journal: %v (credit %s kept in memory only)", err, ev.ID)
+			}
+			if o.compacting {
+				o.compactAdds = append(o.compactAdds, ev)
+			}
 		}
 	}
+}
+
+// add queues one event (any goroutine; it never blocks on the site).
+func (o *creditOutbox) add(ev creditEvent) {
+	o.mu.Lock()
+	o.addLocked(ev)
+	wakeJ := o.jAsync
+	jWake := o.jWake
 	o.mu.Unlock()
+	if wakeJ {
+		select {
+		case jWake <- struct{}{}:
+		default:
+		}
+	}
 	select {
 	case o.wake <- struct{}{}:
 	default:
+	}
+}
+
+// addBatch queues several events under a single lock acquisition (used by credits.tick / shutdown).
+func (o *creditOutbox) addBatch(evs []creditEvent) {
+	if len(evs) == 0 {
+		return
+	}
+	o.mu.Lock()
+	for _, ev := range evs {
+		o.addLocked(ev)
+	}
+	wakeJ := o.jAsync
+	jWake := o.jWake
+	o.mu.Unlock()
+	if wakeJ {
+		select {
+		case jWake <- struct{}{}:
+		default:
+		}
+	}
+	select {
+	case o.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (o *creditOutbox) runJournal() {
+	defer close(o.jDone)
+	j := o.journal
+	for {
+		o.mu.Lock()
+		batch := o.jPending
+		o.jPending = nil
+		stop := o.jStop
+		o.mu.Unlock()
+
+		if len(batch) > 0 {
+			needSync := false
+			w := bufio.NewWriter(j.f)
+			var err error
+			for _, l := range batch {
+				if len(l.Done) > 0 {
+					needSync = true
+				}
+				b, merr := json.Marshal(l)
+				if merr != nil {
+					if err == nil {
+						err = merr
+					}
+					continue
+				}
+				if _, werr := w.Write(append(b, '\n')); werr != nil && err == nil {
+					err = werr
+				}
+				j.lines++
+			}
+			if err == nil {
+				err = w.Flush()
+			}
+			if err != nil {
+				log.Printf("credits journal: %v", err)
+			} else if j.lines >= creditCompactAt {
+				// Snapshot queue and clear pending lines atomically under o.mu; everything
+				// queued after this point lands in o.jPending and is appended after rename.
+				o.mu.Lock()
+				snap := append([]creditEvent(nil), o.queue...)
+				o.jPending = nil
+				o.mu.Unlock()
+				if cerr := j.rewrite(snap); cerr != nil {
+					log.Printf("credits journal: %v", cerr)
+				}
+			} else if needSync || stop {
+				if serr := j.f.Sync(); serr != nil {
+					log.Printf("credits journal: %v", serr)
+				}
+			}
+		} else if stop {
+			if j.f != nil {
+				_ = j.f.Sync()
+			}
+			return
+		}
+
+		if stop {
+			o.mu.Lock()
+			more := len(o.jPending) > 0
+			o.mu.Unlock()
+			if !more {
+				return
+			}
+			continue
+		}
+		<-o.jWake
 	}
 }
 
@@ -277,20 +429,34 @@ func (o *creditOutbox) flushOnce() (int, error) {
 	var syncFile *os.File
 	var compactPath string
 	var compactSnap []creditEvent
+	var wakeJ bool
+	var jWake chan struct{}
 	if o.journal != nil && len(done) > 0 {
-		if err := o.journal.writeRaw(doneBytes); err != nil {
-			log.Printf("credits journal: %v", err)
+		if o.jAsync {
+			o.jPending = append(o.jPending, creditLine{Done: done})
+			wakeJ = true
+			jWake = o.jWake
 		} else {
-			syncFile = o.journal.f
-		}
-		if o.journal.lines >= creditCompactAt {
-			compactPath = o.journal.path
-			compactSnap = append([]creditEvent(nil), o.queue...)
-			o.compacting = true
-			o.compactAdds = nil
+			if err := o.journal.writeRaw(doneBytes); err != nil {
+				log.Printf("credits journal: %v", err)
+			} else {
+				syncFile = o.journal.f
+			}
+			if o.journal.lines >= creditCompactAt {
+				compactPath = o.journal.path
+				compactSnap = append([]creditEvent(nil), o.queue...)
+				o.compacting = true
+				o.compactAdds = nil
+			}
 		}
 	}
 	o.mu.Unlock()
+	if wakeJ {
+		select {
+		case jWake <- struct{}{}:
+		default:
+		}
+	}
 	if compactPath != "" {
 		if err := o.compactJournal(compactPath, compactSnap); err != nil {
 			log.Printf("credits journal: %v", err)
@@ -589,6 +755,7 @@ func newCredits(h *Hub) Module {
 				if err := m.out.journalled(path); err != nil {
 					log.Printf("credits journal %s: %v (credits are kept in memory only)", path, err)
 				}
+				m.out.startJournalWriter()
 				go m.out.run()
 			}
 		}
@@ -633,10 +800,15 @@ func (m *credits) disconnected(cl *Client) {
 func (m *credits) tick() {
 	m.tickStop = nil
 	now := m.h.Now()
-	for id, from := range m.online {
-		if m.addOnline(id, from, now) {
-			m.online[id] = now
+	if m.out != nil {
+		evs := make([]creditEvent, 0, len(m.online))
+		for id, from := range m.online {
+			if ev, ok := m.onlineEvent(id, from, now); ok {
+				evs = append(evs, ev)
+				m.online[id] = now
+			}
 		}
+		m.out.addBatch(evs)
 	}
 	if len(m.online) > 0 {
 		m.tickStop = m.h.After(onlineEvery, m.tick)
@@ -646,8 +818,15 @@ func (m *credits) tick() {
 // flushOnline (shutdown) sends everyone's time up to now; a restart starts each again on connect.
 func (m *credits) flushOnline() {
 	now := m.h.Now()
-	for id, from := range m.online {
-		m.addOnline(id, from, now)
+	if m.out != nil {
+		evs := make([]creditEvent, 0, len(m.online))
+		for id, from := range m.online {
+			if ev, ok := m.onlineEvent(id, from, now); ok {
+				evs = append(evs, ev)
+			}
+		}
+		m.out.addBatch(evs)
+		m.out.closeJournal()
 	}
 	m.online = map[int64]time.Time{}
 	if m.tickStop != nil {
@@ -656,13 +835,21 @@ func (m *credits) flushOnline() {
 	}
 }
 
-// addOnline queues one interval of connected time; false when it was too short to send (it keeps its start).
-func (m *credits) addOnline(user int64, from, to time.Time) bool {
+// onlineEvent builds one connected-time event; false when it was too short to send.
+func (m *credits) onlineEvent(user int64, from, to time.Time) (creditEvent, bool) {
 	if m.out == nil || user <= 0 || to.Sub(from) < onlineMin {
-		return false
+		return creditEvent{}, false
 	}
 	m.seq++
-	ev := creditEvent{ID: "cr-o-" + m.boot + "-" + strconv.FormatUint(m.seq, 36), User: user, Why: "online", Got: tradeGoods{Items: []tradeItem{}}, At: to.Unix(), From: from.Unix(), To: to.Unix()}
+	return creditEvent{ID: "cr-o-" + m.boot + "-" + strconv.FormatUint(m.seq, 36), User: user, Why: "online", Got: tradeGoods{Items: []tradeItem{}}, At: to.Unix(), From: from.Unix(), To: to.Unix()}, true
+}
+
+// addOnline queues one interval of connected time; false when it was too short to send (it keeps its start).
+func (m *credits) addOnline(user int64, from, to time.Time) bool {
+	ev, ok := m.onlineEvent(user, from, to)
+	if !ok {
+		return false
+	}
 	m.out.add(ev)
 	return true
 }

@@ -142,6 +142,7 @@ func webSayService(h *Hub, body []byte) (int, any) {
 	if over := len(r.history) - chanHistory; over > 0 {
 		r.history = append([]chanLine{}, r.history[over:]...)
 	}
+	m.markHistoryDirty(room)
 	said := map[string]any{"t": "channel_said", "channel": c.Channel, "id": line.ID, "name": line.Name, "text": line.Text, "at": line.At, "web": true}
 	if line.Lid > 0 {
 		said["lid"] = line.Lid
