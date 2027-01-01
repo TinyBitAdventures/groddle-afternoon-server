@@ -513,8 +513,12 @@ func (m *homes) blocked(owner, visitor int64) bool {
 	return fn != nil && fn(owner, visitor)
 }
 
-// ownerName is the owner's name: online, their socket's; else what the pass says.
+// ownerName is the owner's name: when the site's signed pass explicitly hid it (p.name == ""),
+// never fall back to the online socket's name (#2321).
 func (m *homes) ownerName(owner int64, p *homePass) string {
+	if p != nil && p.name == "" {
+		return ""
+	}
 	if cl := m.h.ClientLocked(owner); cl != nil {
 		return cl.Name()
 	}
@@ -527,6 +531,9 @@ func (m *homes) ownerName(owner int64, p *homePass) string {
 // blocking is inc_houses.js:453, what a blocked visitor hears at a house or apartment: "<Name> is
 // blocking you." (the name the pass signed, or the owner's socket's), else the plain refusal.
 func (m *homes) blocking(owner int64, p *homePass) string {
+	if p != nil && p.name == "" {
+		return homeTextBlocked
+	}
 	name := ""
 	if cl := m.h.ClientLocked(owner); cl != nil {
 		name = cl.Name()
@@ -1043,7 +1050,7 @@ func (m *homes) knock(cl *Client, frame json.RawMessage) {
 	name := m.ownerName(o, p)
 	if m.blocked(o, cl.ID()) {
 		m.h.signalKnockLocked(cl.ID(), cl.Name(), o, m.knockPlace(cl, o, msg.Lot), "blocked")
-		m.refuse(cl, o, "blocked", name+homeTextBlocking) // inc_houses.js:453
+		m.refuse(cl, o, "blocked", m.blocking(o, p)) // inc_houses.js:453
 		return
 	}
 	// The door: where the knocker stands (a client's "at" is never trusted, its lot only as one the owner holds there). Nowhere near one: refused.
@@ -1083,18 +1090,30 @@ func (m *homes) knock(cl *Client, frame json.RawMessage) {
 	}
 	if owner == nil || m.h.OffLocked(o) {
 		m.h.signalKnockLocked(cl.ID(), cl.Name(), o, place, "offline")
-		m.refuse(cl, o, "offline", "The owner of this location ("+name+") is currently offline") // inc_houses.js:434
+		offlineText := "The owner of this location is currently offline"
+		if name != "" {
+			offlineText = "The owner of this location (" + name + ") is currently offline" // inc_houses.js:434
+		}
+		m.refuse(cl, o, "offline", offlineText)
 		return
 	}
 	// The owner in the place knocked on (houses_is_at_home): the house's door, the home street or the house;
 	// an apartment's door, inside that apartment; a treehouse's, inside that treehouse.
 	if !inPlace(owner, place) {
 		m.h.signalKnockLocked(cl.ID(), cl.Name(), o, place, "away")
-		m.refuse(cl, o, "away", "The owner of this location ("+name+") is not at home right now") // inc_houses.js:441
+		awayText := "The owner of this location is not at home right now"
+		if name != "" {
+			awayText = "The owner of this location (" + name + ") is not at home right now" // inc_houses.js:441
+		}
+		m.refuse(cl, o, "away", awayText)
 		return
 	}
 	if m.asked[o][cl.ID()] != nil {
-		m.refuse(cl, o, "asked", "You've already asked "+name+" if you can enter - be patient!") // inc_houses.js:462
+		askedText := "You've already asked if you can enter - be patient!"
+		if name != "" {
+			askedText = "You've already asked " + name + " if you can enter - be patient!" // inc_houses.js:462
+		}
+		m.refuse(cl, o, "asked", askedText)
 		return
 	}
 	if m.asked[o] == nil {
