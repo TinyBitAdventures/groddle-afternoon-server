@@ -78,12 +78,12 @@ const (
 )
 
 // Where the piles lie, in the street's source x, as runs {from, to, spots}: right of the Harvest
-// Table (its right end ~202), either side of the spice tree's trunk (x 422, drawn mirrored so its
-// trunk is ~396-464; G1015a), ending clear of the shrine online (foot 789, base 730-848; the
+// Table (its right end ~202), either side of the tree at x 422 (since #2404 its third, which isn't
+// mirrored, so its trunk is ~380-448; G1015a), ending clear of the shrine online (foot 789, base 730-848; the
 // Hardware Vendor solo about there) and the subway door (~1099); signpost -291 is left of the table.
 // The widest pile (89 px) keeps 6 px clear of the trunk and the shrine's base (the game's
 // js/feast-day.js FEAST_DAY_RULES.runs, PILE_HALF, PILE_MARGIN).
-var feastDayRuns = [...][3]int{{230, 344, 7}, {515, 678, 9}}
+var feastDayRuns = [...][3]int{{230, 328, 6}, {500, 678, 10}}
 
 var feastDaySpots = func() [feastDayPiles]int {
 	var out [feastDayPiles]int

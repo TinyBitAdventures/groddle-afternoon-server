@@ -64,14 +64,14 @@ func TestFeastDayIsOnlyThanksgiving(t *testing.T) {
 			t.Fatalf("%v: on %v", c.at, !c.on)
 		}
 	}
-	// G1015a and lane potluckk: the game's spots (js/feast-day.js FEAST_SPOTS), none on the spice
-	// tree's trunk, the last clear of the shrine's base.
-	want := [feastDayPiles]int{230, 249, 268, 287, 306, 325, 344, 515, 535, 556, 576, 597, 617, 637, 658, 678}
+	// G1015a and lane potluckk: the game's spots (js/feast-day.js FEAST_SPOTS), none on the
+	// trunk of the tree at x 422 (#2404), the last clear of the shrine's base.
+	want := [feastDayPiles]int{230, 250, 269, 289, 308, 328, 500, 520, 540, 559, 579, 599, 619, 638, 658, 678}
 	if feastDaySpots != want {
 		t.Fatalf("spots %v", feastDaySpots)
 	}
 	for i, x := range feastDaySpots {
-		if (x > 344 && x < 515) || (i > 0 && x < feastDaySpots[i-1]+19) {
+		if (x > 328 && x < 500) || (i > 0 && x < feastDaySpots[i-1]+19) {
 			t.Fatalf("spot %d at %d: %v", i, x, feastDaySpots)
 		}
 	}

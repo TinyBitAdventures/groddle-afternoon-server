@@ -194,13 +194,14 @@ func TestTwoPlayersAtOneApartmentDoor(t *testing.T) {
 }
 
 // Austin 2026-12-12: Sabudana Drama Towers' floor 1 is kept for a coffee shop. data/quarters.json carries `soon` on
-// that floor alone (the game's js/quarter.js apartmentQuarter soon: [1]); its eight doors stay, so the floor is
+// that floor and on the 3100 treehouse block (the game's js/quarter.js apartmentQuarter soon: [1]); its eight doors stay, so the floor is
 // still a block of eight. Every claim there is refused "closed" with the soon words, before the site is asked,
 // while the other floors sell as before. A release is never refused: a holder there (nobody on live) gives it up.
 func TestAFloorKeptForSomethingNewSellsNothing(t *testing.T) {
 	const aptSabudana1 = "GNV6EBBIS2V2JB8"
 	soonStreets := map[string]bool{
-		aptSabudana1: true, // Sabudana Drama Towers, floor 1 (coffee shop)
+		aptSabudana1:      true, // Sabudana Drama Towers, floor 1 (coffee shop)
+		"GTRPP3100BLOCK1": true, // Pasha's Place Treehouses, the tall 3100 block: open to visit, sells none yet (W584)
 	}
 	d := parseQuarterData(quartersJSON)
 	for street, b := range d.Streets {
