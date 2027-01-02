@@ -334,7 +334,8 @@ func TestFeastDayIsLaidOutAtMidnightForWhoeverIsThere(t *testing.T) {
 }
 
 // Every feast pile, at the widest pile's width (89 px), keeps clear of what stands on Groddle Forest
-// Junction's floor where this server holds it: the shrine (data/rook.json, its base 118 px wide), the
+// Junction's floor where this server holds it: the shrine (data/rook.json, its base 118 px wide; back on its
+// rock since 2027-01-01, at 28 rather than 789), the
 // street's trees on that floor (data/objects.json; the spice tree's trunk 26 px left of its foot to 42
 // right, as the game draws it mirrored) and the subway door (~1099). The last pile at 700 overlapped
 // the shrine's base, the first right of the tree at 490 its trunk.
@@ -381,7 +382,7 @@ func TestFeastDayPilesClearTheStreetsFixtures(t *testing.T) {
 		fixtures = append(fixtures, span{fmt.Sprintf("tree %d (%s)", i, tr[1]), x + l, x + r})
 	}
 	fixtures = append(fixtures, span{"subway door", 1099 - 50, 1099 + 50})
-	if math.Abs(shrineX-789) > 2 {
+	if math.Abs(shrineX-28) > 2 {
 		t.Fatalf("shrine at %.1f", shrineX)
 	}
 	for _, s := range feastDaySpots {

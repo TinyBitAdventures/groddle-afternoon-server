@@ -162,8 +162,8 @@ func TestEveryFreeTreehouseSellsInEveryBlock(t *testing.T) {
 	r, _ := newTreehouseRig(t, site)
 	ada, bo := r.connect(7, "Ada"), r.connect(9, "Bo")
 	day, listed, _ := r.m.listing()
-	// The embedded data adds the four later quarters (lane treeq + Vuos Bosca), Doon Way & Tii Street with four blocks and Pasha's Place & Vuos Bosca with two: thirteen blocks of seven.
-	if day != treehouseDay || len(listed) != 91 {
+	// The embedded data adds the four later quarters (lane treeq + Vuos Bosca), Doon Way & Tii Street with four blocks and Pasha's Place & Vuos Bosca with two: thirteen blocks of seven, and Pasha's Place's tall block of twelve (I1649).
+	if day != treehouseDay || len(listed) != 103 {
 		t.Fatalf("every lot: %d %v", day, listed)
 	}
 
@@ -200,7 +200,7 @@ func TestEveryFreeTreehouseSellsInEveryBlock(t *testing.T) {
 	}
 	f := pick(t, drain(bo), "treehouse_listing")
 	nowListed, nowSold := spotsOf(t, f["listed"]), spotsOf(t, f["sold"])
-	if len(nowSold) != 1 || nowSold[0] != buy || hasSpot(nowListed, buy.Street, buy.Lot) || len(nowListed) != 90 {
+	if len(nowSold) != 1 || nowSold[0] != buy || hasSpot(nowListed, buy.Street, buy.Lot) || len(nowListed) != 102 {
 		t.Fatalf("sold for everyone: %v", f)
 	}
 	// Sold is sold: another claim of it is taken.
@@ -222,7 +222,7 @@ func TestEveryFreeTreehouseSellsInEveryBlock(t *testing.T) {
 	// The next day Ada's is an older claim: in neither list.
 	r.now = treehouseNow(treehouseDay + 1)
 	_, listed2, sold2 := r.m.listing()
-	if hasSpot(listed2, buy.Street, buy.Lot) || hasSpot(sold2, buy.Street, buy.Lot) || len(listed2) != 89 || len(sold2) != 0 {
+	if hasSpot(listed2, buy.Street, buy.Lot) || hasSpot(sold2, buy.Street, buy.Lot) || len(listed2) != 101 || len(sold2) != 0 {
 		t.Fatalf("yesterday's sales: %v %v", listed2, sold2)
 	}
 }
