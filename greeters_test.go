@@ -191,7 +191,7 @@ func TestGreetersRoundsOfThreeEveryEightSeconds(t *testing.T) {
 	for i, g := range gs {
 		got := kinds(drain(g), "greeter_asked")
 		if i < 3 {
-			if len(got) != 1 || got[0]["timeout"] != float64(11) || got[0]["street"] != "GNEW" || got[0]["newbie"].(map[string]any)["name"] != "Nia" {
+			if len(got) != 1 || got[0]["timeout"] != float64(20) || got[0]["street"] != "GNEW" || got[0]["newbie"].(map[string]any)["name"] != "Nia" {
 				t.Fatalf("greeter %d: %v", i, got)
 			}
 		} else if len(got) != 0 {

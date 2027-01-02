@@ -138,7 +138,7 @@ import (
 
 const (
 	greeterRound      = 8 * time.Second    // location.js:3983 apiSetTimerX('summonGreeters', 8000)
-	greeterAskWait    = 11 * time.Second   // location.js:3955 timeout 11
+	greeterAskWait    = 20 * time.Second   // raised from Glitch's 11 s (Austin 2027-01-02) so greeters have time to click Accept
 	greeterAskGrace   = 2 * time.Second    // ours: the greeter's own timeout answer comes first
 	greeterPerRound   = 3                  // location.js:3975 summon_count >= 3
 	greeterBackupWait = 30 * time.Second   // bag_greeter_badge.js:359 timeout 30

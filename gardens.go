@@ -208,7 +208,7 @@ func loadGardenWorld(raw []byte) (*gardenWorld, error) {
 		}
 		w.potions[id] = gardenPotion{action: r[0], noTarget: r[1]}
 	}
-	if w.pace <= 0 || w.waterMs <= 0 || w.rewaterMs <= 0 || w.rewaterMs >= w.waterMs || w.legacyWaterMs <= 0 || w.lockMs <= 0 || w.fertilize <= 0 {
+	if w.pace <= 0 || w.waterMs <= 0 || w.rewaterMs <= 0 || w.rewaterMs >= w.waterMs || w.legacyWaterMs <= 0 || w.lockMs <= 0 || w.fertilize < 0 {
 		return nil, fmt.Errorf("bad rules %+v", file.Rules)
 	}
 	for id, r := range file.Rules.Seeds {
@@ -1017,11 +1017,11 @@ func (g *gardens) fertCheck(p *gPlot, now int64) (code, line string) {
 	if p.wet {
 		left = math.Max(0, math.Min(1, 1-float64(now-p.wetAt)/float64(g.waterOf(p))))
 	}
-	if left < g.w.fertilize {
-		if left > 0 {
-			return "water", gardenFertMore
-		}
+	if left <= 0 {
 		return "water", gardenFertDry
+	}
+	if g.w.fertilize > 0 && left < g.w.fertilize {
+		return "water", gardenFertMore
 	}
 	return "", ""
 }
