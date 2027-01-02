@@ -650,7 +650,9 @@ func (m *ims) state(cl *Client) {
 }
 
 func (m *ims) sync(cl *Client, frame json.RawMessage) {
-	if !m.allow("im_sync", cl, imSyncBurst, imSyncEvery) {
+	// Never rate-limit a socket's first im_sync after connect/reconnect so live IM delivery
+	// cannot stall until the next 30-minute buddies_watch refresh.
+	if m.sent[cl.ID()] == cl && !m.allow("im_sync", cl, imSyncBurst, imSyncEvery) {
 		return
 	}
 	if m.ready(cl.ID()) == nil {

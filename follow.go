@@ -334,6 +334,10 @@ func (m *follows) answer(cl *Client, frame json.RawMessage) {
 	set := m.asks[cl.ID()]
 	stop, ok := set[msg.ID]
 	if !ok {
+		// Tell the leader if they clicked OK on a prompt that already expired server-side.
+		if msg.Accept {
+			m.h.SendLocked(cl, map[string]any{"t": "follow_refused", "id": msg.ID, "name": "", "why": "expired"})
+		}
 		return
 	}
 	stop()

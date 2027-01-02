@@ -158,6 +158,7 @@ const (
 	greeterTextNone     = "Oops! Really sorry about this but it looks like all the greeters are occupied right now." // location.js:3989
 	greeterTextBeat     = "Oops, someone else beat you to it."                                                       // inc_prompts.js:183
 	greeterTextGone     = "Wait, where'd they go?"                                                                   // inc_prompts.js:166
+	greeterTextTimedOut = "That greeter call timed out."                                                             // ours
 	greeterTextGot      = "I got %s!"                                                                                // inc_prompts.js:169
 	greeterTextNoBackup = "You can ask for backup only where you are greeting."                                      // ours (the verb was hidden elsewhere)
 )
@@ -581,11 +582,13 @@ func (m *greeters) runRound(s *greeterSummons) {
 			}
 			delete(s.open, g)
 			m.unpage(g, uid)
+			m.ended[uid] = endedPage{text: greeterTextTimedOut, at: m.h.Now()}
+			m.send(g, map[string]any{"t": "greeter_ask_gone", "uid": uid, "why": "timeout", "text": greeterTextTimedOut})
 		})
 		m.send(g, map[string]any{"t": "greeter_asked", "uid": uid, "newbie": greeterPerson{ID: s.newbie, Name: nb.Name()}, "street": nb.Street(), "timeout": int(greeterAskWait / time.Second)})
 	}
 	if asked == 0 && len(s.open) == 0 {
-		m.endSummons(s, greeterTextBeat)
+		m.endSummons(s, greeterTextTimedOut)
 		m.oweNone(s, "", greeterTextNone)
 		return
 	}
@@ -622,7 +625,7 @@ func (m *greeters) unpage(g int64, uid string) {
 
 // endSummons closes a summons (cancelGreeterSummons 4008-4018): the pages still open are removed,
 // and a late Yes to one hears late.
-func (m *greeters) endSummons(s *greeterSummons, late string) {
+func (m *greeters) endSummons(s *greeterSummons, late string, who ...string) {
 	if m.summons[s.newbie] != s {
 		return
 	}
@@ -632,12 +635,26 @@ func (m *greeters) endSummons(s *greeterSummons, late string) {
 		s.round = nil
 	}
 	now := m.h.Now()
+	by, newbieName := "", ""
+	if len(who) > 0 {
+		by = who[0]
+	}
+	if len(who) > 1 {
+		newbieName = who[1]
+	}
 	for g, uid := range s.asked {
 		delete(m.byUID, uid)
 		m.ended[uid] = endedPage{text: late, at: now}
 		if stop := s.open[g]; stop != nil {
 			stop()
-			m.send(g, map[string]any{"t": "greeter_ask_gone", "uid": uid})
+			gone := map[string]any{"t": "greeter_ask_gone", "uid": uid, "text": late}
+			if by != "" {
+				gone["by"] = by
+			}
+			if newbieName != "" {
+				gone["newbie"] = newbieName
+			}
+			m.send(g, gone)
 		}
 		m.unpage(g, uid)
 	}
@@ -692,7 +709,7 @@ func (m *greeters) answer(cl *Client, frame json.RawMessage) {
 	}
 	m.greets[newbie] = gr
 	m.armCheck(gr)
-	m.endSummons(s, greeterTextBeat)
+	m.endSummons(s, greeterTextBeat, cl.Name(), nb.Name())
 	if fn, ok := m.h.ProvidedLocked("channels.sayAs").(func(*Client, string, string) bool); ok {
 		fn(cl, "greeters", strings.Replace(greeterTextGot, "%s", nb.Name(), 1))
 	}

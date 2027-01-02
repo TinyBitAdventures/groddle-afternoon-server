@@ -1324,7 +1324,11 @@ func (m *crowns) end(mt *crownMatch, winner *crownRef, why string) {
 // reward pays the winner: the currants through the site's ledger, then crown_reward until acked.
 func (m *crowns) reward(mt *crownMatch, w crownRef) {
 	id := fmt.Sprintf("crowns-%s-%d-%d", mt.id, mt.round, w.ID)
-	msg := map[string]any{"t": "crown_reward", "id": id, "match": mt.id, "round": mt.round, "xp": m.a.Reward.XP, "currants": m.a.Reward.Currants}
+	var winSec int64
+	if mem := mt.members[w.ID]; mem != nil {
+		winSec = mem.ms / 1000
+	}
+	msg := map[string]any{"t": "crown_reward", "id": id, "match": mt.id, "round": mt.round, "xp": m.a.Reward.XP, "currants": m.a.Reward.Currants, "seconds": winSec}
 	// prizes.go: the winner and each other player's daily count of paid wins; past it the win pays nothing.
 	var others []int64
 	for _, mem := range mt.members {
