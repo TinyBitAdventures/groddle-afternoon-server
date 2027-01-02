@@ -239,7 +239,7 @@ func TestTheSitesClaimTimeDecidesSoldToday(t *testing.T) {
 	if hasSpot(listed, old.Street, old.Lot) || hasSpot(sold, old.Street, old.Lot) {
 		t.Fatalf("held from before today: in neither: %v %v", listed, sold)
 	}
-	if len(sold) != 1 || sold[0] != today || len(listed) != 89 {
+	if len(sold) != 1 || sold[0] != today || len(listed) != 101 {
 		t.Fatalf("claimed today: sold: %v %v", listed, sold)
 	}
 	// A row the load sends without its time is from before today.
