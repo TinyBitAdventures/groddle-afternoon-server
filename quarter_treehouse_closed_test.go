@@ -18,7 +18,7 @@ func TestAClosedParentStreetClosesItsTreehouseBlock(t *testing.T) {
 	r.hub.provided["projects.locked"] = func(street string) bool { return closed && street == fairgower }
 
 	_, listed, _ := r.m.listing()
-	if len(listed) != 96 || hasSpot(listed, fl, 1125) || !hasSpot(listed, "GTRPP1100BLOCK1", 1125) {
+	if len(listed) != 84 || hasSpot(listed, fl, 1125) || !hasSpot(listed, "GTRPP1100BLOCK1", 1125) {
 		t.Fatalf("no Fairgower lot while the road is closed: %d %v", len(listed), listed)
 	}
 	ada := r.connect(7, "Ada")
@@ -36,12 +36,32 @@ func TestAClosedParentStreetClosesItsTreehouseBlock(t *testing.T) {
 
 	// Job 43 built: every lot is listed again and the claim goes to the site.
 	closed = false
-	if _, listed, _ = r.m.listing(); len(listed) != 103 || !hasSpot(listed, fl, 1125) {
+	if _, listed, _ = r.m.listing(); len(listed) != 91 || !hasSpot(listed, fl, 1125) {
 		t.Fatalf("every lot once built: %d", len(listed))
 	}
 	r.claim(ada, 1125)
 	if got := pick(t, drain(ada), "quarter_claimed"); got["status"] != "settled" {
 		t.Fatalf("bought once the road is built: %v", got)
+	}
+}
+
+// Austin 2027-01-01: Pasha's Place's 3100 block is open to walk round, its treehouses not for sale yet: a claim there is
+// refused here, never asked of the site, and a lot of the block beside it still sells.
+func TestTheTallTreehouseBlockSellsNoneYet(t *testing.T) {
+	site := newFakeQuarterSite()
+	r, _ := newTreehouseRig(t, site)
+	ada := r.connect(7, "Ada")
+	r.at(ada, "GTRPP3100BLOCK1")
+	drain(ada)
+	r.claim(ada, 3134)
+	if f := pick(t, drain(ada), "quarter_claimed"); f["status"] != "refused" || f["why"] != "closed" || f["text"] != quarterTextSoonStreet || len(site.claims) != 0 {
+		t.Fatalf("none for sale yet: %v, the site was asked %d times", f, len(site.claims))
+	}
+	r.at(ada, "GTRPP1200BLOCK1")
+	drain(ada)
+	r.claim(ada, 1235)
+	if f := pick(t, drain(ada), "quarter_claimed"); f["status"] != "settled" {
+		t.Fatalf("the 1200 block sells: %v", f)
 	}
 }
 
